@@ -1,155 +1,83 @@
 "use client";
 
-import { Calendar, Network, Trash2 } from "lucide-react";
+import { ArrowUpRight, CalendarDays, Trash2 } from "lucide-react";
+import { useLocale } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
-import { Card } from "@/components/ui/Card";
-import { Chip } from "@/components/ui/Chip";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { useRoadmapProgress } from "@/lib/db/hooks";
 import { deleteRoadmap } from "@/lib/db/roadmaps";
-import type { RoadmapRecord, RoadmapTimeframe } from "@/lib/roadmap/types";
-import { cn } from "@/lib/utils/cn";
+import type { RoadmapRecord } from "@/lib/roadmap/types";
 
 type Props = {
   workspaceId: string;
   roadmap: RoadmapRecord;
 };
 
-const TIMEFRAME_TONE: Record<RoadmapTimeframe, string> = {
-  daily: "bg-[#4E5E3E]/14 text-[#4E5E3E] border-[#4E5E3E]/25",
-  weekly: "bg-[#3C4A58]/14 text-[#3C4A58] border-[#3C4A58]/25",
-  monthly: "bg-[#6B3A5E]/14 text-[#6B3A5E] border-[#6B3A5E]/25",
-};
-
-function formatRelative(timestamp: number, locale: "tr" | "en"): string {
-  const diff = Date.now() - timestamp;
-  const min = Math.floor(diff / 60000);
-  const hour = Math.floor(min / 60);
-  const day = Math.floor(hour / 24);
-  if (locale === "tr") {
-    if (min < 1) return "az önce";
-    if (min < 60) return `${min} dakika önce`;
-    if (hour < 24) return `${hour} saat önce`;
-    if (day < 7) return `${day} gün önce`;
-    return new Date(timestamp).toLocaleDateString("tr-TR");
-  }
-  if (min < 1) return "just now";
-  if (min < 60) return `${min} min ago`;
-  if (hour < 24) return `${hour} h ago`;
-  if (day < 7) return `${day} d ago`;
-  return new Date(timestamp).toLocaleDateString("en-US");
-}
-
 export function RoadmapCard({ workspaceId, roadmap }: Props) {
   const pick = useLocalePick();
+  const locale = useLocale();
   const progress = useRoadmapProgress(roadmap.id) ?? { total: 0, done: 0 };
   const [confirmOpen, setConfirmOpen] = useState(false);
   const { toast } = useToast();
   const { total, done } = progress;
-  const pct = total === 0 ? 0 : Math.round((done / total) * 100);
-  const timeframeLabelTr = {
-    daily: "Günlük",
-    weekly: "Haftalık",
-    monthly: "Aylık",
-  } as const;
-  const timeframeLabelEn = {
-    daily: "Daily",
-    weekly: "Weekly",
-    monthly: "Monthly",
-  } as const;
-  const localeIsTr =
-    typeof document !== "undefined" &&
-    document.documentElement.lang.startsWith("tr");
-  const rel = formatRelative(
-    roadmap.createdAt,
-    localeIsTr ? "tr" : "en",
-  );
+  const title = pick(roadmap.title, roadmap.titleEn ?? roadmap.title);
+  const timeframe = { daily: pick("Günlük", "Daily"), weekly: pick("Haftalık", "Weekly"), monthly: pick("Aylık", "Monthly") };
   return (
-    <Card variant="default" className="relative overflow-hidden">
+    <article className="min-w-0 rounded-2xl border border-rule bg-paper-2 p-4 sm:p-5">
       <div className="flex items-start gap-2">
-      <Link
-        href={`/w/${workspaceId}/roadmap/${roadmap.id}`}
-        className="flex min-w-0 flex-1 flex-col gap-3 p-1 outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[8px]"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Network className="h-4 w-4 text-ink-3" aria-hidden />
-              <h3 className="truncate font-serif text-[17px] font-medium text-ink">
-                {roadmap.title}
-              </h3>
-            </div>
-            <p className="mt-1 line-clamp-2 text-[12.5px] text-ink-3">
-              {roadmap.topic}
-            </p>
-          </div>
-          <div className="flex flex-col items-end gap-1.5">
-            <Chip
-              className={cn(
-                "border text-[11px] uppercase tracking-[0.04em] font-medium",
-                TIMEFRAME_TONE[roadmap.timeframe],
-              )}
-            >
-              {pick(
-                timeframeLabelTr[roadmap.timeframe],
-                timeframeLabelEn[roadmap.timeframe],
-              )}
-            </Chip>
-            <div className="flex items-center gap-1 text-[11px] text-ink-4">
-              <Calendar className="h-3 w-3" aria-hidden />
-              <span>{rel}</span>
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="flex-1 h-1.5 rounded-full bg-paper-3 overflow-hidden">
-            <div
-              className="h-full bg-accent transition-[width] duration-[160ms]"
-              style={{ width: `${pct}%` }}
-              aria-hidden
-            />
-          </div>
-          <span className="font-mono text-[11px] text-ink-3 tabular-nums">
-            {done} / {total}
+        <div className="min-w-0 flex-1">
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-rule bg-paper px-2 py-1 text-xs font-medium text-ink-3">
+            <CalendarDays className="size-3.5" aria-hidden />
+            {timeframe[roadmap.timeframe]}
           </span>
+          <h3 className="mt-2 font-serif text-xl leading-snug tracking-tight text-ink [overflow-wrap:anywhere]">
+            <Link className="inline-flex items-baseline gap-1.5 rounded hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" href={`/w/${workspaceId}/roadmap/${roadmap.id}`}>
+              {title}<ArrowUpRight className="size-4 shrink-0 self-center text-accent-ink" aria-hidden />
+            </Link>
+          </h3>
+          {roadmap.topic !== title ? <p className="mt-1 line-clamp-2 text-sm text-ink-3 [overflow-wrap:anywhere]">{roadmap.topic}</p> : null}
         </div>
-      </Link>
         <button
           type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setConfirmOpen(true);
-          }}
-          aria-label={pick("Roadmap'i sil", "Delete roadmap")}
-          className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-[8px] text-ink-4 transition-colors hover:bg-paper-3 hover:text-err"
+          onClick={() => setConfirmOpen(true)}
+          aria-label={pick(`${title} yol haritasını sil`, `Delete ${title}`)}
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-paper-3 hover:text-err focus-visible:outline-2 focus-visible:outline-accent"
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden />
         </button>
       </div>
+      <div className="mt-4 border-t border-rule pt-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-ink-3">
+          <span className="font-medium tabular-nums">{pick(`${done} / ${total} adım tamamlandı`, `${done} / ${total} steps complete`)}</span>
+          <time dateTime={new Date(roadmap.createdAt).toISOString()}>
+            {new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(roadmap.createdAt)}
+          </time>
+        </div>
+        <progress className="study-progress" max={total || 1} value={done} aria-label={pick("Yol haritası ilerlemesi", "Roadmap progress")} />
+      </div>
       <ConfirmDeleteModal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
-        title={pick("Roadmap'i sil", "Delete roadmap")}
+        title={pick("Yol haritasını sil", "Delete roadmap")}
         description={pick(
-          `"${roadmap.title}" tamamen silinecek. Bu işlem geri alınamaz.`,
-          `"${roadmap.title}" will be permanently removed. This cannot be undone.`,
+          `“${title}” ve çalışma adımları kalıcı olarak silinecek.`,
+          `“${title}” and its study steps will be permanently deleted.`,
         )}
         cascade={[
-          { label: pick("Node", "Nodes"), count: total },
+          { label: pick("Adım", "Steps"), count: total },
         ]}
-        confirmText={roadmap.title}
+        confirmText={title}
         confirmInputLabel={
           <>
             {pick(
-              "Onaylamak için roadmap adını yaz: ",
+              "Onaylamak için yol haritasının adını yaz. ",
               "To confirm, type the roadmap name: ",
             )}
             <code className="font-mono text-[12.5px] text-err">
-              {roadmap.title}
+              {title}
             </code>
           </>
         }
@@ -159,11 +87,11 @@ export function RoadmapCard({ workspaceId, roadmap }: Props) {
           await deleteRoadmap(roadmap.id);
           toast({
             variant: "info",
-            title: pick("Roadmap silindi", "Roadmap deleted"),
+            title: pick("Yol haritası silindi", "Roadmap deleted"),
           });
           setConfirmOpen(false);
         }}
       />
-    </Card>
+    </article>
   );
 }

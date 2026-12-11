@@ -1,27 +1,10 @@
 import { test, expect } from "@playwright/test";
-
-// Phase 13 — Roadmap render + interact E2E.
-//
-// We bypass the AI wizard entirely (mocking the streaming chat endpoint is
-// out of scope for v1) and seed a complete roadmap directly into Dexie via
-// IndexedDB. That covers the parts the user actually touches once a
-// roadmap exists: the list page card, the graph canvas, node selection,
-// and the Done toggle in the inspector.
-//
-// The repo + Zod parser + AI runner + token budget logic are all covered
-// by Vitest; this file is the integration layer that proves the SVG +
-// React state machine + Dexie live-queries glue still works end-to-end.
+import { installAiMocks } from "./helpers/mock-ai-routes";
+import { seedUnlockedVault } from "./helpers/seed-state";
 
 const WORKSPACE_ID = "ws_rmp_e2e";
 const ROADMAP_ID = "rmp_e2e_seed";
-
-async function openDb(page: import("@playwright/test").Page): Promise<void> {
-  // Land on a page that imports Dexie hooks so the singleton actually opens
-  // IndexedDB. Without this every direct objectStore call below races a
-  // not-yet-created database.
-  await page.goto("/dashboard");
-  await page.waitForLoadState("networkidle");
-}
+const ROADMAP_PATH = `/w/${WORKSPACE_ID}/roadmap/${ROADMAP_ID}`;
 
 async function seedRoadmap(page: import("@playwright/test").Page): Promise<void> {
   await page.evaluate(
@@ -96,8 +79,8 @@ async function seedRoadmap(page: import("@playwright/test").Page): Promise<void>
               title: "Chain rule",
               description: "Bileşik fonksiyon türevi.",
               status: "todo",
-              createdAt: now + 1,
-              updatedAt: now + 1,
+              createdAt: now - 1,
+              updatedAt: now - 1,
             },
           ];
           for (const n of nodes) tx.objectStore("roadmapNodes").put(n);
@@ -117,13 +100,13 @@ async function seedRoadmap(page: import("@playwright/test").Page): Promise<void>
   );
 }
 
-test.describe("Phase 13 — Roadmap render + interact", () => {
-  test("seeded roadmap renders, node click opens inspector, Done toggle persists", async ({
+test.describe("Roadmap study flow", () => {
+  test("suggests steps in prerequisite order and supports keyboard selection on the map", async ({
     page,
   }) => {
     test.setTimeout(60_000);
 
-    await openDb(page);
+    await seedUnlockedVault(page);
     await seedRoadmap(page);
 
     // List page card.
@@ -132,44 +115,135 @@ test.describe("Phase 13 — Roadmap render + interact", () => {
     const cardTitle = page.getByText("Backprop temelleri", { exact: false });
     await expect(cardTitle).toBeVisible({ timeout: 15_000 });
 
-    // Click the card → graph view.
     await cardTitle.first().click();
     await expect(page).toHaveURL(
       new RegExp(`/w/${WORKSPACE_ID}/roadmap/${ROADMAP_ID}$`),
       { timeout: 10_000 },
     );
 
-    // SVG canvas with the two seeded nodes. Phase 13 renders each node as a
-    // square: the label lives in a pointer-events:none <foreignObject>, and the
-    // title is ALSO emitted as an SVG <title> tooltip — so scope the visibility
-    // check to the foreignObject label to avoid a strict-mode double match.
-    const gradientLabel = page
-      .locator("svg foreignObject")
-      .getByText("Gradient", { exact: false });
-    const chainRuleLabel = page
-      .locator("svg foreignObject")
-      .getByText("Chain rule", { exact: false });
-    await expect(gradientLabel).toBeVisible({ timeout: 10_000 });
-    await expect(chainRuleLabel).toBeVisible({ timeout: 10_000 });
+    const next = page.getByRole("button", { name: /sıradaki adım|next step/i });
+    await expect(next).toContainText("Gradient");
+    const rows = page.getByRole("region", { name: /çalışma planı|study plan/i }).getByRole("listitem");
+    await expect(rows.first()).toContainText("Gradient");
+    await page.getByRole("button", { name: /Chain rule.*(önkoşul bekliyor|prerequisite pending)/i }).click();
+    const inspector = page.getByRole("complementary", { name: /adım ayrıntıları|step details/i });
+    await expect(inspector.getByRole("heading", { name: "Chain rule" })).toBeVisible();
+    await inspector.getByRole("button", { name: "Gradient", exact: true }).click();
+    await inspector.getByRole("switch").click();
+    await expect(page.getByRole("progressbar")).toHaveAttribute("value", "1");
+    await expect(next).toContainText("Chain rule");
 
-    // Select the Gradient node → NodeInspector slides in. Selection fires from
-    // the node's clickable <rect> (a no-travel tap), targeted via the
-    // data-node-id test affordance (the label foreignObject is pointer-inert).
-    await page.locator('rect[data-node-id="rmn_a"]').click();
-    const inspectorHeading = page.getByRole("heading", { name: "Gradient" });
-    await expect(inspectorHeading).toBeVisible({ timeout: 5_000 });
-
-    // Done toggle. The Switch component renders a button — its aria-label
-    // is locale-driven, so we scope by the inspector aside instead and
-    // click the only switch present.
-    const inspector = page.getByLabel(/Node detayları|Node details/);
-    await expect(inspector).toBeVisible();
-    const doneToggle = inspector.locator("button[role=\"switch\"]").first();
-    await doneToggle.click();
-
-    // Persisted progress aggregates re-fire live; the header progress label
-    // should report 1 / 2 after the toggle settles.
-    const progressLabel = page.locator("text=/\\b1 \\/ 2\\b/");
-    await expect(progressLabel).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /^(harita|map)$/i }).click();
+    const graph = page.getByRole("group", { name: /roadmap grafiği|roadmap graph/i });
+    const fitted = (await graph.getAttribute("viewBox")) ?? "";
+    await page.getByRole("button", { name: /yakınlaştır|zoom in/i }).click();
+    await expect(graph).not.toHaveAttribute("viewBox", fitted);
+    await page.getByRole("button", { name: /^(sığdır|fit)$/i }).click();
+    await expect(graph).toHaveAttribute("viewBox", fitted);
+    const chainRule = graph.getByRole("button", { name: "Chain rule", exact: true });
+    await chainRule.focus();
+    await page.keyboard.press("Enter");
+    await expect(inspector.getByRole("heading", { name: "Chain rule" })).toBeVisible();
+    await inspector.getByRole("switch").click();
+    await expect(page.getByRole("progressbar")).toHaveAttribute("value", "2");
+    await expect(next).toHaveCount(0);
   });
+});
+
+test("opens the linked note and preserves completion after a reload", async ({ page }) => {
+  await seedUnlockedVault(page);
+  await seedRoadmap(page);
+  await page.goto(ROADMAP_PATH);
+  const gradient = page.getByRole("button", { name: /^Gradient (?:başlamaya hazır|ready to start|tamamlandı|completed)$/i });
+  await gradient.click();
+  await page.getByRole("switch", { name: /tamamlandı|completed/i }).click();
+  await page.reload();
+  await gradient.click();
+  await expect(page.getByRole("switch", { name: /tamamlandı|completed/i })).toBeChecked();
+  await page.getByRole("button", { name: /bu konuyu çalış|study this/i }).click();
+  await expect(page).toHaveURL(/\/notes\?id=note_/);
+  const noteUrl = page.url();
+
+  await page.goto(ROADMAP_PATH);
+  await gradient.click();
+  await page.getByRole("button", { name: /notu aç|open note/i }).click();
+  await expect(page).toHaveURL(noteUrl);
+});
+
+test("creates a roadmap through the wizard and expands a step with the configured OAuth credential", async ({ page }) => {
+  const { workspaceId } = await seedUnlockedVault(page, {
+    extraApiKeys: [{ provider: "claude-code-oauth", plaintext: "sk-ant-oat01-e2e-mock" }],
+  });
+  await page.evaluate(() => {
+    const prefs = JSON.parse(localStorage.getItem("tme:prefs") ?? '{"state":{},"version":26}');
+    prefs.state.preferredAnthropicAuth = "oauth";
+    prefs.state.strictAnthropicAuth = true;
+    localStorage.setItem("tme:prefs", JSON.stringify(prefs));
+  });
+  const children = [{ id: "c1", title: "Directional derivative", description: "Apply the gradient to one direction." }];
+  const ai = await installAiMocks(page, {
+    chat: { textChunks: [JSON.stringify({
+      title: "Calculus essentials",
+      nodes: [{ id: "n1", title: "Gradient", description: "Compute the gradient." }],
+      edges: [],
+    })] },
+    chatResponders: [{
+      label: "subtasks",
+      match: ({ system }) => JSON.stringify(system).includes("Child ID"),
+      textChunks: [JSON.stringify({ children, edges: [] })],
+    }],
+  });
+  await page.goto(`/w/${workspaceId}/roadmap`);
+  await page.getByRole("button", { name: /yeni (yol haritası|roadmap)|new roadmap/i }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").first().fill("Differential calculus");
+  await dialog.getByRole("button", { name: /^(İleri|Next)$/ }).click();
+  await dialog.getByRole("button", { name: /^(İleri|Next)$/ }).click();
+  await Promise.all([
+    page.waitForRequest("**/api/ai/chat-oauth"),
+    dialog.getByRole("button", { name: /(?:roadmap|yol haritası) oluştur|create roadmap/i }).click(),
+  ]);
+  await expect(page.getByRole("heading", { name: "Calculus essentials" })).toBeVisible();
+  await page.getByRole("button", { name: /^(sıradaki adım|next step).*Gradient/i }).click();
+  await Promise.all([
+    page.waitForRequest("**/api/ai/chat-oauth"),
+    page.getByRole("button", { name: /alt konuları üret|create subtasks/i }).click(),
+  ]);
+  await expect(page.getByRole("button", { name: /Directional derivative.*(önkoşul bekliyor|prerequisite pending)/i })).toBeVisible();
+  expect(ai.responderHits("subtasks")).toBe(1);
+  await page.getByRole("switch").click();
+  const next = page.getByRole("button", { name: /^(sıradaki adım|next step).*Directional derivative/i });
+  await next.click();
+  const remove = page.getByRole("button", { name: /^(adımı sil|delete step)$/i });
+  await remove.click();
+  await page.getByRole("dialog").getByRole("button", { name: /^(İptal|Cancel)$/ }).click();
+  await expect(next).toBeVisible();
+  await remove.click();
+  await page.getByRole("dialog").getByRole("button", { name: /^(adımı sil|delete step)$/i }).click();
+  await expect(page.getByText(/tüm adımlar tamamlandı|all steps complete/i)).toBeVisible();
+});
+
+test("a generated deck opens directly and a successful review advances the roadmap", async ({ page }) => {
+  await seedUnlockedVault(page);
+  await seedRoadmap(page);
+  await installAiMocks(page, {
+    chat: { textChunks: [JSON.stringify({ cards: [{ question: "What is a gradient?", answer: "A vector of partial derivatives." }] })] },
+  });
+  await page.goto(ROADMAP_PATH);
+  const next = page.getByRole("button", { name: /^(sıradaki adım|next step)/i });
+  await next.click();
+  await page.getByRole("button", { name: /flashcard üret|make flashcards/i }).click();
+  await expect(page).toHaveURL(/\/cards\?deck=deck_/);
+  const deckUrl = page.url();
+  await expect(page.getByRole("button", { name: /what is a gradient/i })).toBeVisible();
+  await page.getByRole("button", { name: /^(tekrarı başlat|start review): Gradient$/i }).click();
+  await page.getByRole("button", { name: /cevabı göster|show answer/i }).click();
+  await page.getByRole("button", { name: /^(İyi|Good)(?: |$)/ }).click();
+  await expect(page.getByRole("heading", { name: /oturum tamamlandı|session complete/i })).toBeVisible();
+
+  await page.goto(ROADMAP_PATH);
+  await expect(next).toContainText("Chain rule");
+  await page.getByRole("button", { name: /^Gradient (?:tamamlandı|completed)$/i }).click();
+  const deckLink = page.getByRole("link", { name: /desteyi aç|open deck/i });
+  expect(new URL((await deckLink.getAttribute("href")) ?? "", page.url()).href).toBe(deckUrl);
 });

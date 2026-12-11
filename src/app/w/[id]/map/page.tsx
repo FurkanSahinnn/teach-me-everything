@@ -1,257 +1,186 @@
-"use client";
+﻿"use client";
 
-import { ChevronRight, Network, Sparkles } from "lucide-react";
+import { ArrowRight, BookOpen, Network, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { useRouteParams } from "@/lib/utils/route-params";
-import { useTranslations } from "next-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { ConceptInspector } from "@/components/concepts/ConceptInspector";
 import { MindMapCanvas } from "@/components/concepts/MindMapCanvas";
+import { ExtractConceptsModal } from "@/components/settings/ExtractConceptsModal";
 import { Button } from "@/components/ui/Button";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import {
-  useConceptEdgesByWorkspace,
-  useConceptsByWorkspace,
-  useWorkspace,
-} from "@/lib/db/hooks";
-import { usePrefs } from "@/stores/prefs";
+import type { ConceptEdgeRecord, ConceptRecord } from "@/lib/concepts/types";
+import { useConceptEdgesByWorkspace, useConceptsByWorkspace, useSources, useWorkspace } from "@/lib/db/hooks";
 import { cn } from "@/lib/utils/cn";
+import { useRouteParams } from "@/lib/utils/route-params";
+import { usePrefs } from "@/stores/prefs";
+
+const NO_CONCEPTS: ConceptRecord[] = [];
+const NO_EDGES: ConceptEdgeRecord[] = [];
 
 export default function MindMapPage() {
-  const params = useRouteParams<{ id: string }>();
-  const workspaceId = params.id;
-  const ws = useWorkspace(workspaceId);
+  const { id: workspaceId } = useRouteParams<{ id: string }>();
+  const workspace = useWorkspace(workspaceId);
   const loadedConcepts = useConceptsByWorkspace(workspaceId);
-  const concepts = useMemo(() => loadedConcepts ?? [], [loadedConcepts]);
-  const edges = useConceptEdgesByWorkspace(workspaceId) ?? [];
-  const t = useTranslations("map");
+  const loadedEdges = useConceptEdgesByWorkspace(workspaceId);
+  const concepts = loadedConcepts ?? NO_CONCEPTS;
+  const edges = loadedEdges ?? NO_EDGES;
+  const sources = useSources(workspaceId);
+  const locale = usePrefs((state) => state.locale);
   const pick = useLocalePick();
-
+  const [viewLocale, setViewLocale] = useState(locale);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-
-  // Local per-view language toggle, only meaningful when some concept carries
-  // an English companion (langMode "both" extraction). base label/definition
-  // hold Turkish; *En fields hold English. Defaults to the user's global locale
-  // so the map opens in their preferred language; never mutates global state.
-  const prefLocale = usePrefs((s) => s.locale);
-  const [viewLocale, setViewLocale] = useState<"tr" | "en">(prefLocale);
-  const hasBilingual = useMemo(
-    () => concepts.some((c) => c.labelEn !== undefined),
-    [concepts],
-  );
-
-  // Swap concept text to the chosen language only when a bilingual graph is
-  // shown EN — otherwise pass concepts through untouched (same reference, so
-  // the canvas doesn't re-run its force layout).
-  const displayConcepts = useMemo(() => {
+  const [focus, setFocus] = useState<{ id: string } | null>(null);
+  const [search, setSearch] = useState("");
+  const [extractOpen, setExtractOpen] = useState(false);
+  const hasBilingual = concepts.some((concept) => concept.labelEn !== undefined);
+  const displayed = useMemo(() => {
     if (!hasBilingual || viewLocale !== "en") return concepts;
-    return concepts.map((c) => ({
-      ...c,
-      label: c.labelEn ?? c.label,
-      ...(c.definitionEn !== undefined ? { definition: c.definitionEn } : {}),
+    return concepts.map((concept) => ({
+      ...concept,
+      label: concept.labelEn ?? concept.label,
+      ...(concept.definitionEn !== undefined ? { definition: concept.definitionEn } : {}),
     }));
   }, [concepts, hasBilingual, viewLocale]);
+  const selected = displayed.find((concept) => concept.id === selectedId) ?? null;
+  const matches = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase(viewLocale);
+    return displayed.filter((concept) => [concept.label, concept.labelEn, concept.definition].some((field) =>
+      field?.toLocaleLowerCase(viewLocale).includes(query),
+    )).sort((a, b) => a.label.localeCompare(b.label, viewLocale));
+  }, [displayed, search, viewLocale]);
 
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [canvasSize, setCanvasSize] = useState({ width: 800, height: 500 });
+  if (workspace === null) notFound();
+  const title = pick("Zihin haritası", "Mind map");
+  const hasReadySource = sources.some((source) => source.ingestStatus === "ready");
 
-  // Track canvas container size so the layout adapts to window resize +
-  // sidebar toggle without redoing layout on every interaction.
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      setCanvasSize({
-        width: Math.max(320, Math.floor(width)),
-        height: Math.max(320, Math.floor(height)),
-      });
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const selectedConcept = useMemo(
-    () => displayConcepts.find((c) => c.id === selectedId) ?? null,
-    [displayConcepts, selectedId],
-  );
-
-  if (ws === undefined) return null;
-  if (ws === null) notFound();
-
-  const breadcrumb = [
-    t("dashboard"),
-    pick(ws.name, ws.nameEn ?? ws.name),
-    t("zihin_haritasi"),
-  ];
+  function explore(id: string | null) {
+    setSelectedId(id);
+    setFocus(id ? { id } : null);
+  }
 
   return (
-    <AppShell workspaceId={workspaceId} breadcrumb={breadcrumb}>
-      <div className="flex h-[calc(100vh-var(--topbar-h,56px))] flex-col">
-        <header className="flex items-center justify-between gap-3 border-b border-rule-soft px-6 py-3">
-          <div className="min-w-0">
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-ink-3">
-              {pick(ws.name, ws.nameEn ?? ws.name)}
+    <AppShell
+      workspaceId={workspaceId}
+      breadcrumb={[pick(workspace?.name ?? "", workspace?.nameEn ?? workspace?.name ?? ""), title]}
+    >
+      <div className="@container mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-9 lg:py-8">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <span className="grid size-11 shrink-0 place-items-center rounded-2xl border border-accent-soft bg-accent-wash text-accent-ink">
+              <Network className="size-5" aria-hidden />
+            </span>
+            <div>
+              <h1 className="font-serif text-[clamp(1.85rem,4vw,2.5rem)] leading-none tracking-[-0.04em] text-ink">{title}</h1>
+              {concepts.length > 0 ? (
+                <p className="mt-2 text-sm text-ink-3">
+                  {pick(`${concepts.length} kavram · ${edges.length} bağlantı`, `${concepts.length} concepts · ${edges.length} connections`)}
+                </p>
+              ) : null}
             </div>
-            <h1 className="mt-0.5 font-serif text-[20px] font-normal leading-tight tracking-[-0.005em]">
-              {pick("Zihin haritası", "Mind map")}
-            </h1>
           </div>
-          <div className="flex items-center gap-2 text-[11.5px] font-mono text-ink-3">
+          <div className="flex flex-wrap items-center gap-2">
             {hasBilingual ? (
-              <div
-                className="mr-1 flex items-center rounded-[8px] border border-rule-soft bg-paper-2 p-0.5 text-[11px] font-mono font-medium"
-                role="group"
-                aria-label={pick("Dil", "Language")}
-              >
-                {(["tr", "en"] as const).map((lc) => (
-                  <button
-                    key={lc}
-                    type="button"
-                    onClick={() => setViewLocale(lc)}
-                    aria-pressed={viewLocale === lc}
-                    className={cn(
-                      "rounded-[6px] px-2 py-0.5 uppercase tracking-[0.04em] transition-colors",
-                      viewLocale === lc
-                        ? "bg-accent text-paper"
-                        : "text-ink-3 hover:text-ink",
-                    )}
-                  >
-                    {lc}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                value={viewLocale}
+                options={[{ value: "tr", label: "TR" }, { value: "en", label: "EN" }]}
+                onChange={setViewLocale}
+                ariaLabel={pick("Kavram dili", "Concept language")}
+              />
             ) : null}
-            <span>{concepts.length} {pick("konsept", "concepts")}</span>
-            <span aria-hidden>·</span>
-            <span>{edges.length} {pick("kenar", "edges")}</span>
-            <Link href="/settings/concepts" className="ml-3">
-              <Button size="sm">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {pick("Yeniden çıkar", "Re-extract")}
+            {hasReadySource ? (
+              <Button variant="ghost" size="sm" onClick={() => setExtractOpen(true)} className="border-accent-soft bg-accent-wash text-accent-ink shadow-none">
+                <Sparkles className="size-4" aria-hidden />
+                {pick("Kavramları çıkar", "Extract concepts")}
               </Button>
-            </Link>
+            ) : null}
           </div>
         </header>
 
-        {concepts.length === 0 ? (
-          <div className="flex-1 grid place-items-center px-6">
-            <EmptyState
-              icon={<Network className="h-6 w-6" aria-hidden />}
-              title={pick(
-                "Bu workspace için henüz konsept yok.",
-                "No concepts for this workspace yet.",
-              )}
-              description={pick(
-                "Settings → Konseptler üzerinden modeli çalıştır; kaynak chunk'larından bir konsept grafiği üretir.",
-                "Run extraction from Settings → Concepts; it builds a concept graph from your source chunks.",
-              )}
-              action={{
-                label: pick("Konseptleri çıkar", "Extract concepts"),
-                href: "/settings/concepts",
-              }}
-            />
-          </div>
+        {!loadedConcepts || !loadedEdges ? (
+          <Skeleton variant="rect" height={400} />
+        ) : concepts.length === 0 ? (
+          <section className="grid min-h-80 place-items-center rounded-3xl border border-dashed border-rule-strong bg-paper-2 px-6 py-12 text-center">
+            <div className="max-w-[30rem]">
+              <Network className="mx-auto mb-4 size-8 text-accent" aria-hidden />
+              <h2 className="font-serif text-3xl text-ink">{pick("Fikirler nasıl bağlanıyor?", "How do the ideas connect?")}</h2>
+              <p className="mt-3 text-sm leading-6 text-ink-3">
+                {hasReadySource
+                  ? pick("Kaynaklarından kavramları çıkar ve aralarındaki bağlantıları haritada keşfet.", "Extract concepts from your sources and explore how they connect.")
+                  : pick("Haritayı oluşturmak için bu çalışma alanına bir kaynak ekle ve hazırlanmasını bekle.", "Add a source to this workspace and let it finish indexing to build a map.")}
+              </p>
+              {!hasReadySource ? (
+                <Link href={`/w/${workspaceId}`} className="mt-5 inline-flex items-center gap-2 rounded-xl border border-rule bg-paper px-4 py-2.5 text-sm font-semibold text-ink hover:border-accent">
+                  <BookOpen className="size-4" aria-hidden /> {pick("Kaynaklara git", "Go to sources")}
+                </Link>
+              ) : null}
+            </div>
+          </section>
         ) : (
-          <>
-            {/* Desktop: 2-column canvas + inspector */}
-            <div className="hidden flex-1 overflow-hidden md:flex">
-              <div ref={containerRef} className="relative flex-1 bg-paper">
+          <div className="grid items-start gap-4 [--map-height:clamp(310px,57dvh,760px)] @3xl:grid-cols-[minmax(0,1fr)_minmax(16rem,19rem)]">
+            <section className="min-w-0 overflow-hidden rounded-2xl border border-rule bg-paper">
+              <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+                <h2 className="text-sm font-semibold text-ink">{pick("Bağlantılar", "Connections")}</h2>
+                <span className="hidden text-xs text-ink-3 @lg:inline">{pick("Sürükleyerek gezin", "Drag to pan")}</span>
+              </div>
+              <div className="relative h-[var(--map-height)] overflow-hidden bg-paper-2 [background-image:radial-gradient(var(--color-rule-strong)_0.6px,transparent_0.6px)] [background-size:20px_20px]">
                 <MindMapCanvas
-                  concepts={displayConcepts}
+                  concepts={displayed}
                   edges={edges}
-                  width={canvasSize.width}
-                  height={canvasSize.height}
-                  {...(selectedId !== null ? { selectedId } : {})}
+                  selectedId={selected?.id ?? null}
+                  focus={focus}
                   onSelect={setSelectedId}
                 />
               </div>
-              <aside className="hidden w-[360px] shrink-0 border-l border-rule-soft bg-paper-2 md:block">
-                <ConceptInspector
-                  concept={selectedConcept}
-                  concepts={displayConcepts}
-                  edges={edges}
-                  onSelect={setSelectedId}
-                />
-              </aside>
-            </div>
-
-            {/* Mobile: read-only concept list */}
-            <div className="flex-1 overflow-y-auto md:hidden">
-              <ConceptList
-                concepts={displayConcepts}
-                edges={edges}
-                onTap={(id) => {
-                  setSelectedId(id);
-                  setMobileSheetOpen(true);
-                }}
-              />
-            </div>
-            {mobileSheetOpen && selectedConcept ? (
-              <div className="fixed inset-0 z-40 flex flex-col bg-paper md:hidden">
-                <ConceptInspector
-                  concept={selectedConcept}
-                  concepts={displayConcepts}
-                  edges={edges}
-                  onSelect={(id) => setSelectedId(id)}
-                  onClose={() => setMobileSheetOpen(false)}
-                />
+            </section>
+            <aside aria-label={pick("Kavramları keşfet", "Explore concepts")} className="min-w-0 rounded-2xl border border-rule bg-paper @3xl:max-h-[calc(var(--map-height)+46px)] @3xl:overflow-y-auto @3xl:overscroll-contain">
+              <div className="border-b border-rule p-4">
+                <label htmlFor="concept-search" className="mb-2 block text-sm font-semibold text-ink">{pick("Kavramlar", "Concepts")}</label>
+                <div className="flex items-center gap-2 rounded-xl border border-rule-strong bg-paper-2 px-3 focus-within:border-accent">
+                  <Search className="size-4 shrink-0 text-ink-3" aria-hidden />
+                  <input
+                    id="concept-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder={pick("Kavram ara…", "Search concepts…")}
+                    className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-3"
+                  />
+                </div>
+                <div className="mt-3 max-h-40 overflow-y-auto overscroll-contain">
+                  {matches.length ? (
+                    <ul className="space-y-1">
+                      {matches.map((concept) => (
+                        <li key={concept.id}>
+                          <button
+                            type="button"
+                            aria-pressed={selected?.id === concept.id}
+                            onClick={() => explore(concept.id)}
+                            className={cn(
+                              "flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                              selected?.id === concept.id ? "bg-accent-wash font-semibold text-accent-ink" : "text-ink-2 hover:bg-paper-2",
+                            )}
+                          >
+                            <span>{concept.label}</span>
+                            <ArrowRight className="size-3.5 shrink-0" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p role="status" className="px-2 py-2 text-sm text-ink-3">{pick("Eşleşen kavram yok.", "No matching concepts.")}</p>
+                  )}
+                </div>
               </div>
-            ) : null}
-          </>
+              <ConceptInspector concept={selected} concepts={displayed} edges={edges} onSelect={explore} />
+            </aside>
+          </div>
         )}
       </div>
+      {extractOpen ? <ExtractConceptsModal open workspaceId={workspaceId} onClose={() => setExtractOpen(false)} /> : null}
     </AppShell>
-  );
-}
-
-function ConceptList({
-  concepts,
-  edges,
-  onTap,
-}: {
-  concepts: NonNullable<ReturnType<typeof useConceptsByWorkspace>>;
-  edges: NonNullable<ReturnType<typeof useConceptEdgesByWorkspace>>;
-  onTap: (id: string) => void;
-}) {
-  const pick = useLocalePick();
-  const edgeCountById = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of edges) {
-      m.set(e.fromId, (m.get(e.fromId) ?? 0) + 1);
-      m.set(e.toId, (m.get(e.toId) ?? 0) + 1);
-    }
-    return m;
-  }, [edges]);
-  return (
-    <div className="divide-y divide-rule-soft">
-      {concepts.map((c) => (
-        <button
-          key={c.id}
-          onClick={() => onTap(c.id)}
-          className={cn(
-            "group flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-[background-color,border-color] duration-[180ms] ease-[cubic-bezier(0.2,0.6,0.2,1)] hover:bg-paper-2 active:bg-paper-3 focus:outline-none focus-visible:bg-paper-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/50",
-          )}
-        >
-          <div className="min-w-0">
-            <div className="text-[14px] text-ink transition-colors group-hover:text-accent-ink">{c.label}</div>
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
-              {c.kind} · {edgeCountById.get(c.id) ?? 0}{" "}
-              {pick("ilişki", "edges")}
-            </div>
-          </div>
-          <ChevronRight
-            className="h-4 w-4 shrink-0 text-ink-4 transition-[transform,color] duration-[180ms] group-hover:translate-x-0.5 group-hover:text-accent"
-            aria-hidden
-          />
-        </button>
-      ))}
-    </div>
   );
 }

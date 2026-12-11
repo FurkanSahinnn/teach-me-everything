@@ -110,7 +110,7 @@ export async function installAiMocks(
     });
   });
 
-  await page.route("**/api/ai/chat", async (route: Route, req: Request) => {
+  await page.route(/\/api\/ai\/chat(?:-oauth)?$/, async (route: Route, req: Request) => {
     chatHits += 1;
 
     let parsedBody: ChatRequestBody = {};

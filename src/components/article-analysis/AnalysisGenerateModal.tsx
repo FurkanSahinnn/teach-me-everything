@@ -2,573 +2,250 @@
 
 import { FileText, Loader2, Sparkles, Upload } from "lucide-react";
 import Link from "next/link";
-import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { findChatOption } from "@/lib/ai/model-options";
 import { computeCostUsd } from "@/lib/ai/pricing";
 import { useArticleAnalysisRunner } from "@/lib/ai/runners/article-analysis-runner";
+import { ARTICLE_WINDOW_TOKENS } from "@/lib/article-analysis/token-budget";
+import type { AnalysisTargetLang } from "@/lib/article-analysis/types";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useArticleAnalysis, useSources } from "@/lib/db/hooks";
-import {
-  ingestPdfForAnalysis,
-  IngestPdfError,
-  type IngestPdfHandle,
-} from "@/lib/ingest/ingest-pdf-source";
-import type { AnalysisTargetLang } from "@/lib/article-analysis/types";
-import { ARTICLE_WINDOW_TOKENS } from "@/lib/article-analysis/token-budget";
-import { usePrefs } from "@/stores/prefs";
+import { ingestPdfForAnalysis, IngestPdfError, type IngestPdfHandle } from "@/lib/ingest/ingest-pdf-source";
 import { cn } from "@/lib/utils/cn";
+import { usePrefs } from "@/stores/prefs";
 
 type Props = {
   workspaceId: string;
-  // When given, the picker is preselected + locked to this source (the
-  // "analyze this source" entry point). Omitted ⇒ free pick from the list.
-  sourceId?: string | undefined;
+  sourceId?: string;
+  initialLanguage?: AnalysisTargetLang;
   open: boolean;
   onClose: () => void;
-  onGenerated?: ((analysisId: string) => void) | undefined;
+  onGenerated?: (analysisId: string) => void;
 };
 
-// Rough pre-run estimate — a "~tahmini", never an invoice.
-//
-// Short papers use one writing call. Long papers add section extraction calls
-// before the writer; the estimate remains a rough BYOK guide.
+const PAPER_TYPES = new Set(["pdf", "arxiv", "docx"]);
 
-function bareModelId(binding: string): string {
-  return findChatOption(binding)?.modelId ?? binding;
-}
-
-function estimateCostUsd(
-  tokenSum: number,
-  bindings: { extract: string; synthesize: string },
-): number {
-  if (tokenSum <= 0) return 0;
-  const windowTokens = Math.min(tokenSum, ARTICLE_WINDOW_TOKENS);
-  const long = tokenSum > ARTICLE_WINDOW_TOKENS;
-  const groups = long ? Math.max(1, Math.ceil(tokenSum / 6000)) : 0;
-  const extract = long ? computeCostUsd(bareModelId(bindings.extract), {
-    input_tokens: tokenSum + groups * 300,
-    output_tokens: groups * 650,
+function estimateCostUsd(tokenSum: number, extractModel: string, writerModel: string): number {
+  const window = Math.min(tokenSum, ARTICLE_WINDOW_TOKENS);
+  const groups = tokenSum > ARTICLE_WINDOW_TOKENS ? Math.ceil(tokenSum / 6000) : 0;
+  const extract = groups ? computeCostUsd(extractModel, {
+    input_tokens: tokenSum + groups * 300, output_tokens: groups * 650,
   }) : 0;
-  const synthesize = computeCostUsd(bareModelId(bindings.synthesize), {
-    input_tokens: windowTokens + groups * 700,
-    output_tokens: 8000,
-  });
-  return extract + synthesize * 1.25;
+  const writer = computeCostUsd(writerModel, { input_tokens: window + groups * 700, output_tokens: 8000 });
+  return extract + writer * 1.25;
 }
-
-// Pretty label for the adaptive brief progress events.
-const STAGE_ORDER = ["prepare", "map", "synthesize", "expand"] as const;
 
 export function AnalysisGenerateModal(props: Props) {
-  return props.open ? <AnalysisGenerateSession key={`${props.workspaceId}:${props.sourceId ?? "upload"}`} {...props} /> : null;
+  return props.open ? <AnalysisGenerateSession key={`${props.workspaceId}:${props.sourceId ?? "library"}`} {...props} /> : null;
 }
 
-function AnalysisGenerateSession({
-  workspaceId,
-  sourceId,
-  open,
-  onClose,
-  onGenerated,
-}: Props) {
+function AnalysisGenerateSession({ workspaceId, sourceId, initialLanguage, onClose, onGenerated }: Props) {
   const pick = useLocalePick();
-  const locale = usePrefs((s) => s.locale);
-  const aiResponseLocale = usePrefs((s) => s.aiResponseLocale);
-  const mb = usePrefs((s) => s.modelBindings);
-  // Only the locked (regenerate / from-source) path needs the source title.
+  const locale = usePrefs((state) => state.locale);
+  const responseLocale = usePrefs((state) => state.aiResponseLocale);
+  const extractModel = usePrefs((state) => state.modelBindings.analysisExtract);
+  const writerModel = usePrefs((state) => state.modelBindings.analysisSynthesize);
   const sources = useSources(workspaceId);
-
-  const defaultLang: AnalysisTargetLang =
-    aiResponseLocale === "en"
-      ? "en"
-      : aiResponseLocale === "tr"
-        ? "tr"
-        : locale === "en"
-          ? "en"
-          : "tr";
-
-  const [selectedSourceId, setSelectedSourceId] = useState<string>(
-    sourceId ?? "",
+  const [selectedId, setSelectedId] = useState(sourceId ?? "");
+  const [language, setLanguage] = useState<AnalysisTargetLang>(
+    initialLanguage ?? (responseLocale === "tr" || responseLocale === "en" ? responseLocale : locale),
   );
-  const [targetLang, setTargetLang] = useState<AnalysisTargetLang>(defaultLang);
-  const [tokenSum, setTokenSum] = useState<number | null>(null);
-
-  // Drag-and-drop PDF ingest state (the non-locked entry point). The dropped
-  // PDF is parsed → chunked → persisted as a ready source, then analyzed —
-  // so the user never picks from the mixed Sources list (where a non-article
-  // could be selected by mistake).
-  const [ingest, setIngest] = useState<{
-    phase: "idle" | "ingesting" | "ready" | "error";
-    pct: number;
-    error?: string;
-  }>({ phase: "idle", pct: 0 });
-  const [ingestedTitle, setIngestedTitle] = useState<string>("");
-  const ingestHandleRef = useRef<IngestPdfHandle | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
+  const [sizing, setSizing] = useState<{ sourceId: string; tokens: number } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState("");
+  const uploadRef = useRef<IngestPdfHandle | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const { state, generate, cancel } = useArticleAnalysisRunner();
-  const liveAnalysis = useArticleAnalysis(state.analysisId);
-  const notifiedRef = useRef(false);
+  const live = useArticleAnalysis(state.analysisId);
+  const reported = useRef(false);
+  const readyPapers = (sources ?? []).filter((source) => source.ingestStatus === "ready" && PAPER_TYPES.has(source.type));
+  const chosen = sources?.find((source) => source.id === selectedId);
+  const running = state.phase === "running";
+  const busy = running || uploadProgress !== null;
+  const canAnalyze = chosen?.ingestStatus === "ready" && !busy;
+  const tokens = sizing?.sourceId === selectedId ? sizing.tokens : null;
+  const usesArxivFullText = chosen?.type === "arxiv" && chosen.meta?.extractor === "arxiv-api";
+  const extract = findChatOption(extractModel);
+  const writer = findChatOption(writerModel);
+  const estimate = tokens && !usesArxivFullText
+    ? estimateCostUsd(tokens, extract?.modelId ?? extractModel, writer?.modelId ?? writerModel) : 0;
 
-  // Closing unmounts this session, so a reopened form cannot receive an old
-  // ingestion's completion or reuse a cancelled analysis runner.
   useEffect(() => () => {
-    ingestHandleRef.current?.cancel();
-    ingestHandleRef.current = null;
+    uploadRef.current?.cancel();
+    uploadRef.current = null;
   }, []);
 
-  const locked = Boolean(sourceId);
-  const effectiveSourceId = locked ? (sourceId as string) : selectedSourceId;
-  const [previousSource, setPreviousSource] = useState(effectiveSourceId);
-  if (previousSource !== effectiveSourceId) {
-    setPreviousSource(effectiveSourceId);
-    setTokenSum(null);
-  }
-
-  // Pull the token sum for the chosen source to drive the cost estimate.
   useEffect(() => {
-    if (!open || !effectiveSourceId) return;
+    if (!selectedId) return;
     let cancelled = false;
-    void listChunksBySource(effectiveSourceId).then((chunks) => {
-      if (cancelled) return;
-      setTokenSum(chunks.reduce((sum, c) => sum + (c.tokenCount ?? 0), 0));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, effectiveSourceId]);
+    void listChunksBySource(selectedId).then((chunks) => {
+      if (!cancelled) setSizing({ sourceId: selectedId, tokens: chunks.reduce((sum, chunk) => sum + (chunk.tokenCount ?? 0), 0) });
+    }).catch(() => { if (!cancelled) setSizing(null); });
+    return () => { cancelled = true; };
+  }, [selectedId]);
 
-  // Navigate / notify once the run finishes successfully.
   useEffect(() => {
-    if (state.phase === "done" && state.analysisId && !notifiedRef.current) {
-      notifiedRef.current = true;
+    if (state.phase === "done" && state.analysisId && !reported.current) {
+      reported.current = true;
       onGenerated?.(state.analysisId);
     }
   }, [state.phase, state.analysisId, onGenerated]);
 
-  const estimate = useMemo(
-    () =>
-      estimateCostUsd(tokenSum ?? 0, {
-        extract: mb.analysisExtract,
-        synthesize: mb.analysisSynthesize,
-      }),
-    [tokenSum, mb.analysisExtract, mb.analysisSynthesize],
-  );
-
-  const running = state.phase === "running";
-
-  function handleClose(): void {
-    if (running) cancel();
-    ingestHandleRef.current?.cancel();
+  function close(): void {
+    cancel();
+    uploadRef.current?.cancel();
+    uploadRef.current = null;
     onClose();
   }
 
-  function startIngest(file: File): void {
-    const isPdf =
-      file.type === "application/pdf" ||
-      file.name.toLowerCase().endsWith(".pdf");
-    if (!isPdf) {
-      setIngest({
-        phase: "error",
-        pct: 0,
-        error: pick(
-          "Yalnız PDF dosyaları desteklenir.",
-          "Only PDF files are supported.",
-        ),
-      });
+  function upload(file: File): void {
+    if (busy) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setUploadError(pick("Yalnızca PDF yükleyebilirsin.", "Choose a PDF file."));
       return;
     }
-    ingestHandleRef.current?.cancel();
-    setSelectedSourceId("");
-    setIngestedTitle("");
-    setIngest({ phase: "ingesting", pct: 0 });
-    const handle = ingestPdfForAnalysis(file, workspaceId, (p) => {
-      setIngest((cur) =>
-        cur.phase === "ingesting" ? { ...cur, pct: p.pct } : cur,
-      );
+    setUploadError("");
+    setUploadProgress(0);
+    const handle = ingestPdfForAnalysis(file, workspaceId, ({ pct }) => {
+      if (uploadRef.current) setUploadProgress(pct);
     });
-    ingestHandleRef.current = handle;
-    void handle.promise.then(
-      (res) => {
-        if (ingestHandleRef.current !== handle) return; // superseded / closed
-        setSelectedSourceId(res.sourceId);
-        setIngestedTitle(res.title);
-        setIngest({ phase: "ready", pct: 100 });
-      },
-      (err) => {
-        if (ingestHandleRef.current !== handle) return;
-        const noText = err instanceof IngestPdfError && err.code === "no_text";
-        setIngest({
-          phase: "error",
-          pct: 0,
-          error: noText
-            ? pick(
-                "PDF'ten metin çıkarılamadı (taranmış görüntü olabilir).",
-                "No text could be extracted (the PDF may be a scanned image).",
-              )
-            : pick(
-                "PDF işlenemedi. Başka bir dosya dene.",
-                "Could not process the PDF. Try another file.",
-              ),
-        });
-      },
-    );
-  }
-
-  function onDropPdf(e: DragEvent<HTMLDivElement>): void {
-    e.preventDefault();
-    // Stop the global SourceUploadProvider's window-level drop handler from
-    // ALSO queueing this file into the normal source-upload flow.
-    e.stopPropagation();
-    if (ingest.phase === "ingesting") return;
-    const f = e.dataTransfer.files?.[0];
-    if (f) startIngest(f);
-  }
-
-  function onDragOverPdf(e: DragEvent<HTMLDivElement>): void {
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  function handleGenerate(): void {
-    if (running || !effectiveSourceId) return;
-    let title: string;
-    if (locked) {
-      const src = (sources ?? []).find((s) => s.id === effectiveSourceId);
-      title = src
-        ? pick(src.title, src.titleEn ?? src.title)
-        : pick("Kaynak", "Source");
-    } else {
-      title = ingestedTitle || pick("Makale", "Article");
-    }
-    void generate({
-      workspaceId,
-      sourceId: effectiveSourceId,
-      title,
-      targetLang,
+    uploadRef.current = handle;
+    void handle.promise.then((result) => {
+      if (uploadRef.current !== handle) return;
+      setSelectedId(result.sourceId);
+    }, (error) => {
+      if (uploadRef.current !== handle) return;
+      setUploadError(error instanceof IngestPdfError && error.code === "no_text"
+        ? pick("PDF’ten metin çıkarılamadı. Metin seçilebilen bir dosya dene.", "No text could be extracted. Try a PDF with selectable text.")
+        : pick("PDF işlenemedi. Başka bir dosya dene.", "Could not process the PDF. Try another file."));
+    }).finally(() => {
+      if (uploadRef.current !== handle) return;
+      uploadRef.current = null;
+      setUploadProgress(null);
     });
   }
 
-  const modelRow = (label: string, binding: string) => {
-    const opt = findChatOption(binding);
-    return (
-      <div className="flex items-center justify-between gap-3 text-[12px]">
-        <span className="text-ink-4">{label}</span>
-        <span className="truncate font-mono text-ink-2">
-          {opt?.label ?? binding}
-        </span>
-      </div>
-    );
-  };
-
-  const stageLabel = (
-    stage: (typeof STAGE_ORDER)[number],
-    index?: number | undefined,
-    total?: number | undefined,
-  ): string => {
-    switch (stage) {
-      case "prepare":
-        return pick("Makale hazırlanıyor", "Preparing article");
-      case "map":
-        return total
-          ? pick(
-              `Bölüm özetleri ${(index ?? 0) + 1}/${total}`,
-              `Section summaries ${(index ?? 0) + 1}/${total}`,
-            )
-          : pick("Bölüm özetleri", "Section summaries");
-      case "synthesize":
-        return pick("Okuma dosyası yazılıyor", "Writing reading brief");
-      case "expand":
-        return pick("Ayrıntılar derinleştiriliyor", "Expanding missing detail");
-    }
-  };
-
-  const currentStageIndex =
-    state.progress && state.progress.stage !== "done"
-      ? STAGE_ORDER.indexOf(
-          state.progress.stage as (typeof STAGE_ORDER)[number],
-        )
-      : -1;
+  const stage = state.progress;
+  const progressLabel = stage?.stage === "map" && stage.total
+    ? pick(`Bölümler özetleniyor · ${(stage.index ?? 0) + 1} / ${stage.total}`, `Summarizing sections · ${(stage.index ?? 0) + 1} / ${stage.total}`)
+    : stage?.stage === "expand" ? pick("Ayrıntılar tamamlanıyor…", "Adding detail…")
+    : stage?.stage === "synthesize" ? pick("Analiz yazılıyor…", "Writing the analysis…")
+    : stage?.stage === "done" ? pick("Analiz kaydediliyor…", "Saving analysis…")
+    : pick("Makale hazırlanıyor…", "Preparing the paper…");
+  const priorError = state.phase === "error" ? state.error : undefined;
 
   return (
-    <Modal
-      open={open}
-      onClose={handleClose}
-      size="lg"
-      title={pick("Makale analizi", "Article analysis")}
-      description={pick(
-        "Makaleyi kaynaklarıyla birlikte anlaşılır bir okuma dosyasına dönüştür.",
-        "Turn a paper into a clear, source-linked reading brief.",
-      )}
-      footer={
-        <div className="flex w-full items-center justify-between gap-2">
-          <Button variant="ghost" size="sm" onClick={handleClose}>
-            {running ? pick("İptal et", "Cancel") : pick("Kapat", "Close")}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleGenerate}
-            disabled={running || !effectiveSourceId}
-          >
-            {running ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                {pick("Analiz ediliyor…", "Analyzing…")}
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {pick("Analiz et", "Analyze")}
-              </>
-            )}
-          </Button>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        {/* Article PDF — drag-and-drop upload (or locked to a preselected source) */}
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium text-ink">
-            {pick("Makale (PDF)", "Article (PDF)")}
-          </span>
-          {locked ? (
-            <div className="flex items-center gap-2 rounded-[10px] border border-rule-soft bg-paper-2 px-3 py-2 text-[13px] text-ink-2">
-              <FileText className="h-3.5 w-3.5 shrink-0 text-ink-4" aria-hidden />
-              <span className="truncate">
-                {(() => {
-                  const s = (sources ?? []).find((x) => x.id === sourceId);
-                  return s
-                    ? pick(s.title, s.titleEn ?? s.title)
-                    : pick("Seçili kaynak", "Selected source");
-                })()}
-              </span>
+    <Modal open onClose={close} size="lg" title={pick("Makale analizi", "Article analysis")}
+      description={pick("Çalışma alanından bir makale seç veya yeni bir PDF yükle.", "Choose a saved paper or upload a new PDF.")}
+      footer={<div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <Button variant="ghost" size="sm" onClick={close}>{busy ? pick("İptal et", "Cancel") : pick("Kapat", "Close")}</Button>
+        <Button variant="ghost" size="sm" className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none" disabled={!canAnalyze}
+          onClick={() => {
+            if (chosen && canAnalyze) void generate({ workspaceId, sourceId: chosen.id, title: pick(chosen.title, chosen.titleEn ?? chosen.title), targetLang: language });
+          }}>
+          {running ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
+          {running ? pick("Analiz ediliyor…", "Analyzing…") : pick("Analiz et", "Analyze")}
+        </Button>
+      </div>}>
+      <div className="space-y-4">
+        {sourceId ? (
+          <div className="flex items-start gap-2 rounded-xl border border-rule bg-paper-2 p-3 text-sm text-ink">
+            <FileText className="size-4 shrink-0 text-accent-ink" aria-hidden />
+            {chosen ? pick(chosen.title, chosen.titleEn ?? chosen.title) : pick("Kaynak çalışma alanında bulunamadı.", "The source is unavailable in this workspace.")}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {readyPapers.length ? (
+              <label className="block space-y-1.5 text-sm font-semibold text-ink">
+                <span>{pick("Kayıtlı kaynak", "Saved source")}</span>
+                <select value={selectedId} disabled={busy}
+                  onChange={(event) => { setSelectedId(event.target.value); setUploadError(""); }}
+                  className="block min-h-10 w-full rounded-xl border border-rule-strong bg-paper-2 px-2.5 text-sm font-normal text-ink focus-visible:outline-2 focus-visible:outline-accent">
+                  <option value="">{pick("Bir makale seç", "Choose a paper")}</option>
+                  {readyPapers.map((source) => (
+                    <option key={source.id} value={source.id}>{pick(source.title, source.titleEn ?? source.title)}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <div onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
+              onDrop={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const file = event.dataTransfer.files[0];
+                if (file) upload(file);
+              }}>
+              <Button variant="ghost" size="sm"
+                className="min-h-12 w-full justify-start border-dashed bg-paper-2 text-ink shadow-none"
+                disabled={busy} onClick={() => fileRef.current?.click()}>
+                <Upload className="size-4 text-accent-ink" aria-hidden />
+                {pick("PDF yükle veya buraya bırak", "Upload a PDF or drop it here")}
+              </Button>
+              <input ref={fileRef} type="file" accept=".pdf,application/pdf" className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) upload(file);
+                  event.target.value = "";
+                }} />
             </div>
-          ) : ingest.phase === "ready" ? (
-            <div className="flex items-center justify-between gap-2 rounded-[10px] border border-ok/30 bg-ok/10 px-3 py-2 text-[13px] text-ink-2">
-              <span className="flex min-w-0 items-center gap-2">
-                <FileText className="h-3.5 w-3.5 shrink-0 text-ok" aria-hidden />
-                <span className="truncate">{ingestedTitle}</span>
-              </span>
-              <button
-                type="button"
-                disabled={running}
-                onClick={() => {
-                  if (running) return;
-                  setIngest({ phase: "idle", pct: 0 });
-                  setSelectedSourceId("");
-                  setIngestedTitle("");
-                }}
-                className={cn(
-                  "shrink-0 text-[11.5px]",
-                  running
-                    ? "cursor-not-allowed text-ink-4"
-                    : "text-accent hover:underline",
-                )}
-              >
-                {pick("Değiştir", "Change")}
-              </button>
-            </div>
-          ) : (
-            <>
-              <div
-                role="button"
-                tabIndex={ingest.phase === "ingesting" ? -1 : 0}
-                aria-disabled={ingest.phase === "ingesting"}
-                onClick={() => {
-                  if (ingest.phase !== "ingesting") fileInputRef.current?.click();
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    ingest.phase !== "ingesting" &&
-                    (e.key === "Enter" || e.key === " ")
-                  ) {
-                    e.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                onDrop={onDropPdf}
-                onDragOver={onDragOverPdf}
-                className={cn(
-                  "flex flex-col items-center justify-center gap-2 rounded-[10px] border-2 border-dashed px-3 py-6 text-center outline-none transition-colors focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30",
-                  ingest.phase === "ingesting"
-                    ? "cursor-default border-accent-soft bg-accent-wash"
-                    : "cursor-pointer border-rule-strong bg-paper hover:border-accent hover:bg-accent-wash/40",
-                )}
-              >
-                {ingest.phase === "ingesting" ? (
-                  <>
-                    <Loader2
-                      className="h-5 w-5 animate-spin text-accent"
-                      aria-hidden
-                    />
-                    <span className="text-[12.5px] text-ink-2">
-                      {pick("PDF işleniyor…", "Processing PDF…")} {ingest.pct}%
-                    </span>
-                    <div className="mt-1 h-1 w-full max-w-[220px] overflow-hidden rounded-full bg-paper-3">
-                      <div
-                        className="h-full rounded-full bg-accent transition-[width] duration-200"
-                        style={{ width: `${ingest.pct}%` }}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <Upload className="h-5 w-5 text-ink-4" aria-hidden />
-                    <span className="text-[13px] text-ink-2">
-                      {pick(
-                        "Bir PDF sürükle ya da seçmek için tıkla",
-                        "Drop a PDF or click to choose",
-                      )}
-                    </span>
-                    <span className="text-[11.5px] text-ink-4">
-                      {pick(
-                        "Yüklenen PDF analiz edilir ve kaynaklarına eklenir.",
-                        "The uploaded PDF is analyzed and added to your sources.",
-                      )}
-                    </span>
-                  </>
-                )}
+            {uploadProgress !== null ? (
+              <div className="rounded-xl border border-rule bg-paper-2 p-3 text-xs text-ink-3">
+                <p className="mb-2">{pick("PDF hazırlanıyor", "Preparing PDF")} · {uploadProgress}%</p>
+                <progress max={100} value={uploadProgress} className="study-progress" aria-label={pick("PDF yükleme durumu", "PDF upload progress")} />
               </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,application/pdf"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) startIngest(f);
-                  e.target.value = "";
-                }}
-              />
-              {ingest.phase === "error" && ingest.error ? (
-                <span className="text-[12px] text-err">{ingest.error}</span>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        {/* Target language */}
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium text-ink">
-            {pick("Çıktı dili", "Output language")}
-          </span>
-          <SegmentedControl<AnalysisTargetLang>
-            value={targetLang}
-            onChange={setTargetLang}
-            size="md"
-            disabled={running}
-            options={[
-              { value: "tr", label: pick("Türkçe", "Turkish") },
-              { value: "en", label: pick("İngilizce", "English") },
-            ]}
-          />
-          <span className="text-[11.5px] text-ink-4">
-            {pick(
-              "Sözlük her zaman çift dilli (TR/EN) üretilir.",
-              "The glossary is always produced bilingually (TR/EN).",
-            )}
-          </span>
-        </div>
-
-        {/* Stage models (read-only) */}
-        <div className="flex flex-col gap-2 rounded-[10px] border border-rule-soft bg-paper-2 px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-ink">
-              {pick("Aşama modelleri", "Stage models")}
-            </span>
-            <Link
-              href="/settings"
-              className="text-[11.5px] text-accent hover:underline"
-            >
-              {pick("Settings'ten değiştir", "Change in Settings")}
+            ) : null}
+            {uploadError ? <p role="alert" className="rounded-xl border border-err/35 bg-err/10 px-3 py-2 text-sm text-ink">{uploadError}</p> : null}
+          </div>
+        )}
+        <fieldset className="flex flex-wrap items-center gap-2" disabled={running}>
+          <legend className="mb-1.5 text-sm font-semibold text-ink">{pick("Çıktı dili", "Output language")}</legend>
+          {(["tr", "en"] as const).map((value) => (
+            <label key={value} className={cn(
+              "inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm focus-within:outline-2 focus-within:outline-accent",
+              language === value ? "border-accent-soft bg-accent-wash text-accent-ink" : "border-rule bg-paper-2 text-ink-3",
+            )}>
+              <input type="radio" name="article-analysis-language" checked={language === value}
+                className="accent-accent" onChange={() => setLanguage(value)} />
+              {value === "tr" ? pick("Türkçe", "Turkish") : pick("İngilizce", "English")}
+            </label>
+          ))}
+        </fieldset>
+        <details className="rounded-xl border border-rule bg-paper-2 text-sm text-ink-3">
+          <summary className="cursor-pointer rounded-xl px-3 py-2 font-medium text-ink focus-visible:outline-2 focus-visible:outline-accent">
+            {pick("Modeller ve maliyet", "Models and cost")}
+          </summary>
+          <div className="space-y-2 border-t border-rule px-3 py-2.5 text-xs">
+            <p className="[overflow-wrap:anywhere]">{pick("Analizi yazar", "Writes the analysis")} · {writer?.label ?? writerModel}</p>
+            <p className="[overflow-wrap:anywhere]">{pick("Uzun makalelerde bölümleri özetler", "Summarizes sections of long papers")} · {extract?.label ?? extractModel}</p>
+            {estimate > 0 ? <p>{pick("Tahmini maliyet", "Estimated cost")} · ~{estimate.toFixed(3)} USD</p> : null}
+            <Link href="/settings/models" className="inline-block rounded font-semibold text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              {pick("Model ayarları", "Model settings")}
             </Link>
           </div>
-          {modelRow(pick("Çıkarım (Map)", "Extract (Map)"), mb.analysisExtract)}
-          {modelRow(
-            pick("Sentez", "Synthesize"),
-            mb.analysisSynthesize,
-          )}
-        </div>
-
-        {/* Cost estimate */}
-        <div className="flex items-center justify-between gap-2 rounded-[10px] border border-rule-soft bg-paper-2 px-3 py-2.5 text-[12.5px]">
-          <span className="text-ink-3">
-            {pick("Tahmini maliyet", "Estimated cost")}
-          </span>
-          <span className="font-mono text-ink-2">
-            {tokenSum === null
-              ? "—"
-              : estimate > 0
-                ? `~$${estimate.toFixed(3)}`
-                : pick("~ücretsiz", "~free")}
-          </span>
-        </div>
-
-        {/* Live progress */}
-        {running && state.progress ? (
-          <div className="flex flex-col gap-2 rounded-[10px] border border-accent-soft bg-accent-wash px-3 py-2.5">
-            <div className="flex items-center gap-2 text-[12.5px] text-accent-ink">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              <span className="font-medium">
-                {state.progress.stage === "done"
-                  ? pick("Tamamlanıyor…", "Finishing…")
-                  : stageLabel(
-                      state.progress.stage as (typeof STAGE_ORDER)[number],
-                      state.progress.index,
-                      state.progress.total,
-                    )}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              {STAGE_ORDER.map((stage, i) => (
-                <span key={stage} className="flex items-center gap-1.5">
-                  <span
-                    className={cn(
-                      "rounded-[6px] px-1.5 py-px font-mono uppercase tracking-[0.04em]",
-                      i < currentStageIndex
-                        ? "text-ok"
-                        : i === currentStageIndex
-                          ? "bg-accent text-paper"
-                          : "text-ink-4",
-                    )}
-                  >
-                    {stageLabel(stage)}
-                  </span>
-                  {i < STAGE_ORDER.length - 1 ? (
-                    <span className="text-ink-4" aria-hidden>
-                      →
-                    </span>
-                  ) : null}
-                </span>
-              ))}
-            </div>
+        </details>
+        {running ? (
+          <div className="rounded-xl border border-accent-soft bg-accent-wash p-3">
+            <p role="status" className="flex items-center gap-2 text-sm font-semibold text-accent-ink">
+              <Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />{progressLabel}
+            </p>
+            {live?.brief || state.streamText ? (
+              <div className="mt-3 max-h-52 space-y-3 overflow-y-auto rounded-lg bg-paper p-3 text-sm text-ink [overflow-wrap:anywhere]">
+                {live?.brief ? <>
+                  <p className="font-serif text-lg leading-snug">{live.brief.thesis.text}</p>
+                  {live.brief.sections.map((section) => <section key={section.id} className="border-t border-rule pt-2">
+                    <h3 className="font-semibold">{section.title}</h3>
+                    {section.blocks.map((block) => <p key={block.id} className="mt-1 text-ink-3">{block.text}</p>)}
+                  </section>)}
+                </> : null}
+                {state.streamText ? <p className="text-ink-3">{state.streamText}</p> : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
-
-        {running && (liveAnalysis?.brief || state.streamText) ? (
-          <div aria-live="polite" className="max-h-[280px] space-y-4 overflow-y-auto rounded-[10px] border border-rule-soft bg-paper px-4 py-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-accent-ink">{pick("Oluşan analiz", "Brief taking shape")}</p>
-            {liveAnalysis?.brief ? <p className="font-serif text-[17px] leading-relaxed text-ink">{liveAnalysis.brief.thesis.text}</p> : null}
-            {liveAnalysis?.brief?.sections.map((section) => <section key={section.id} className="article-brief-enter border-t border-rule-soft pt-3">
-              <h3 className="font-serif text-[16px] text-ink">{section.title}</h3>
-              {section.blocks.map((block) => <p key={block.id} className="mt-2 text-[12.5px] leading-relaxed text-ink-2">{block.text}</p>)}
-            </section>)}
-            {state.streamText ? <div className="border-t border-rule-soft pt-3 text-[12.5px] leading-relaxed text-ink-3">
-              <p className="mb-1 text-[10px] uppercase tracking-wide text-ink-4">{pick("Geçici taslak · kaynak kontrolü sürüyor", "Live draft · checking sources")}</p>
-              <p>{state.streamText}<span className="ml-0.5 inline-block h-3 w-0.5 animate-pulse bg-accent align-middle" aria-hidden /></p>
-            </div> : null}
-          </div>
-        ) : null}
-
-        {state.phase === "error" && state.error ? (
-          <div className="rounded-[10px] border border-err/30 bg-err/10 px-3 py-2 text-[12.5px] text-err">
-            {state.error}
-          </div>
-        ) : null}
+        {priorError ? <p role="alert" className="rounded-xl border border-err/35 bg-err/10 px-3 py-2 text-sm text-ink [overflow-wrap:anywhere]">{priorError}</p> : null}
       </div>
     </Modal>
   );

@@ -7,7 +7,8 @@ import {
   ArticleAnalysisError,
   type ArticleAnalysisStageEvent,
 } from "@/lib/ai/article-analysis";
-import { createAnalysis, setAnalysisStatus, updateAnalysis } from "@/lib/db/article-analyses";
+import { projectBriefToLegacy } from "@/lib/article-analysis/brief";
+import { createAnalysis, getAnalysis, setAnalysisStatus, updateAnalysis } from "@/lib/db/article-analyses";
 import type {
   AnalysisModelSnapshot,
   AnalysisTargetLang,
@@ -213,6 +214,7 @@ export function useArticleAnalysisRunner(): UseArticleAnalysisRunnerResult {
           },
         });
 
+        controller.signal.throwIfAborted();
         await setAnalysisStatus(analysisId, result.status, {
           payload: result.payload,
           brief: result.brief,
@@ -235,18 +237,30 @@ export function useArticleAnalysisRunner(): UseArticleAnalysisRunnerResult {
           err instanceof Error
             ? err.message
             : pick("Bilinmeyen hata.", "Unknown error.");
-        const message = code
-          ? friendlyAnalysisError(code, raw, pick)
+        const cancelled = controller.signal.aborted || code === "aborted";
+        const reason = cancelled ? "aborted" : code;
+        const message = reason
+          ? friendlyAnalysisError(reason, raw, pick)
           : raw;
-        // Persist the failure onto the row so the list/detail reflect it.
+        let savedDraft = false;
         try {
-          await setAnalysisStatus(analysisId, "error", {
-            errorMessage: message,
-          });
+          const brief = (await getAnalysis(analysisId))?.brief;
+          if (brief) {
+            await setAnalysisStatus(analysisId, "draft", {
+              brief,
+              payload: projectBriefToLegacy(brief),
+              fallbackReason: message,
+            });
+            savedDraft = true;
+          } else {
+            await setAnalysisStatus(analysisId, "error", { errorMessage: message });
+          }
         } catch {
           // Best-effort: a DB write failure here must not mask the run error.
         }
-        safeSet({ phase: "error", analysisId, error: message }, myGen);
+        safeSet(savedDraft && !cancelled
+          ? { phase: "done", analysisId, progress: { stage: "done" } }
+          : { phase: "error", analysisId, error: message }, myGen);
       } finally {
         runningRef.current = false;
         abortRef.current = null;

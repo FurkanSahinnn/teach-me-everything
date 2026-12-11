@@ -167,13 +167,14 @@ export async function runArticleBrief(
     getSource(sourceId),
     listChunksBySource(sourceId),
   ]);
-  if (!source || originalChunks.length === 0) {
+  if (!source || source.workspaceId !== args.workspaceId || originalChunks.length === 0) {
     throw new ArticleAnalysisError("empty_source", "Source has no chunks to analyze");
   }
   onStage?.({ stage: "prepare" });
   const chunks = await ensureArxivFullText(source, originalChunks, signal);
-  const models = await resolveBriefModels(args.models);
   const window = buildArticleWindow(chunks);
+  const resolveModel = createModelResolver();
+  const writer = await resolveModel(args.models.synthesize);
   const sourceWords = chunks.reduce((total, chunk) => total + countTextWords(chunk.text), 0);
   const minimumWords = minimumBriefWords(sourceWords);
   const failed: string[] = [];
@@ -186,6 +187,7 @@ export async function runArticleBrief(
 
   const summaries: MapStageOutput[] = [];
   if (window.truncated) {
+    const extract = await resolveModel(args.models.extract);
     const groups = groupChunksIntoSections(chunks, {
       maxChunksPerGroup: 12,
       maxTokensPerGroup: 8000,
@@ -197,7 +199,7 @@ export async function runArticleBrief(
       try {
         return await runWithRetry(
           () => callStage(
-            models.extract,
+            extract,
             buildMapSystem({
               articleText: groupToText(group),
               targetLang,
@@ -231,7 +233,7 @@ export async function runArticleBrief(
   let revealedSections = -1;
   let lastPreview = "";
   const out = await callStage(
-    models.synthesize,
+    writer,
     buildBriefSystem({ articleText: window.text, targetLang, sectionSummaries: summaries, minimumWords }),
     buildStageUserMessage(targetLang),
     parseBrief,
@@ -261,7 +263,7 @@ export async function runArticleBrief(
     onStage?.({ stage: "expand" });
     try {
       const expanded = await callStage(
-        models.synthesize,
+        writer,
         buildBriefSystem({
           articleText: window.text,
           targetLang,
@@ -428,17 +430,6 @@ function createModelResolver() {
       ...(cred.authKind ? { authKind: cred.authKind } : {}),
     };
   };
-}
-
-async function resolveBriefModels(models: { extract: string; synthesize: string }): Promise<{
-  extract: ResolvedModel;
-  synthesize: ResolvedModel;
-}> {
-  const resolveOne = createModelResolver();
-  const [extract, synthesize] = await Promise.all([
-    resolveOne(models.extract), resolveOne(models.synthesize),
-  ]);
-  return { extract, synthesize };
 }
 
 async function resolveModels(models: {

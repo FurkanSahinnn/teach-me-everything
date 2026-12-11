@@ -137,6 +137,26 @@ export async function createFlashcard(
   return record;
 }
 
+/** Validate the destination and commit the selected cards as one write. */
+export async function saveGeneratedFlashcards(
+  fallbackDeck: DeckInput,
+  deckId: string | undefined,
+  cards: Omit<FlashcardInput, "workspaceId" | "deckId">[],
+): Promise<number> {
+  if (!cards.length) return 0;
+  return db.transaction("rw", [db.decks, db.flashcards], async () => {
+    const workspaceId = fallbackDeck.workspaceId;
+    const deck = deckId
+      ? await getDeck(deckId)
+      : (await listDecksByWorkspace(workspaceId)).find((entry) =>
+        entry.name === fallbackDeck.name && entry.nameEn === fallbackDeck.nameEn,
+      ) ?? await createDeck(fallbackDeck);
+    if (!deck || deck.workspaceId !== workspaceId) throw new Error("The selected deck is unavailable.");
+    await Promise.all(cards.map((card) => createFlashcard({ ...card, workspaceId, deckId: deck.id })));
+    return cards.length;
+  });
+}
+
 export async function getFlashcard(
   id: string,
 ): Promise<FlashcardRecord | undefined> {
@@ -200,6 +220,29 @@ export async function countDueFlashcards(
     .count();
 }
 
+export async function countReviewsForDay(
+  workspaceId: string,
+  dayStart: number,
+): Promise<{ due: number; fresh: number }> {
+  const nextDay = new Date(dayStart);
+  nextDay.setDate(nextDay.getDate() + 1);
+  return db.transaction("r", [db.reviewLogs, db.flashcards], async () => {
+    const reviews = await db.reviewLogs.where("reviewedAt")
+      .between(dayStart, nextDay.getTime(), true, false)
+      .and((review) => review.workspaceId === workspaceId)
+      .toArray();
+    const counts = new Map<string, number>();
+    for (const review of reviews) {
+      counts.set(review.flashcardId, (counts.get(review.flashcardId) ?? 0) + 1);
+    }
+    const cards = await db.flashcards.bulkGet(Array.from(counts.keys()));
+    // If every review of a card happened today, its first review consumed one
+    // new-card slot. Later attempts on that card consume regular review slots.
+    const fresh = cards.filter((card) => card && card.reviewCount === counts.get(card.id)).length;
+    return { due: reviews.length - fresh, fresh };
+  });
+}
+
 export type Sm2Update = {
   ease: number;
   interval: number;
@@ -208,6 +251,7 @@ export type Sm2Update = {
 };
 
 export type ApplyReviewOptions = {
+  expectedReviewCount?: number;
   /** Wall-clock ms the user spent on this card (reveal → rate). Persisted to
    *  ReviewLogRecord.durationMs so streak/study-minute aggregates can be real
    *  instead of an estimate. */
@@ -247,6 +291,9 @@ export async function applyReview(
   return db.transaction("rw", [db.flashcards, db.reviewLogs], async () => {
     const card = await db.flashcards.get(cardId);
     if (!card) throw new Error(`Flashcard not found: ${cardId}`);
+    if (opts?.expectedReviewCount !== undefined && opts.expectedReviewCount !== card.reviewCount) {
+      throw new Error("This card was reviewed in another session.");
+    }
     const now = Date.now();
     const success = rating !== "again";
     const newAgainCount =
@@ -307,10 +354,8 @@ export async function applyReview(
 
 /**
  * Reverse the most recent `applyReview` for a card: delete the review log and
- * restore the captured pre-state snapshot. Idempotent — calling twice with the
- * same logId after the row is gone is a no-op (the snapshot is still re-
- * applied so the card converges to the pre-review state). Used by the cards
- * page Cmd/Ctrl+Z undo.
+ * restore the captured pre-state snapshot. A previously undone review is a
+ * no-op. An older review cannot roll back a more recent session's rating.
  */
 export async function revertReview(
   cardId: string,
@@ -320,6 +365,15 @@ export async function revertReview(
   await db.transaction("rw", [db.flashcards, db.reviewLogs], async () => {
     const card = await db.flashcards.get(cardId);
     if (!card) throw new Error(`Flashcard not found: ${cardId}`);
+    const log = await db.reviewLogs.get(logId);
+    if (!log) return;
+    if (
+      log.flashcardId !== cardId ||
+      card.reviewCount !== snapshot.reviewCount + 1 ||
+      card.lastReviewedAt !== log.reviewedAt
+    ) {
+      throw new Error("A newer review already exists for this card.");
+    }
     await db.reviewLogs.delete(logId);
     await db.flashcards.update(cardId, {
       ease: snapshot.ease,

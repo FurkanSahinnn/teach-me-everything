@@ -1,7 +1,7 @@
 "use client";
 
-import { X } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { ArrowUpRight, BookOpen } from "lucide-react";
+import Link from "next/link";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { useChunksByIds } from "@/lib/db/hooks";
 import type {
@@ -36,16 +36,16 @@ const KIND_LABEL_EN: Record<ConceptKind, string> = {
 };
 
 const EDGE_LABEL_TR: Record<ConceptEdgeKind, string> = {
-  "is-a": "Türüdür",
-  "part-of": "Parçası",
+  "is-a": "Sınıflandırma",
+  "part-of": "Parça ve bütün",
   related: "İlişkili",
-  "depends-on": "Bağımlı",
+  "depends-on": "Bağımlılıklar",
 };
 const EDGE_LABEL_EN: Record<ConceptEdgeKind, string> = {
-  "is-a": "Is-a",
-  "part-of": "Part of",
+  "is-a": "Classification",
+  "part-of": "Part and whole",
   related: "Related",
-  "depends-on": "Depends on",
+  "depends-on": "Dependencies",
 };
 
 export type InspectorRow = {
@@ -87,7 +87,6 @@ type Props = {
   concepts: ConceptRecord[];
   edges: ConceptEdgeRecord[];
   onSelect: (id: string | null) => void;
-  onClose?: () => void;
 };
 
 export function ConceptInspector({
@@ -95,7 +94,6 @@ export function ConceptInspector({
   concepts,
   edges,
   onSelect,
-  onClose,
 }: Props) {
   const pick = useLocalePick();
   // Hooks must run unconditionally — pass an empty list when no concept is
@@ -105,12 +103,12 @@ export function ConceptInspector({
 
   if (!concept) {
     return (
-      <div className="grid h-full place-items-center p-6 text-[12.5px] text-ink-3">
+      <p className="p-5 text-sm leading-6 text-ink-3">
         {pick(
-          "Bir konsept seç (haritadan tıkla).",
-          "Pick a concept (click one on the map).",
+          "Tanımını, bağlantılarını ve alıntılarını görmek için bir kavram seç.",
+          "Select a concept to see its definition, connections, and excerpts.",
         )}
-      </div>
+      </p>
     );
   }
 
@@ -121,24 +119,19 @@ export function ConceptInspector({
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <header className="flex items-start justify-between gap-3 border-b border-rule-soft px-4 py-3">
+    <div className="flex min-w-0 flex-col">
+      <header className="flex items-start justify-between gap-3 border-b border-rule-soft px-4 py-4">
         <div className="min-w-0">
-          <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
+          <div className="text-xs font-semibold text-accent-ink">
             {kindLabel}
           </div>
-          <h3 className="mt-1 font-serif text-[18px] font-normal leading-tight">
+          <h3 className="mt-1 font-serif text-[1.45rem] leading-tight break-words text-ink">
             {concept.label}
           </h3>
         </div>
-        {onClose ? (
-          <Button size="sm" onClick={onClose} aria-label="Close">
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        ) : null}
       </header>
 
-      <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+      <div className="space-y-5 px-4 py-4">
         {concept.definition ? (
           <p className="text-[13.5px] leading-[1.6] text-ink-2">
             {concept.definition}
@@ -147,12 +140,12 @@ export function ConceptInspector({
 
         {rows.length > 0 ? (
           <section className="space-y-3">
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
+            <h4 className="text-sm font-semibold text-ink">
               {pick("İlişkiler", "Relations")}
-            </div>
+            </h4>
             {rows.map((row) => (
               <div key={row.kind}>
-                <div className="mb-1.5 text-[11px] uppercase tracking-[0.08em] text-ink-4">
+                <div className="mb-1.5 text-xs text-ink-3">
                   {pick(EDGE_LABEL_TR[row.kind], EDGE_LABEL_EN[row.kind])}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -161,7 +154,7 @@ export function ConceptInspector({
                       key={n.id}
                       onClick={() => onSelect(n.id)}
                       className={cn(
-                        "rounded-md border border-rule bg-paper-2 px-2 py-1 text-[12px] text-ink-2 transition-colors hover:border-ink-5 hover:bg-paper",
+                        "min-h-8 rounded-lg border border-rule bg-paper-2 px-2.5 py-1 text-xs text-ink-2 hover:border-accent focus-visible:outline-2 focus-visible:outline-accent",
                       )}
                     >
                       {n.label}
@@ -175,9 +168,9 @@ export function ConceptInspector({
 
         {chunkRefs.length > 0 ? (
           <section className="space-y-2">
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
-              {pick("Kaynak alıntıları", "Source quotes")}
-            </div>
+            <h4 className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <BookOpen className="size-4 text-accent" aria-hidden /> {pick("Kaynak alıntıları", "Source excerpts")}
+            </h4>
             {chunks && chunks.length > 0 ? (
               <div className="space-y-2">
                 {chunks.slice(0, 5).map((c) => (
@@ -186,24 +179,27 @@ export function ConceptInspector({
                     className="rounded-md border border-rule-soft bg-paper-2 px-3 py-2"
                   >
                     {c.section ? (
-                      <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-4">
+                      <div className="text-xs font-medium text-ink-3">
                         {c.section}
                       </div>
                     ) : null}
                     <p className="mt-1 line-clamp-3 text-[12.5px] leading-[1.5] text-ink-2">
                       {c.text}
                     </p>
+                    <Link href={`/w/${concept.workspaceId}/read/${c.sourceId}`} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-accent-ink underline underline-offset-3">
+                      {pick("Kaynağı aç", "Open source")} <ArrowUpRight className="size-3" aria-hidden />
+                    </Link>
                   </div>
                 ))}
               </div>
-            ) : (
+            ) : chunks ? (
               <div className="text-[12px] text-ink-4">
                 {pick(
-                  "Geçtiği chunk'lar bu kaynakta bulunamadı (yeniden çıkar?).",
+                  "Bu alıntı artık kaynakta bulunamıyor.",
                   "Cited chunks not found in this source (re-extract?).",
                 )}
               </div>
-            )}
+            ) : null}
           </section>
         ) : null}
       </div>

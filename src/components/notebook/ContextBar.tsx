@@ -2,19 +2,20 @@
 
 import {
   Brain,
+  Check,
   FileText,
   Globe,
   Notebook,
   Route,
+  SlidersHorizontal,
   Target,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { Fragment, type ComponentType } from "react";
+import { useId, type ComponentType } from "react";
 import {
   SourceScopePicker,
   type PickableSource,
 } from "@/components/notebook/SourceScopePicker";
-import { Tooltip } from "@/components/ui/Tooltip";
 import type { ContextScope } from "@/lib/ai/context/types";
 import { cn } from "@/lib/utils/cn";
 
@@ -42,26 +43,26 @@ type ContextBarProps = {
 // `useMemo(() => new Set(selectedSourceIds))` it builds from this prop.
 const NO_SOURCE_IDS: string[] = [];
 
-// The non-web grounding chips, in display order. Sources is first and defaults
-// on (the runner seeds `["sources"]`); the rest are opt-in study-context blocks.
-type ChipDef = {
-  scope: Exclude<ContextScope, "web">;
+type ScopeItem = {
+  scope: ContextScope;
   icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
   labelKey:
     | "ctx_sources"
     | "ctx_notes"
     | "ctx_concepts"
     | "ctx_roadmap"
-    | "ctx_performance";
+    | "ctx_performance"
+    | "ctx_web";
   hintKey:
     | "ctx_sources_hint"
     | "ctx_notes_hint"
     | "ctx_concepts_hint"
     | "ctx_roadmap_hint"
-    | "ctx_performance_hint";
+    | "ctx_performance_hint"
+    | "ctx_web_hint";
 };
 
-const CHIPS: ChipDef[] = [
+const SCOPES: ScopeItem[] = [
   {
     scope: "sources",
     icon: FileText,
@@ -92,16 +93,13 @@ const CHIPS: ChipDef[] = [
     labelKey: "ctx_performance",
     hintKey: "ctx_performance_hint",
   },
+  {
+    scope: "web",
+    icon: Globe,
+    labelKey: "ctx_web",
+    hintKey: "ctx_web_hint",
+  },
 ];
-
-function chipClass(active: boolean): string {
-  return cn(
-    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-[0.06em] transition-colors",
-    active
-      ? "border-accent bg-accent-wash text-accent-ink"
-      : "border-rule text-ink-4 hover:border-ink-3 hover:text-ink-3",
-  );
-}
 
 export function ContextBar({
   scopes,
@@ -114,74 +112,64 @@ export function ContextBar({
   disabled = false,
 }: ContextBarProps) {
   const t = useTranslations("workspace_chat");
+  const headingId = useId();
   const active = new Set(scopes);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-rule bg-paper-2 px-4 py-2.5">
-      <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-4">
+    <section aria-labelledby={headingId}>
+      <h2 id={headingId} className="mb-3 flex items-center gap-2 px-2 text-sm font-semibold text-ink">
+        <SlidersHorizontal className="size-4 text-ink-3" aria-hidden />
         {t("context_label")}
-      </span>
-      {CHIPS.map(({ scope, icon: Icon, labelKey, hintKey }) => {
-        const isOn = active.has(scope);
-        return (
-          <Fragment key={scope}>
-            <Tooltip
-              content={t(hintKey)}
-              side="bottom"
-              className="w-max max-w-[260px] whitespace-normal text-left leading-snug normal-case tracking-normal"
-            >
+      </h2>
+      <ul className="space-y-1 rounded-xl border border-rule bg-paper p-1.5">
+        {SCOPES.map(({ scope, icon: Icon, labelKey, hintKey }) => {
+          const isOn = scope === "web" ? webEnabled : active.has(scope);
+          const hint = t(hintKey);
+          const hintId = `${headingId}-${scope}`;
+          return (
+            <li key={scope}>
               <button
                 type="button"
                 role="switch"
                 aria-checked={isOn}
+                aria-describedby={hintId}
                 data-scope={scope}
+                data-testid={scope === "web" ? "workspace-web-toggle" : undefined}
                 disabled={disabled}
-                onClick={() => onToggleScope(scope)}
+                onClick={() => scope === "web" ? onToggleWeb(!webEnabled) : onToggleScope(scope)}
+                title={hint}
                 className={cn(
-                  chipClass(isOn),
-                  "disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60",
+                  isOn ? "bg-accent-wash text-accent-ink" : "text-ink-2 hover:bg-paper-2",
                 )}
               >
-                <Icon className="h-3 w-3" aria-hidden />
-                <span>{t(labelKey)}</span>
+                <Icon className={cn("size-4 shrink-0", !isOn && "text-ink-3")} aria-hidden />
+                <span className="flex-1">{t(labelKey)}</span>
+                <span
+                  aria-hidden
+                  className={cn(
+                    "flex h-4 w-7 shrink-0 items-center rounded-full border p-px",
+                    isOn ? "justify-end border-accent bg-accent" : "border-rule-strong bg-paper-3",
+                  )}
+                >
+                  <span className={cn("grid size-3 place-items-center rounded-full", isOn ? "bg-paper text-ink" : "bg-ink-3")}>
+                    {isOn ? <Check className="size-2.5" strokeWidth={2.5} /> : null}
+                  </span>
+                </span>
               </button>
-            </Tooltip>
-            {scope === "sources" &&
-            onChangeSelectedSources &&
-            sources &&
-            sources.length >= 2 ? (
-              <SourceScopePicker
-                sources={sources}
-                selectedSourceIds={selectedSourceIds ?? NO_SOURCE_IDS}
-                onChange={onChangeSelectedSources}
-                disabled={disabled || !active.has("sources")}
-              />
-            ) : null}
-          </Fragment>
-        );
-      })}
-      <Tooltip
-        content={t("ctx_web_hint")}
-        side="bottom"
-        className="w-max max-w-[260px] whitespace-normal text-left leading-snug normal-case tracking-normal"
-      >
-        <button
-          type="button"
-          role="switch"
-          aria-checked={webEnabled}
-          data-scope="web"
-          data-testid="workspace-web-toggle"
-          disabled={disabled}
-          onClick={() => onToggleWeb(!webEnabled)}
-          className={cn(
-            chipClass(webEnabled),
-            "disabled:cursor-not-allowed disabled:opacity-50",
-          )}
-        >
-          <Globe className="h-3 w-3" aria-hidden />
-          <span>{t("ctx_web")}</span>
-        </button>
-      </Tooltip>
-    </div>
+              <span id={hintId} className="sr-only">{hint}</span>
+              {scope === "sources" && onChangeSelectedSources && sources && sources.length >= 2 ? (
+                <SourceScopePicker
+                  sources={sources}
+                  selectedSourceIds={selectedSourceIds ?? NO_SOURCE_IDS}
+                  onChange={onChangeSelectedSources}
+                  disabled={disabled || !isOn}
+                />
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

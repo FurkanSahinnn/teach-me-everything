@@ -71,16 +71,26 @@ beforeEach(() => {
   requests.length = 0;
   shortRepair = false;
   repairWithUnmatched = false;
-  getSourceMock.mockResolvedValue({ id: "src" } as SourceRecord);
+  getSourceMock.mockResolvedValue({ id: "src", workspaceId: "ws" } as SourceRecord);
 });
 
 describe("adaptive article brief generation", () => {
   it("uses one writing call for a paper that fits and verifies its source quote", async () => {
     listChunksMock.mockResolvedValue([chunk(0, 100)]);
-    const result = await runArticleBrief({ ...args, models: { ...args.models, critique: "missing::model" } });
+    const result = await runArticleBrief({
+      ...args,
+      models: { ...args.models, extract: "removed-extraction-model", critique: "missing::model" },
+    });
     expect(requests).toHaveLength(1);
     expect(result.brief.thesis.citations?.[0]).toMatchObject({ chunkId: "chunk-0", verification: "exact" });
     expect(result.payload.keyResults).toHaveLength(1);
+  });
+
+  it("rejects a source that belongs to another workspace", async () => {
+    getSourceMock.mockResolvedValue({ id: "src", workspaceId: "other" } as SourceRecord);
+    listChunksMock.mockResolvedValue([chunk(0, 100)]);
+    await expect(runArticleBrief(args)).rejects.toMatchObject({ code: "empty_source" });
+    expect(requests).toHaveLength(0);
   });
 
   it("publishes a grounded thesis and then a complete section as tokens arrive", async () => {

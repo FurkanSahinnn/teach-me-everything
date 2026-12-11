@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, Check, CornerDownLeft, Cpu, MessageCircle, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { BookOpen, Check, CornerDownLeft, Cpu, List, MessageCircle, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { runBriefChat } from "@/lib/ai/article-brief-chat";
 import { encodeChatModelBinding, findChatOption, getProviderChatModels, listChatOptions } from "@/lib/ai/model-options";
@@ -35,16 +36,23 @@ function CitationLinks({
   if (!citations?.length) return null;
   return <span className="ml-1.5 inline-flex flex-wrap gap-1 align-baseline">
     {citations.map((citation, index) => {
-      const usable = citation.verification !== "unverified" && !!citation.chunkId;
-      const label = citation.verification === "exact" ? `§${index + 1}` : citation.verification === "fuzzy" ? `≈${index + 1}` : `?${index + 1}`;
+      const id = citation.chunkId;
+      const verification = citation.verification ?? (id ? "exact" : "unverified");
+      const label = verification === "fuzzy" ? pick(`Yaklaşık pasaj ${index + 1}`, `Approx. passage ${index + 1}`) : pick(`Pasaj ${index + 1}`, `Passage ${index + 1}`);
+      if (!id || verification === "unverified") {
+        return <span key={`${citation.quote}-${index}`} title={citation.quote}
+          className="inline-flex min-h-6 items-center rounded-lg border border-warn/40 bg-warn/10 px-1.5 text-xs text-ink-3">
+          {pick("Eşleşme yok", "Unmatched")}
+        </span>;
+      }
       return <button
         key={`${citation.quote}-${index}`}
         type="button"
-        disabled={!usable}
-        onClick={() => citation.chunkId && onJump(citation.chunkId)}
-        title={`${citation.quote} — ${citation.verification === "exact" ? pick("Metinde bulundu; iddiayı desteklediği ayrıca değerlendirilmeli.", "Found in the text; whether it supports the claim still needs judgment.") : citation.verification === "fuzzy" ? pick("Yaklaşık eşleşme", "Approximate match") : pick("Alıntı bulunamadı", "Quote not found")}`}
-        className="rounded-full border border-rule-soft bg-paper-2 px-1.5 py-0.5 font-mono text-[10px] text-accent-ink transition-colors hover:bg-accent-wash disabled:cursor-help disabled:text-warn focus-visible:outline-2 focus-visible:outline-accent"
-      >{label}</button>;
+        onClick={() => onJump(id)}
+        title={citation.quote}
+        aria-label={pick(`Kaynak pasajını aç · ${label}`, `Open source passage · ${label}`)}
+        className="inline-flex min-h-6 items-center gap-1 rounded-lg border border-accent-soft bg-accent-wash px-1.5 text-xs font-semibold text-accent-ink hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
+      ><BookOpen className="size-3" aria-hidden />{label}</button>;
     })}
   </span>;
 }
@@ -54,21 +62,21 @@ function BriefBlockView({ block, onJump, pick }: {
   onJump: (chunkId: string) => void;
   pick: (tr: string, en: string) => string;
 }) {
-  return <div className={block.kind === "caution" ? "rounded-xl border-l-[3px] border-warn bg-warn/5 px-4 py-3" : block.kind === "result" ? "border-l-[3px] border-accent bg-paper-2 px-4 py-3" : ""}>
+  return <div className={block.kind === "caution" ? "rounded-xl border border-warn/40 bg-warn/5 px-4 py-3" : block.kind === "result" ? "rounded-xl border border-accent-soft bg-accent-wash/35 px-4 py-3" : ""}>
     {block.title ? <h4 className="mb-1 text-[14.5px] font-medium text-ink">{block.title}</h4> : null}
-    <p className="whitespace-pre-line text-[14px] leading-[1.75] text-ink-2 sm:text-[14.5px]">
+    <p className="whitespace-pre-line text-sm leading-[1.75] text-ink-2 [overflow-wrap:anywhere] sm:text-[15px]">
       {block.text}
       <CitationLinks citations={block.citations} onJump={onJump} pick={pick} />
     </p>
-    {block.grounding === "source" && !(block.citations ?? []).some((citation) => citation.verification === "exact" || citation.verification === "fuzzy") ? <p className="mt-1 text-[11px] text-warn">{pick("Kaynak pasajı doğrulanmadı", "Source passage not matched")}</p> : null}
+    {block.grounding === "source" && !block.citations?.length ? <p className="mt-1 text-xs text-ink-3">{pick("Bu ifade için kaynak pasajı belirtilmemiş.", "No source passage is cited for this statement.")}</p> : null}
     {block.why ? <p className="mt-1 text-[13px] leading-relaxed text-ink-3"><span className="font-medium">{pick("Neden: ", "Why: ")}</span>{block.why}</p> : null}
     {block.kind === "result" && (block.metric || block.comparison || block.context) ? <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-3">
       {block.metric ? <span><b className="font-medium text-ink-2">{pick("Ölçüm", "Measure")}:</b> {block.metric}</span> : null}
       {block.comparison ? <span><b className="font-medium text-ink-2">{pick("Karşılaştırma", "Comparison")}:</b> {block.comparison}</span> : null}
       {block.context ? <span><b className="font-medium text-ink-2">{pick("Koşul", "Context")}:</b> {block.context}</span> : null}
     </div> : null}
-    {block.grounding !== "source" ? <span className="mt-2 inline-block text-[11px] font-medium uppercase tracking-wide text-ink-4">{block.grounding === "external" ? pick("Dış bağlam", "Outside context") : pick("AI yorumu", "AI interpretation")}</span> : null}
-    {block.externalSources?.length ? <div className="mt-2 flex flex-wrap gap-2">{block.externalSources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-accent-ink underline underline-offset-2">{source.title}</a>)}</div> : null}
+    {block.grounding !== "source" ? <span className="mt-2 inline-block text-xs font-medium text-ink-3">{block.grounding === "external" ? pick("Dış bağlam", "Outside context") : pick("Yapay zekâ yorumu", "AI interpretation")}</span> : null}
+    {block.externalSources?.length ? <div className="mt-2 flex flex-wrap gap-2">{block.externalSources.filter(({ url }) => /^https?:\/\//i.test(url)).map((source) => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="text-xs text-accent-ink underline underline-offset-2 [overflow-wrap:anywhere]">{source.title}</a>)}</div> : null}
   </div>;
 }
 
@@ -78,12 +86,14 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
   const router = useRouter();
   const articleRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const chatTriggerRef = useRef<HTMLElement | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [activeSectionId, setActiveSectionId] = useState<string | undefined>();
   const [mode, setMode] = useState<Mode>("answer");
   const [question, setQuestion] = useState("");
   const [selectedText, setSelectedText] = useState("");
-  const [selectionPosition, setSelectionPosition] = useState<{ x: number; y: number }>();
+  const [selection, setSelection] = useState<{ x: number; y: number; text: string; sectionId?: string }>();
   const [proposal, setProposal] = useState<Proposal>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,7 +101,6 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
   const chatBinding = usePrefs((s) => s.modelBindings?.chat);
   const synthBinding = usePrefs((s) => s.modelBindings?.analysisSynthesize);
   const disabledProviders = usePrefs((s) => s.disabledProviders);
-  const setModelBinding = usePrefs((s) => s.setModelBinding);
   const [modelOverride, setModelOverride] = useState<string>("");
   const generating = analysis.status === "generating";
 
@@ -129,12 +138,18 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
   useEffect(() => {
     if (chatOpen) inputRef.current?.focus();
   }, [chatOpen]);
+  useEffect(() => () => requestRef.current?.abort(), []);
+  const closeChat = useCallback(() => {
+    setChatOpen(false);
+    if (chatTriggerRef.current?.isConnected) chatTriggerRef.current.focus();
+    else articleRef.current?.focus();
+  }, []);
   useEffect(() => {
     if (!chatOpen) return;
-    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setChatOpen(false); };
+    const onEscape = (event: KeyboardEvent) => { if (event.key === "Escape") closeChat(); };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [chatOpen]);
+  }, [chatOpen, closeChat]);
 
   if (!brief) return null;
   const unmatched = countUnmatchedSourceBlocks(brief);
@@ -144,34 +159,38 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
   const messages = [...(analysis.briefChat ?? []), ...localMessages.filter((local) => !analysis.briefChat?.some((saved) => saved.id === local.id))];
   const activeSection = brief.sections.find((section) => section.id === activeSectionId);
 
-  function openChat(sectionId?: string, nextMode: Mode = "answer", selection = "", prefill = "") {
+  function openChat(sectionId?: string, nextMode: Mode = "answer", excerpt = "", prefill = "") {
+    const active = document.activeElement;
+    if (!chatOpen && active instanceof HTMLElement) chatTriggerRef.current = active;
+    setSelection(undefined);
+    setChatOpen(true);
+    if (busy) return;
     setActiveSectionId(sectionId);
     setMode(nextMode);
-    setSelectedText(selection);
+    setSelectedText(excerpt);
     if (prefill) setQuestion(prefill);
-    setSelectionPosition(undefined);
-    setChatOpen(true);
-    setProposal(undefined);
+    if (sectionId !== activeSectionId || nextMode !== mode) setProposal(undefined);
+    if (chatOpen) inputRef.current?.focus();
   }
 
   function captureSelection() {
-    if (generating) return;
+    if (generating || busy) return;
     const selection = window.getSelection();
     const text = selection?.toString().trim().slice(0, 600) ?? "";
-    if (!text || !selection?.anchorNode || !articleRef.current?.contains(selection.anchorNode)) {
-      setSelectionPosition(undefined);
+    if (!text || !selection?.rangeCount || !articleRef.current?.contains(selection.anchorNode) || !articleRef.current.contains(selection.focusNode)) {
+      setSelection(undefined);
       return;
     }
-    const node = selection.anchorNode.parentElement?.closest<HTMLElement>("[data-brief-section]");
-    setSelectedText(text);
-    setActiveSectionId(node?.dataset.briefSection);
+    const sectionId = selection.anchorNode?.parentElement?.closest<HTMLElement>("[data-brief-section]")?.dataset.briefSection;
     const rect = selection.getRangeAt(0).getBoundingClientRect();
-    setSelectionPosition({ x: Math.max(12, Math.min(rect.left, window.innerWidth - 390)), y: Math.max(12, rect.top - 56) });
+    setSelection({ text, x: Math.max(12, Math.min(rect.left, window.innerWidth - 390)), y: Math.max(12, rect.top - 56), ...(sectionId ? { sectionId } : {}) });
   }
 
   async function submit() {
     const trimmed = question.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || requestRef.current) return;
+    const request = new AbortController();
+    requestRef.current = request;
     setBusy(true);
     setError("");
     setProposal(undefined);
@@ -180,13 +199,15 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
     setQuestion("");
     try {
       await appendBriefChat(analysis.id, userMessage);
+      request.signal.throwIfAborted();
       const result = await runBriefChat({
         analysis: { ...analysis, briefChat: messages },
         question: trimmed, mode,
-        modelBinding: activeModel,
+        modelBinding: activeModel, signal: request.signal,
         ...(activeSectionId ? { sectionId: activeSectionId } : {}),
         ...(selectedText ? { selectedText } : {}),
       });
+      if (request.signal.aborted) return;
       if (result.kind === "rewrite") {
         const original = analysis.brief?.sections.find((section) => section.id === result.section.id);
         if (original) setProposal({ section: result.section, original });
@@ -201,9 +222,10 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
       }
       setSelectedText("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : pick("İstek başarısız oldu.", "Request failed."));
+      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : pick("İstek başarısız oldu.", "Request failed."));
     } finally {
-      setBusy(false);
+      requestRef.current = null;
+      if (!request.signal.aborted) setBusy(false);
     }
   }
 
@@ -221,104 +243,183 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
     }
   }
 
-  return <div className={chatOpen ? "grid min-w-0 gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(300px,370px)]" : "mx-auto max-w-[860px]"}>
-    <article ref={articleRef} onMouseUp={captureSelection} onKeyUp={captureSelection} className="min-w-0 rounded-[18px] border border-rule-soft bg-paper px-5 py-8 shadow-sm sm:px-9 sm:py-10 lg:px-12">
-      {analysis.status === "draft" && lowDetail ? <div className="mb-6 rounded-lg bg-warn/10 px-3 py-2 text-[12px] text-warn">{pick("Bu analiz hâlâ beklenenden kısa kaldı. Daha ayrıntılı bir okuma dosyası için yeniden üretmeyi dene.", "This analysis is still too brief. Try regenerating it for a more complete reading guide.")}</div> : null}
-      {analysis.status === "draft" && !lowDetail && !onlyUnmatched ? <div className="mb-6 rounded-lg bg-warn/10 px-3 py-2 text-[12px] text-warn">{pick("Kısmi analiz: bazı bölümler veya kaynak bağlantıları doğrulanamadı.", "Partial analysis: some sections or source links could not be verified.")}</div> : null}
-      {unmatched > 0 ? <div className="mb-6 rounded-lg border border-warn/30 bg-warn/5 px-3 py-2 text-[12px] text-warn">{pick(`${unmatched} kaynak iddiasının alıntısı metinde bulunamadı; bu ifadeleri makaleyle karşılaştır.`, `${unmatched} source claim(s) lack a matching passage; compare these statements with the paper.`)}</div> : null}
-      <div className="mb-7 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-ink-4">
-        <BookOpen className="h-4 w-4" aria-hidden />
-        <span>{pick("Makale okuma dosyası", "Article reading brief")}</span>
-        <span aria-hidden>·</span><span>{brief.paperType}</span>
-        {brief.field ? <><span aria-hidden>·</span><span>{brief.field}</span></> : null}
-      </div>
-      <div data-brief-section="thesis" className="article-brief-enter border-b border-rule-soft pb-7">
-        <p className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-accent-ink">{pick("Temel fikir", "The central idea")}</p>
-        <h2 className="max-w-[72ch] font-serif text-[16.5px] font-normal leading-[1.65] text-ink sm:text-[18.5px]">{brief.thesis.text}<CitationLinks citations={brief.thesis.citations} onJump={onJump} pick={pick} /></h2>
-      </div>
-      {brief.coverage.omittedChunks > 0 ? <p className="mt-5 text-[11px] leading-relaxed text-ink-4">{pick(`Kaynağın ${brief.coverage.omittedChunks} parçası ana okuma penceresine sığmadı; bölüm özetleriyle işlendi.`, `${brief.coverage.omittedChunks} source chunks were outside the main reading window and processed through section summaries.`)}</p> : null}
-      <nav aria-label={pick("Bölümler", "Sections")} className="mt-6 flex flex-wrap gap-x-4 gap-y-2 border-b border-rule-soft pb-4">
-        {brief.sections.map((section, index) => <a key={section.id} href={`#brief-${section.id}`} className="text-[12px] text-ink-3 underline-offset-4 transition-colors hover:text-accent-ink hover:underline"><span className="mr-1 font-mono text-ink-4">0{index + 1}</span>{section.title}</a>)}
-      </nav>
-      {brief.sections.map((section, index) => <section key={section.id} id={`brief-${section.id}`} data-brief-section={section.id} style={{ animationDelay: `${Math.min(index + 1, 6) * 65}ms` }} className="article-brief-enter scroll-mt-6 border-b border-rule-soft py-8 last:border-0">
-        <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
-          <div><p className="mb-1.5 font-mono text-[11px] text-ink-4">0{index + 1} / {brief.sections.length}</p><h3 className="font-serif text-[18px] font-medium leading-snug text-ink sm:text-[20px]">{section.title}</h3></div>
-          {!generating ? <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => openChat(section.id)} className="rounded-full border border-rule-soft px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:border-accent hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-accent"><MessageCircle className="mr-1 inline h-3.5 w-3.5" aria-hidden />{pick("Bu bölümü sor", "Ask about this section")}</button>
-            <button type="button" onClick={() => openChat(section.id, "rewrite")} className="rounded-full border border-rule-soft px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:border-accent hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-accent"><Sparkles className="mr-1 inline h-3.5 w-3.5" aria-hidden />{pick("Düzenle", "Revise")}</button>
-            <button type="button" onClick={() => openChat(section.id, "research")} className="rounded-full border border-rule-soft px-2.5 py-1.5 text-[11px] text-ink-3 transition-colors hover:border-accent hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-accent"><Search className="mr-1 inline h-3.5 w-3.5" aria-hidden />{pick("Araştır", "Research")}</button>
-            {analysis.briefRevisions?.some((revision) => revision.sectionId === section.id) ? <button type="button" onClick={() => void undoBriefRevision(analysis.id, section.id).catch((cause: unknown) => setError(String(cause)))} className="rounded-full border border-rule-soft px-2.5 py-1.5 text-[11px] text-ink-3 hover:text-accent-ink"><RotateCcw className="mr-1 inline h-3.5 w-3.5" aria-hidden />{pick("Geri al", "Undo")}</button> : null}
-          </div> : null}
-        </header>
-        <div className="space-y-5">{section.blocks.map((block) => <BriefBlockView key={block.id} block={block} onJump={onJump} pick={pick} />)}</div>
-      </section>)}
-      <p className="mt-5 text-[11px] leading-relaxed text-ink-4">{pick("Kaynak işaretleri metin eşleşmesini gösterir; yorumun doğruluğunu tek başına kanıtlamaz.", "Source markers show a text match; they do not by themselves prove the interpretation.")}</p>
-    </article>
+  const actionClass = "inline-flex min-h-8 items-center gap-1 rounded-lg border border-rule bg-paper-2 px-2 text-xs font-medium text-ink-3 hover:border-accent-soft hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-accent";
 
-    {!generating && selectionPosition ? <div style={{ left: selectionPosition.x, top: selectionPosition.y }} className="fixed z-40 flex max-w-[calc(100vw-24px)] flex-wrap gap-1 rounded-xl border border-rule-soft bg-paper p-1 shadow-lg">
-      <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(activeSectionId, "answer", selectedText)} className="rounded-full px-3 py-1.5 text-[11px] text-ink hover:bg-paper-2">{pick("Seçimi sor", "Ask selection")}</button>
-      <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(activeSectionId === "thesis" ? undefined : activeSectionId, activeSectionId === "thesis" ? "answer" : "rewrite", selectedText)} className="rounded-full px-3 py-1.5 text-[11px] text-ink hover:bg-paper-2">{pick("Derinleştir", "Deepen")}</button>
-      <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(activeSectionId === "thesis" ? undefined : activeSectionId, activeSectionId === "thesis" ? "answer" : "rewrite", selectedText, pick("Seçili kısmı daha basit, sezgisel bir örnekle anlat.", "Explain the selected text more simply with an intuitive example."))} className="rounded-full px-3 py-1.5 text-[11px] text-ink hover:bg-paper-2">{pick("Basitleştir", "Simplify")}</button>
-      <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(activeSectionId === "thesis" ? undefined : activeSectionId, "research", selectedText, pick("Seçili iddia/yöntem için dış kaynaklarda ek bağlam ara.", "Find outside context for the selected claim or method."))} className="rounded-full px-3 py-1.5 text-[11px] text-ink hover:bg-paper-2">{pick("Web'de ara", "Search web")}</button>
-    </div> : null}
-
-    {!generating && !chatOpen ? <button type="button" onClick={() => openChat()} className="fixed bottom-5 right-5 z-30 flex items-center gap-2 rounded-full bg-accent px-4 py-3 text-[12px] font-medium text-white shadow-lg transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"><MessageCircle className="h-4 w-4" aria-hidden />{pick("Analize soru sor", "Ask about the analysis")}</button> : null}
-    {chatOpen ? <>
-      <button type="button" aria-label={pick("Sohbeti kapat", "Close assistant")} onClick={() => setChatOpen(false)} className="fixed inset-0 z-40 bg-black/35 lg:hidden" />
-      <aside aria-label={pick("Analiz asistanı", "Analysis assistant")} className="fixed inset-x-0 bottom-0 top-12 z-50 flex flex-col border-l border-rule-soft bg-paper shadow-xl lg:sticky lg:top-5 lg:z-auto lg:h-[min(780px,calc(100vh-180px))] lg:min-h-[360px] lg:rounded-[18px] lg:border lg:shadow-sm">
-        <header className="flex flex-col gap-2 border-b border-rule-soft px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <div><p className="font-serif text-[16px] font-medium text-ink">{pick("Okuma asistanı", "Reading assistant")}</p><p className="text-[11px] text-ink-4">{activeSection ? activeSection.title : pick("Tüm makale", "Whole paper")}</p></div>
-            <button type="button" aria-label={pick("Sohbeti kapat", "Close assistant")} onClick={() => setChatOpen(false)} className="rounded-lg p-2 text-ink-3 hover:bg-paper-2"><X className="h-4 w-4" aria-hidden /></button>
+  return (
+    <div className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(15rem,0.43fr)]">
+      <article ref={articleRef} tabIndex={-1} onMouseUp={captureSelection} onKeyUp={captureSelection}
+        className="min-w-0 rounded-2xl border border-rule bg-paper px-4 py-5 focus:outline-none sm:px-7 sm:py-7">
+        {analysis.status === "draft" && lowDetail ? (
+          <p className="mb-4 rounded-lg border border-warn/35 bg-warn/10 px-3 py-2 text-sm text-ink-2">
+            {pick("Analiz beklenenden kısa kaldı. Daha fazla ayrıntı için yeniden üretebilirsin.", "This analysis is still too brief. Regenerate for a more complete reading guide.")}
+          </p>
+        ) : analysis.status === "draft" && !onlyUnmatched ? (
+          <div className="mb-4 rounded-lg border border-warn/35 bg-warn/10 px-3 py-2 text-sm text-ink-2">
+            <p>{pick("Taslak analiz. Kaydedilen bölümleri okuyabilir veya analizi yeniden üretebilirsin.", "Draft analysis. Read the saved sections or run the analysis again.")}</p>
+            {analysis.fallbackReason ? <p className="mt-1 text-xs text-ink-3 [overflow-wrap:anywhere]">{analysis.fallbackReason}</p> : null}
           </div>
-          <div className="flex items-center gap-1.5 rounded-lg border border-rule-soft bg-paper-2 px-2.5 py-1.5 text-[11px] text-ink-3">
-            <Cpu className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
-            <label htmlFor="brief-chat-model" className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-ink-4">
-              {pick("Model", "Model")}:
-            </label>
-            <select
-              id="brief-chat-model"
-              aria-label={pick("Asistan modeli", "Assistant model")}
-              value={activeModel}
-              onChange={(event) => {
-                const next = event.target.value;
-                setModelOverride(next);
-                setModelBinding("chat", next);
-              }}
-              className="min-w-0 flex-1 truncate bg-transparent font-mono text-[11px] text-ink outline-none"
-            >
-              {availableModelChoices.map((choice) => (
-                <option key={choice.id} value={choice.id} className="bg-paper text-ink">
-                  {choice.label}
-                </option>
+        ) : null}
+        {unmatched ? (
+          <p className="mb-4 rounded-lg border border-warn/35 bg-warn/5 px-3 py-2 text-xs leading-relaxed text-ink-2">
+            {pick(`${unmatched} kaynak iddiasının pasajı metinde eşleşmedi.`, `${unmatched} source claims have no matching passage in the paper.`)}
+          </p>
+        ) : null}
+        {error && !chatOpen ? <p role="alert" className="mb-4 text-sm text-ink">{error}</p> : null}
+
+        <section id="brief-thesis" data-brief-section="thesis" tabIndex={-1}
+          className="scroll-mt-4 rounded-2xl border border-accent-soft bg-accent-wash/40 p-4 focus:outline-none sm:p-5">
+          <p className="mb-2 text-xs font-semibold text-accent-ink">
+            {[brief.paperType, brief.field].filter(Boolean).join(" · ")}
+          </p>
+          <h2 className="font-serif text-2xl tracking-tight text-ink">{pick("Temel fikir", "Central idea")}</h2>
+          <p className="mt-2 max-w-[68ch] font-serif text-[clamp(1.1rem,2vw,1.35rem)] leading-relaxed text-ink [overflow-wrap:anywhere]">
+            {brief.thesis.text}<CitationLinks citations={brief.thesis.citations} onJump={onJump} pick={pick} />
+          </p>
+        </section>
+        {brief.coverage.omittedChunks > 0 ? (
+          <p className="mt-3 text-xs leading-relaxed text-ink-3">
+            {pick(`${brief.coverage.omittedChunks} kaynak parçası ana okuma penceresine sığmadı. Analiz, bu parçalar için bölüm özetlerinden yararlanır.`, `${brief.coverage.omittedChunks} source chunks were outside the main reading window. The analysis uses section summaries for those passages.`)}
+          </p>
+        ) : null}
+
+        {brief.sections.map((section) => (
+          <section key={section.id} id={`brief-${section.id}`} data-brief-section={section.id} tabIndex={-1}
+            className="scroll-mt-4 border-b border-rule py-6 focus:outline-none last:border-0 sm:py-7">
+            <header className="mb-4 flex flex-wrap items-start justify-between gap-2.5">
+              <h3 className="font-serif text-[clamp(1.25rem,3vw,1.55rem)] leading-snug tracking-tight text-ink [overflow-wrap:anywhere]">{section.title}</h3>
+              {!generating ? (
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => openChat(section.id)} className={actionClass}>
+                    <MessageCircle className="size-3.5" aria-hidden />{pick("Bu bölümü sor", "Ask about this section")}
+                  </button>
+                  <button type="button" onClick={() => openChat(section.id, "rewrite")} className={actionClass}>
+                    <Sparkles className="size-3.5" aria-hidden />{pick("Düzenle", "Revise")}
+                  </button>
+                  <button type="button" onClick={() => openChat(section.id, "research")} className={actionClass}>
+                    <Search className="size-3.5" aria-hidden />{pick("Araştır", "Research")}
+                  </button>
+                  {analysis.briefRevisions?.some((revision) => revision.sectionId === section.id) ? (
+                    <button type="button" onClick={() => void undoBriefRevision(analysis.id, section.id).catch((cause: unknown) => setError(String(cause)))} className={actionClass}>
+                      <RotateCcw className="size-3.5" aria-hidden />{pick("Geri al", "Undo")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </header>
+            <div className="space-y-4">{section.blocks.map((block) => <BriefBlockView key={block.id} block={block} onJump={onJump} pick={pick} />)}</div>
+          </section>
+        ))}
+      </article>
+
+      {!generating && selection ? (
+        <div style={{ left: selection.x, top: selection.y }} className="fixed z-40 flex max-w-[calc(100vw-24px)] flex-wrap gap-1 rounded-xl border border-accent-soft bg-paper p-1 shadow-lg">
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(selection.sectionId, "answer", selection.text)} className={actionClass}>{pick("Seçimi sor", "Ask selection")}</button>
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(selection.sectionId, "answer", selection.text, pick("Seçili kısmı basit bir örnekle açıkla.", "Explain the selected text with a simple example."))} className={actionClass}>{pick("Basitleştir", "Simplify")}</button>
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => openChat(selection.sectionId, "research", selection.text, pick("Seçili kısım için dış kaynaklarda ek bağlam ara.", "Find outside context for the selected passage."))} className={actionClass}>{pick("Web’de ara", "Search web")}</button>
+        </div>
+      ) : null}
+
+      <div className="order-first min-w-0 @4xl:order-last @4xl:sticky @4xl:top-4">
+        {chatOpen ? (
+          <aside aria-label={pick("Analiz asistanı", "Analysis assistant")} className="flex max-h-[min(44rem,80dvh)] min-w-0 flex-col overflow-hidden rounded-2xl border border-accent-soft bg-paper-2 shadow-[var(--shadow-soft)]">
+            <header className="space-y-2 border-b border-rule px-3.5 py-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-serif text-xl text-ink">{pick("Okuma asistanı", "Reading assistant")}</h2>
+                  <p className="mt-0.5 text-xs text-ink-3 [overflow-wrap:anywhere]">{activeSection?.title ?? pick("Tüm makale", "Whole paper")}</p>
+                </div>
+                <button type="button" aria-label={pick("Asistanı kapat", "Close assistant")} onClick={closeChat} className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-accent">
+                  <X className="size-4" aria-hidden />
+                </button>
+              </div>
+              <label className="flex items-center gap-2 rounded-lg border border-rule bg-paper px-2 text-xs text-ink-3 focus-within:border-accent">
+                <Cpu className="size-3.5 shrink-0 text-accent-ink" aria-hidden />
+                <span>{pick("Asistan modeli", "Assistant model")}</span>
+                <select value={activeModel} disabled={busy} onChange={(event) => setModelOverride(event.target.value)}
+                  className="min-h-8 min-w-0 flex-1 truncate bg-paper text-xs font-medium text-ink outline-none">
+                  {availableModelChoices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                </select>
+              </label>
+            </header>
+            <div className="min-h-20 flex-1 space-y-3 overflow-y-auto px-3.5 py-3 text-sm" role="log" aria-label={pick("Asistan geçmişi", "Assistant history")}>
+              {messages.length === 0 ? <p className="rounded-lg border border-rule bg-paper p-3 text-ink-3">{pick("Makaleden bir bölüm seçebilir veya burada bir soru sorabilirsin.", "Choose a section in the paper or ask a question here.")}</p> : null}
+              {messages.map((message) => (
+                <div key={message.id} className={message.role === "user" ? "ml-5 rounded-xl bg-accent-wash p-2.5 text-ink" : "border-l-2 border-accent py-1 pl-2.5 text-ink-2"}>
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+                  {message.role === "assistant" ? <CitationLinks citations={message.citations} onJump={onJump} pick={pick} /> : null}
+                  {message.externalSources?.length ? (
+                    <div className="mt-2 space-y-1">
+                      <p className="text-xs text-ink-3">{pick("Web aramasındaki kaynaklar", "Sources from web search")}</p>
+                      {message.externalSources.filter((source) => /^https?:\/\//i.test(source.url)).map((source) => (
+                        <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="block text-xs text-accent-ink underline [overflow-wrap:anywhere]">{source.title}</a>
+                      ))}
+                      <button type="button" className={actionClass} onClick={() => void appendExternalNote(analysis.id, message.text, message.externalSources ?? [], message.sectionId).catch((cause: unknown) => setError(String(cause)))}>
+                        {pick("Analize dış bağlam olarak ekle", "Add as outside context")}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
               ))}
-            </select>
-          </div>
-        </header>
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5" aria-live="polite">
-          {messages.length === 0 ? <div className="rounded-xl bg-paper-2 p-4 text-[13px] leading-relaxed text-ink-3">{pick("Anlamadığın bir noktayı sor veya bir bölümü daha açık yazdır.", "Ask about a difficult point or revise a section to make it clearer.")}</div> : null}
-          {messages.map((message) => <div key={message.id} className={message.role === "user" ? "ml-7 rounded-xl bg-accent-wash px-3 py-2.5 text-[13px] leading-relaxed text-ink" : "mr-5 border-l-2 border-accent px-3 py-1 text-[13px] leading-relaxed text-ink-2"}>
-            <p className="whitespace-pre-wrap">{message.text}</p>
-            {message.role === "assistant" ? <CitationLinks citations={message.citations} onJump={onJump} pick={pick} /> : null}
-            {message.externalSources?.length ? <div className="mt-2 space-y-1"><p className="text-[11px] text-ink-4">{pick("Dış arama sonuçları · tam metin doğrulaması yapılmadı", "External search results · full texts not verified")}</p>{message.externalSources.filter((source) => /^https?:\/\//i.test(source.url)).map((source) => <a key={source.url} href={source.url} target="_blank" rel="noopener noreferrer" className="block truncate text-[11px] text-accent-ink underline">{source.title}</a>)}<button type="button" onClick={() => void appendExternalNote(analysis.id, message.text, message.externalSources ?? [], message.sectionId).catch((cause: unknown) => setError(String(cause)))} className="mt-1 rounded-lg border border-rule-soft px-2 py-1 text-[11px] text-accent-ink">{pick("Analize dış bağlam olarak ekle", "Add as outside context")}</button></div> : null}
-          </div>)}
-          {busy ? <p className="animate-pulse text-[12px] text-ink-4">{pick("Kaynaklar inceleniyor…", "Reading sources…")}</p> : null}
-          {proposal ? <div className="rounded-xl border border-accent-soft bg-accent-wash/40 p-3">
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-accent-ink">{pick("Önerilen değişiklik", "Proposed revision")}</p>
-            <p className="mb-2 text-[11px] text-ink-4">{pick("Önce", "Before")}: {proposal.original.blocks.map((block) => block.text).join(" ")}</p>
-            <div className="space-y-2 border-t border-accent-soft pt-2">{proposal.section.blocks.map((block) => <BriefBlockView key={block.id} block={block} onJump={onJump} pick={pick} />)}</div>
-            <div className="mt-3 flex gap-2"><button type="button" onClick={() => void acceptProposal()} className="rounded-lg bg-accent px-3 py-1.5 text-[11px] text-white"><Check className="mr-1 inline h-3 w-3" aria-hidden />{pick("Metne uygula", "Apply to brief")}</button><button type="button" onClick={() => setProposal(undefined)} className="rounded-lg px-3 py-1.5 text-[11px] text-ink-3">{pick("Vazgeç", "Discard")}</button></div>
-          </div> : null}
-          {error ? <p role="alert" className="rounded-lg bg-err/10 px-3 py-2 text-[12px] text-err">{error}</p> : null}
-        </div>
-        <div className="border-t border-rule-soft p-3">
-          <div className="mb-2 flex gap-1" role="group" aria-label={pick("Asistan eylemi", "Assistant action")}>{(["answer", "rewrite", "research"] as const).map((value) => <button key={value} type="button" onClick={() => setMode(value)} disabled={value === "rewrite" && !activeSection} className={`rounded-full px-2.5 py-1 text-[11px] transition-colors disabled:opacity-40 ${mode === value ? "bg-accent-wash text-accent-ink" : "text-ink-4 hover:bg-paper-2"}`}>{value === "answer" ? pick("Sor", "Ask") : value === "rewrite" ? pick("Bölümü düzenle", "Revise section") : <><Search className="mr-1 inline h-3 w-3" aria-hidden />{pick("Web araştır", "Research")}</>}</button>)}</div>
-          {selectedText ? <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-paper-2 px-2 py-1.5 text-[11px] text-ink-3"><span className="truncate">“{selectedText}”</span><button type="button" aria-label={pick("Seçimi kaldır", "Clear selection")} onClick={() => setSelectedText("")}><X className="h-3 w-3" /></button></div> : null}
-          <label htmlFor="brief-chat-input" className="sr-only">{pick("Soru veya talimat", "Question or instruction")}</label>
-          <textarea id="brief-chat-input" ref={inputRef} value={question} onChange={(event) => setQuestion(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit(); } }} rows={3} placeholder={mode === "rewrite" ? pick("Bu bölümü nasıl değiştireyim?", "How should I revise this section?") : mode === "research" ? pick("Neyi dış kaynaklarda araştırayım?", "What should I research beyond this paper?") : pick("Makaleyle ilgili neyi merak ediyorsun?", "What would you like to ask about the paper?")} className="w-full resize-none rounded-xl border border-rule-soft bg-paper-2 p-3 text-[13px] text-ink outline-none focus:border-accent" />
-          <div className="mt-2 flex items-center justify-between"><span className="text-[10px] text-ink-4">{pick("Enter gönder · Shift+Enter yeni satır", "Enter to send · Shift+Enter for a new line")}</span><button type="button" disabled={!question.trim() || busy} onClick={() => void submit()} aria-label={pick("Gönder", "Send")} className="grid h-8 w-8 place-items-center rounded-full bg-accent text-white disabled:opacity-40"><CornerDownLeft className="h-4 w-4" aria-hidden /></button></div>
-        </div>
-      </aside>
-    </> : null}
-  </div>;
+              {busy ? <p role="status" className="text-xs text-ink-3">{pick("Kaynaklar inceleniyor…", "Reading sources…")}</p> : null}
+              {proposal ? (
+                <div className="space-y-2 rounded-xl border border-accent-soft bg-accent-wash/40 p-3">
+                  <p className="font-semibold text-accent-ink">{pick("Önerilen değişiklik", "Proposed revision")}</p>
+                  <p className="text-xs text-ink-3 [overflow-wrap:anywhere]">{pick("Önceki metin", "Previous text")} · {proposal.original.blocks.map((block) => block.text).join(" ")}</p>
+                  {proposal.section.blocks.map((block) => <BriefBlockView key={block.id} block={block} onJump={onJump} pick={pick} />)}
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="ghost" size="sm" onClick={acceptProposal} disabled={busy}><Check className="size-4" aria-hidden />{pick("Metne uygula", "Apply to brief")}</Button>
+                    <Button variant="ghost" size="sm" onClick={() => setProposal(undefined)} disabled={busy}>{pick("Vazgeç", "Discard")}</Button>
+                  </div>
+                </div>
+              ) : null}
+              {error ? <p role="alert" className="rounded-lg border border-err/30 bg-err/10 px-2.5 py-2 text-xs text-ink [overflow-wrap:anywhere]">{error}</p> : null}
+            </div>
+            <form className="border-t border-rule p-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+              <div role="group" aria-label={pick("Asistan eylemi", "Assistant action")} className="mb-2 flex flex-wrap gap-1">
+                {(["answer", "rewrite", "research"] as const).map((value) => (
+                  <button key={value} type="button" className={`${actionClass} ${value === mode ? "border-accent-soft bg-accent-wash text-accent-ink" : ""}`}
+                    aria-pressed={mode === value} onClick={() => setMode(value)} disabled={busy || (value === "rewrite" && !activeSection)}>
+                    {value === "answer" ? pick("Sor", "Ask") : value === "rewrite" ? pick("Bölümü düzenle", "Revise section") : pick("Web araştır", "Search web")}
+                  </button>
+                ))}
+              </div>
+              {selectedText ? (
+                <div className="mb-2 flex items-center gap-2 rounded-lg bg-paper p-2 text-xs text-ink-3">
+                  <span className="min-w-0 flex-1 truncate">“{selectedText}”</span>
+                  <button type="button" aria-label={pick("Seçimi kaldır", "Clear selection")} onClick={() => setSelectedText("")} className="grid size-6 shrink-0 place-items-center rounded focus-visible:outline-2 focus-visible:outline-accent">
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                </div>
+              ) : null}
+              <label htmlFor="brief-chat-input" className="sr-only">{pick("Soru veya talimat", "Question or instruction")}</label>
+              <textarea id="brief-chat-input" ref={inputRef} value={question} onChange={(event) => setQuestion(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }}
+                rows={3} placeholder={mode === "rewrite" ? pick("Bu bölümü nasıl değiştireyim?", "How should I revise this section?") : mode === "research" ? pick("Neyi araştırayım?", "What should I look up?") : pick("Makaleyle ilgili neyi merak ediyorsun?", "What would you like to ask about the paper?")}
+                className="w-full resize-none rounded-xl border border-rule bg-paper p-2.5 text-sm text-ink outline-none placeholder:text-ink-3 focus:border-accent" />
+              <div className="mt-1.5 flex items-center justify-end">
+                <Button type="submit" variant="ghost" size="sm" className="border-accent-soft bg-accent-wash text-accent-ink shadow-none" disabled={!question.trim() || busy}>
+                  <CornerDownLeft className="size-3.5" aria-hidden />{pick("Gönder", "Send")}
+                </Button>
+              </div>
+            </form>
+          </aside>
+        ) : (
+          <nav aria-label={pick("Makale bölümleri", "Paper sections")} className="rounded-2xl border border-rule bg-paper-2 px-3.5 py-3">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><List className="size-4 text-accent-ink" aria-hidden />{pick("Bu analizde", "In this analysis")}</h2>
+            <ul className="mt-2 flex flex-wrap gap-1.5 @4xl:flex-col">
+              <li><a href="#brief-thesis" className={actionClass}>{pick("Temel fikir", "Central idea")}</a></li>
+              {brief.sections.map((section) => (
+                <li key={section.id} className="min-w-0"><a href={`#brief-${section.id}`} className={`${actionClass} max-w-full [overflow-wrap:anywhere]`}>{section.title}</a></li>
+              ))}
+            </ul>
+            {!generating ? (
+              <Button variant="ghost" size="sm" className="mt-3 border-accent-soft bg-accent-wash text-accent-ink shadow-none" onClick={() => openChat()}>
+                <MessageCircle className="size-4" aria-hidden />{pick("Analize soru sor", "Ask about the analysis")}
+              </Button>
+            ) : null}
+          </nav>
+        )}
+      </div>
+    </div>
+  );
 }

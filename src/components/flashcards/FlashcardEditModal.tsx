@@ -8,10 +8,11 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import {
+  createFlashcard,
   deleteFlashcard,
   updateFlashcard,
 } from "@/lib/db/flashcards";
-import type { FlashcardRecord } from "@/lib/db/types";
+import type { DeckRecord, FlashcardRecord } from "@/lib/db/types";
 import { cn } from "@/lib/utils/cn";
 
 const QUESTION_MAX = 1000;
@@ -21,6 +22,8 @@ type FlashcardEditModalProps = {
   open: boolean;
   onClose: () => void;
   card: FlashcardRecord | null;
+  createIn?: { workspaceId: string; deckId: string };
+  decks?: DeckRecord[];
   onSaved?: () => void;
 };
 
@@ -28,6 +31,8 @@ export function FlashcardEditModal({
   open,
   onClose,
   card,
+  createIn,
+  decks,
   onSaved,
 }: FlashcardEditModalProps) {
   const t = useTranslations("flashcard_edit");
@@ -36,25 +41,29 @@ export function FlashcardEditModal({
   const questionId = useId();
   const answerId = useId();
   const tagsId = useId();
+  const deckIdLabel = useId();
+  const initialDeck = card?.deckId ?? createIn?.deckId ?? "";
 
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [tagsRaw, setTagsRaw] = useState("");
+  const [deckId, setDeckId] = useState(initialDeck);
   const [submitting, setSubmitting] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   useEffect(() => {
-    if (!open || !card) return;
-    const nextQuestion = card.question;
-    const nextAnswer = card.answer;
-    const nextTags = (card.tags ?? []).join(", ");
+    if (!open) return;
+    const nextQuestion = card?.question ?? "";
+    const nextAnswer = card?.answer ?? "";
+    const nextTags = (card?.tags ?? []).join(", ");
     queueMicrotask(() => {
       setQuestion(nextQuestion);
       setAnswer(nextAnswer);
       setTagsRaw(nextTags);
+      setDeckId(initialDeck);
       setSubmitting(false);
     });
-  }, [open, card]);
+  }, [open, card, initialDeck]);
 
   const trimmedQuestion = question.trim();
   const trimmedAnswer = answer.trim();
@@ -73,14 +82,26 @@ export function FlashcardEditModal({
     trimmedAnswer.length <= ANSWER_MAX;
 
   async function handleSave(): Promise<void> {
-    if (!card || !valid || submitting) return;
+    if ((!card && !createIn) || !valid || submitting) return;
     setSubmitting(true);
     try {
-      await updateFlashcard(card.id, {
+      const fields = {
         question: trimmedQuestion,
         answer: trimmedAnswer,
         tags,
-      });
+      };
+      if (card) {
+        await updateFlashcard(card.id, {
+          ...fields,
+          ...(decks ? { deckId: deckId || undefined } : {}),
+        });
+      } else if (createIn) {
+        await createFlashcard({
+          ...fields,
+          workspaceId: createIn.workspaceId,
+          ...(deckId ? { deckId } : {}),
+        });
+      }
       toast({
         variant: "success",
         title: t("toast_saved"),
@@ -122,19 +143,17 @@ export function FlashcardEditModal({
       <Modal
         open={open && !deleteOpen}
         onClose={submitting ? () => {} : onClose}
-        title={t("title")}
+        title={card ? t("title") : pick("Kart oluştur", "Create card")}
         size="lg"
         closeOnBackdrop={!submitting}
         closeOnEsc={!submitting}
         footer={
           <>
-            <Button
-              variant="danger"
-              onClick={() => setDeleteOpen(true)}
-              disabled={submitting || !card}
-            >
-              {t("delete")}
-            </Button>
+            {card ? (
+              <Button variant="danger" onClick={() => setDeleteOpen(true)} disabled={submitting}>
+                {t("delete")}
+              </Button>
+            ) : null}
             <div className="flex-1" />
             <Button
               variant="default"
@@ -154,8 +173,22 @@ export function FlashcardEditModal({
           </>
         }
       >
-        {card ? (
+        {card || createIn ? (
           <div className="space-y-4">
+            {decks && decks.length > 0 ? (
+              <div>
+                <label htmlFor={deckIdLabel} className="mb-1.5 block text-sm font-medium text-ink-2">{pick("Deste", "Deck")}</label>
+                <select
+                  id={deckIdLabel}
+                  className="min-h-10 w-full rounded-lg border border-rule bg-paper px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  value={deckId}
+                  onChange={(event) => setDeckId(event.target.value)}
+                >
+                  <option value="">{pick("Destesiz", "No deck")}</option>
+                  {decks.map((deck) => <option key={deck.id} value={deck.id}>{pick(deck.name, deck.nameEn ?? deck.name)}</option>)}
+                </select>
+              </div>
+            ) : null}
             <div>
               <label
                 htmlFor={questionId}

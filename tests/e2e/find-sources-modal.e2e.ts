@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route, type Request } from "@playwright/test";
 import { seedUnlockedVault } from "./helpers/seed-state";
+import { installAiMocks } from "./helpers/mock-ai-routes";
 
 // Phase 5.5.F E2E happy path for the "Konu ara → Kaynak ekle" Brave Search
 // modal (5.5.E).
@@ -61,6 +62,90 @@ const BRAVE_RESULTS = [
 ] as const;
 
 const BRAVE_RESPONSE = { web: { results: BRAVE_RESULTS } };
+
+test("research comparison keeps the original sources when the shortlist changes", async ({ page }) => {
+  const { workspaceId } = await seedUnlockedVault(page, {
+    extraApiKeys: [{ provider: "brave", plaintext: BRAVE_KEY }],
+  });
+  await installBraveMock(page);
+  const ai = await installAiMocks(page, {
+    chat: { textChunks: [JSON.stringify({
+      rows: [{ metric: "Yöntem", metricEn: "Method", values: ["Cell for the introduction", "Cell for the comparison"] }],
+      insight: "İki kaynak farklı yaklaşımlar sunuyor.",
+      insightEn: "The two sources take different approaches.",
+    })] },
+  });
+  await page.goto(`/w/${workspaceId}/research`);
+  await page.getByPlaceholder(/konu, soru|topic, question/i).fill(QUERY);
+  await page.getByRole("button", { name: /^(ara|search)$/i }).click();
+  for (const result of BRAVE_RESULTS.slice(0, 2)) {
+    await page.getByRole("checkbox", { name: result.title, exact: true }).check();
+  }
+  await page.getByRole("button", { name: /^(karşılaştır|compare)$/i }).click();
+  await expect(page.getByText("Cell for the introduction")).toBeVisible();
+  expect(ai.chatHits()).toBe(1);
+  await page.getByRole("checkbox", { name: BRAVE_RESULTS[0].title, exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: BRAVE_RESULTS[2].title, exact: true }).check();
+  await expect(page.getByRole("link", { name: BRAVE_RESULTS[0].title, exact: true })).toHaveCount(2);
+  await expect(page.getByRole("link", { name: BRAVE_RESULTS[2].title, exact: true })).toHaveCount(1);
+  await page.getByRole("searchbox", { name: /sonuçlarda filtrele|filter results/i }).fill("Gradient");
+  await expect(page.getByText(/1 tanesi filtre dışında|1 outside the filter/i)).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: BRAVE_RESULTS[0].title })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: BRAVE_RESULTS[2].title })).toHaveCount(0);
+  await page.getByRole("button", { name: /not olarak kaydet|save as note/i }).click();
+  await page.getByRole("link", { name: /^(notu aç|open note)$/i }).click();
+  await expect(page).toHaveURL(/\/notes\?id=note_/);
+  await expect(page.getByText("Cell for the introduction", { exact: false })).toBeVisible();
+});
+
+test("an empty search response displays the no-results state", async ({ page }) => {
+  const { workspaceId } = await seedUnlockedVault(page, {
+    extraApiKeys: [{ provider: "brave", plaintext: BRAVE_KEY }],
+  });
+  await page.route("**://api.search.brave.com/res/v1/web/search**", (route) =>
+    route.fulfill({ json: { web: { results: [] } } }),
+  );
+  await page.goto(`/w/${workspaceId}/research`);
+  await page.getByPlaceholder(/konu, soru|topic, question/i).fill("rare topic");
+  await page.getByRole("button", { name: /^(ara|search)$/i }).click();
+  await expect(page.getByText(/^(sonuç yok|no results)$/i)).toBeVisible();
+});
+
+test("an imported result can be retried and opens the saved source after a new search", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { workspaceId } = await seedUnlockedVault(page, {
+    extraApiKeys: [{ provider: "brave", plaintext: BRAVE_KEY }],
+  });
+  const proxy = await installResearchProxyMock(page);
+  await installBraveMock(page);
+  let failOnce = true;
+  await page.route(`**${PROXY_PATH}**`, (route) => {
+    if (!failOnce) return route.fallback();
+    failOnce = false;
+    return route.fulfill({ status: 503, body: "Service unavailable" });
+  });
+  await page.goto(`/w/${workspaceId}/research`);
+  const search = page.getByRole("search", { name: /web’de kaynak ara|search the web for sources/i });
+  const runSearch = async () => {
+    await search.getByRole("searchbox").fill(QUERY);
+    await search.getByRole("button", { name: /^(ara|search)$/i }).click();
+  };
+  await runSearch();
+  const result = page.getByRole("article").filter({ has: page.getByRole("heading", { name: BRAVE_RESULTS[0].title, exact: true }) });
+  await page.getByRole("checkbox", { name: BRAVE_RESULTS[0].title, exact: true }).check();
+  await page.getByRole("link", { name: /1 kaynak seçili|1 sources selected/i }).click();
+  await expect(page.getByRole("region", { name: /seçilen kaynaklar|selected sources/i })).toBeFocused();
+  await result.getByRole("button", { name: /kaynak ekle|add source/i }).click();
+  await result.getByRole("button", { name: /yeniden dene|retry/i }).click();
+  const open = result.getByRole("link", { name: /kaynağı aç|open source/i });
+  await expect(open).toBeVisible();
+  const sourcePath = await open.getAttribute("href");
+  expect(proxy.hits()).toBe(1);
+  await page.reload();
+  await runSearch();
+  await expect(open).toHaveAttribute("href", sourcePath ?? "");
+  expect(proxy.hits()).toBe(1);
+});
 
 function articleHtml(title: string, body: string): string {
   // Readability heuristics need: a <title>, an <article> or large body of

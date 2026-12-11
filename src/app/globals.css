@@ -568,6 +568,21 @@ input, textarea, select { font: inherit; color: inherit; }
 hr { border: 0; border-top: 1px solid var(--color-rule); margin: 0; }
 ::selection { background: var(--color-accent-wash); color: var(--color-accent-ink); }
 
+.study-progress {
+  display: block;
+  width: 100%;
+  height: 0.375rem;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 100vw;
+  background: var(--color-paper-4);
+}
+
+.study-progress::-webkit-progress-bar { background: var(--color-paper-4); }
+.study-progress::-webkit-progress-value { background: var(--color-accent); }
+.study-progress::-moz-progress-bar { background: var(--color-accent); }
+
 /* Reduced motion respect */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -1128,6 +1143,70 @@ html.theme-init-complete body {
   font-weight: 700;
 }
 .markdown-preview .katex,
+.chat-reading .chat-bubble-markdown > :is(p, ul, ol, blockquote, pre, div) {
+  margin-block: 0.9em;
+}
+
+.chat-reading .chat-bubble-markdown > :first-child {
+  margin-block-start: 0;
+}
+
+.chat-reading .chat-bubble-markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.chat-reading .chat-bubble-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.3em 0.4em;
+  font-size: 1.05em;
+  letter-spacing: -0.015em;
+}
+
+.chat-reading .chat-bubble-markdown :is(h1, h2) {
+  font-size: 1.24em;
+}
+
+.chat-reading .chat-bubble-markdown :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+
+.chat-reading .chat-bubble-markdown blockquote {
+  border-inline-start-color: var(--color-accent-soft);
+  padding: 0.2em 0.9em;
+}
+
+.chat-reading .chat-bubble-markdown pre {
+  border-radius: 0.65rem;
+  background: var(--color-paper-2);
+  padding: 0.8rem 0.9rem;
+  overflow-wrap: normal;
+}
+
+.chat-reading .chat-bubble-markdown pre > code {
+  overflow: visible;
+  background: transparent;
+  padding: 0;
+  font-size: 0.86em;
+  line-height: 1.6;
+}
+
+.chat-reading .chat-bubble-markdown :not(pre) > code {
+  background: var(--color-paper-2);
+}
+
+.chat-reading .chat-bubble-markdown table {
+  font-size: 0.88em;
+  line-height: 1.55;
+  overflow-wrap: normal;
+}
+
+.chat-reading .chat-bubble-markdown :is(th, td) {
+  padding: 0.55em 0.85em;
+}
+
+.chat-reading .chat-bubble-markdown hr {
+  margin-block: 1.5em;
+}
+
 .chat-bubble-markdown .katex {
   color: var(--color-ink);
   font-size: 1.03em;

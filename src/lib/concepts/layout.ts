@@ -45,9 +45,11 @@ export type LayoutOpts = {
   linkDistance?: number;
   // Stiffness of the spring (0..1). Larger = links pull harder.
   linkStrength?: number;
+  /** Minimum square-axis spacing for rendered tiles, including their gutter. */
+  nodeSize?: { width: number; height: number };
 };
 
-const DEFAULT_OPTS: Required<Omit<LayoutOpts, "seed">> = {
+const DEFAULT_OPTS: Required<Omit<LayoutOpts, "seed" | "nodeSize">> = {
   width: 800,
   height: 600,
   iterations: 200,
@@ -121,6 +123,27 @@ function seedPositions(
     node.y = cy + Math.sin(angle) * r + (rng() - 0.5) * 4;
     node.vx = 0;
     node.vy = 0;
+  }
+}
+
+function separateTiles(nodes: LayoutNode[], size: NonNullable<LayoutOpts["nodeSize"]>) {
+  for (let pass = 0; pass < 12; pass += 1) {
+    let moved = false;
+    for (const [index, first] of nodes.entries()) {
+      for (let i = index + 1; i < nodes.length; i += 1) {
+        const second = nodes[i]!;
+        if (first.fixed && second.fixed) continue;
+        const overlapX = size.width - Math.abs(second.x - first.x);
+        const overlapY = size.height - Math.abs(second.y - first.y);
+        if (overlapX <= 0 || overlapY <= 0) continue;
+        const axis = overlapX < overlapY ? "x" : "y";
+        const delta = (Math.min(overlapX, overlapY) + 0.01) * (second[axis] < first[axis] ? -1 : 1);
+        if (!first.fixed) first[axis] -= second.fixed ? delta : delta / 2;
+        if (!second.fixed) second[axis] += first.fixed ? delta : delta / 2;
+        moved = true;
+      }
+    }
+    if (!moved) break;
   }
 }
 
@@ -206,6 +229,7 @@ export function runForceLayout(
     }
   }
 
+  if (opts.nodeSize) separateTiles(graph.nodes, opts.nodeSize);
   return graph;
 }
 

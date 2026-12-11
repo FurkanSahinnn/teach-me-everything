@@ -1,9 +1,29 @@
 "use client";
 
-import { CircleStop, Gauge, Loader2, MessagesSquare, Plus, Send } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Gauge,
+  History,
+  MessageSquare,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+} from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChatBubble as ChatBubbleStandalone } from "@/components/notebook/ChatBubble";
 import { ContextBar } from "@/components/notebook/ContextBar";
 import { Button } from "@/components/ui/Button";
@@ -88,6 +108,9 @@ export function WorkspaceChatPanel({
   const t = useTranslations("workspace_chat");
   const pick = useLocalePick();
   const router = useRouter();
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsId = useId();
+  const toolsButtonRef = useRef<HTMLButtonElement>(null);
 
   // Only ready sources have chunks to retrieve from, so the picker lists those.
   const pickableSources = useMemo(
@@ -106,27 +129,13 @@ export function WorkspaceChatPanel({
   const isStreaming = chatStatus.kind === "streaming";
   const isPreparing = chatStatus.kind === "preparing";
   const isBusy = isStreaming || isPreparing;
-  const isError = chatStatus.kind === "error";
+  const activeTitle =
+    threads.find((thread) => thread.id === activeThreadId)?.title ||
+    t("thread_default_title");
 
   // Same derivation as the reader panel: the last assistant message already
   // carries the model and all three token buckets, so no extra state is needed.
   const contextFill = useMemo(() => deriveContextFill(messages), [messages]);
-
-  const lastAssistantId = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m && m.role === "assistant") return m.id;
-    }
-    return null;
-  }, [messages]);
-
-  // Auto-scroll to the newest message / typing indicator.
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messages, isPreparing]);
 
   // Citations route to the matching reader. The chunk carries the sourceId; we
   // navigate rather than scroll in-place because there is no adjacent reader.
@@ -160,143 +169,262 @@ export function WorkspaceChatPanel({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-paper">
-      <ThreadSwitcher
-        threads={threads}
-        activeThreadId={activeThreadId}
-        onSelect={selectThread}
-        onNew={newThread}
-        disabled={isBusy}
-      />
-
-      <ContextBar
-        scopes={contextScopes}
-        onToggleScope={handleToggleScope}
-        webEnabled={webSearchEnabled}
-        onToggleWeb={setWebSearchEnabled}
-        sources={pickableSources}
-        selectedSourceIds={selectedSourceIds ?? NO_SOURCE_IDS}
-        disabled={isBusy}
-        {...(setSelectedSourceIds
-          ? { onChangeSelectedSources: setSelectedSourceIds }
-          : {})}
-      />
-
-      {isError ? (
-        <div
-          role="alert"
-          className="border-b border-err/30 bg-err/10 px-4 py-2.5 text-[12.5px] leading-[1.5] text-err"
-        >
-          {(chatStatus as { message: string }).message}
-        </div>
-      ) : null}
-
-      <div ref={listRef} className="flex-1 space-y-5 overflow-y-auto px-4 py-5">
-        {messages.length === 0 ? (
-          <div className="mx-auto flex max-w-[520px] flex-col items-center justify-center py-10 text-center">
-            <div className="text-ink-3" aria-hidden>
-              <MessagesSquare className="h-10 w-10" />
-            </div>
-            <h3 className="mt-4 font-serif text-[18px] font-medium leading-tight text-ink">
-              {t("empty_title")}
-            </h3>
-            <p className="mt-2 max-w-[440px] text-[13px] leading-6 text-ink-3">
-              {t("empty_desc")}
-            </p>
-            {hasNoSources ? (
-              <p className="mt-4 rounded-[10px] border border-rule bg-paper-2 px-3.5 py-2.5 text-[12.5px] leading-[1.5] text-ink-3">
-                <span className="font-medium text-ink-2">
-                  {t("no_sources_title")}
-                </span>
-                {" — "}
-                {t("no_sources_desc")}
-              </p>
-            ) : null}
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-paper">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] @4xl:grid-cols-[minmax(0,1fr)_16rem] @6xl:grid-cols-[minmax(0,1fr)_18rem]">
+        <header className="col-start-1 row-start-1 border-b border-rule bg-paper px-4 @lg:px-7">
+          <div className="mx-auto flex min-h-16 max-w-[48rem] items-center gap-2 @lg:min-h-[76px] @lg:gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-accent-soft bg-accent-wash text-accent-ink @lg:size-10">
+              <MessageSquare className="size-[17px]" aria-hidden />
+            </span>
+            <h1 title={activeTitle} className="line-clamp-2 min-w-0 flex-1 font-serif text-[22px] leading-tight font-medium tracking-[-0.025em] text-ink @lg:text-[28px] @4xl:line-clamp-1">
+              {activeTitle}
+            </h1>
+            <Button
+              ref={toolsButtonRef}
+              size="icon-sm"
+              variant="ghost"
+              className={cn(
+                "shrink-0 border-rule shadow-none @4xl:hidden",
+                toolsOpen && "border-accent-soft bg-accent-wash text-accent-ink",
+              )}
+              onClick={() => setToolsOpen((open) => !open)}
+              aria-label={t("tools")}
+              aria-controls={toolsId}
+              aria-expanded={toolsOpen}
+              title={t("tools")}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="shrink-0 border-rule bg-paper px-2.5 shadow-none @lg:px-3"
+              onClick={() => {
+                setToolsOpen(false);
+                newThread();
+              }}
+              disabled={isBusy}
+              aria-label={t("new_thread")}
+              title={t("new_thread")}
+            >
+              <Plus className="size-4 text-accent" aria-hidden />
+              <span className="hidden @lg:inline">{t("new_thread")}</span>
+            </Button>
           </div>
-        ) : (
-          messages.map((m) => (
-            <ChatBubbleStandalone
-              key={m.id}
-              message={m}
-              chunks={chunks}
-              isStreaming={isStreaming && m.id === lastAssistantId}
-              onJumpCitation={handleJumpCitation}
-              onRetry={retry}
-              onFork={fork}
-              wide
-            />
-          ))
-        )}
-        {isPreparing ? <TypingDots label={t("title")} pick={pick} /> : null}
-      </div>
+        </header>
 
-      <Composer
-        onSend={handleSend}
-        onCancel={cancelStream}
-        isStreaming={isStreaming}
-        isPreparing={isPreparing}
-        messageCount={messages.length}
-        contextFill={contextFill}
-      />
+        <aside
+          id={toolsId}
+          aria-label={t("tools")}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && toolsButtonRef.current?.getClientRects().length) {
+              setToolsOpen(false);
+              toolsButtonRef.current.focus();
+            }
+          }}
+          className={cn(
+            "col-start-1 row-start-2 min-h-0 overflow-y-auto overscroll-contain border-b border-rule bg-paper-2 px-4 py-4 @lg:px-6",
+            "@4xl:col-start-2 @4xl:row-span-3 @4xl:row-start-1 @4xl:block @4xl:border-b-0 @4xl:border-l @4xl:px-4 @4xl:py-6 @6xl:px-5",
+            !toolsOpen && "hidden",
+          )}
+        >
+          <ContextBar
+            scopes={contextScopes}
+            onToggleScope={handleToggleScope}
+            webEnabled={webSearchEnabled}
+            onToggleWeb={setWebSearchEnabled}
+            sources={pickableSources}
+            selectedSourceIds={selectedSourceIds ?? NO_SOURCE_IDS}
+            disabled={isBusy}
+            {...(setSelectedSourceIds
+              ? { onChangeSelectedSources: setSelectedSourceIds }
+              : {})}
+          />
+          <ThreadHistory
+            threads={threads}
+            activeThreadId={activeThreadId}
+            onSelect={(id) => {
+              selectThread(id);
+              if (toolsButtonRef.current?.getClientRects().length) {
+                setToolsOpen(false);
+                toolsButtonRef.current.focus();
+              }
+            }}
+            disabled={isBusy}
+          />
+        </aside>
+
+        <Transcript
+          key={activeThreadId ?? "new"}
+          messages={messages}
+          chatStatus={chatStatus}
+          toolsOpen={toolsOpen}
+        >
+          {messages.length === 0 && !isBusy ? (
+            <div className="m-auto flex max-w-[29rem] flex-col items-center px-2 py-8 text-center @lg:py-12">
+              <span className="relative grid size-[76px] place-items-center rounded-[22px] border border-accent-soft bg-accent-wash text-accent-ink shadow-[var(--shadow-soft)]">
+                <BookOpen className="size-8" strokeWidth={1.4} aria-hidden />
+                <Sparkles className="absolute -top-1 -right-1 size-5 rounded-full bg-paper p-0.5 text-accent" aria-hidden />
+              </span>
+              <h2 className="mt-6 font-serif text-[34px] leading-[1.08] tracking-[-0.04em] text-ink @lg:text-[44px]">
+                {t("empty_title")}
+              </h2>
+              <p className="mt-3 max-w-[34ch] text-[15px] leading-relaxed text-ink-3">
+                {t("empty_desc")}
+              </p>
+              {hasNoSources ? (
+                <p className="mt-5 rounded-xl border border-rule bg-paper-2 px-4 py-3 text-left text-[13px] leading-relaxed text-ink-3">
+                  <strong className="mb-0.5 block font-semibold text-ink-2">{t("no_sources_title")}</strong>
+                  {t("no_sources_desc")}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            messages.map((message) => (
+              <ChatBubbleStandalone
+                key={message.id}
+                message={message}
+                chunks={chunks}
+                isStreaming={chatStatus.kind === "streaming" && message.id === chatStatus.messageId}
+                onJumpCitation={handleJumpCitation}
+                onRetry={retry}
+                onFork={fork}
+                wide
+              />
+            ))
+          )}
+          {isPreparing ? <TypingDots pick={pick} /> : null}
+        </Transcript>
+
+        <Composer
+          onSend={handleSend}
+          onCancel={cancelStream}
+          isBusy={isBusy}
+          messageCount={messages.length}
+          contextFill={contextFill}
+        />
+      </div>
     </div>
   );
 }
 
-function ThreadSwitcher({
+function Transcript({
+  messages,
+  chatStatus,
+  toolsOpen,
+  children,
+}: {
+  messages: ChatMessageRecord[];
+  chatStatus: WorkspaceChatStatus;
+  toolsOpen: boolean;
+  children: ReactNode;
+}) {
+  const t = useTranslations("workspace_chat");
+  const listRef = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (list && followLatest.current) list.scrollTop = list.scrollHeight;
+  }, [messages, chatStatus]);
+
+  return (
+    <div className={cn(
+      "relative col-start-1 row-start-2 min-h-0 min-w-0",
+      toolsOpen && "invisible @4xl:visible",
+    )}>
+      <div
+        ref={listRef}
+        role="region"
+        aria-label={t("messages_region")}
+        tabIndex={0}
+        onScroll={(e) => {
+          const list = e.currentTarget;
+          followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 48;
+          setShowJump(!followLatest.current);
+        }}
+        className="h-full overflow-y-auto overscroll-contain px-4 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @lg:px-7"
+      >
+        <div className="chat-reading mx-auto flex min-h-full max-w-[48rem] flex-col gap-7 pt-5 pb-10 @lg:gap-9 @lg:pt-8">
+          {children}
+          {chatStatus.kind === "error" ? (
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-err/30 bg-err/10 px-4 py-3 text-sm text-err">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {chatStatus.message}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {showJump ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-paper whitespace-nowrap shadow-[var(--shadow-medium)]"
+          onClick={() => {
+            const list = listRef.current;
+            if (!list) return;
+            list.scrollTop = list.scrollHeight;
+            list.focus({ preventScroll: true });
+          }}
+        >
+          <ArrowDown className="size-3.5" aria-hidden />
+          {t("jump_latest")}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function ThreadHistory({
   threads,
   activeThreadId,
   onSelect,
-  onNew,
   disabled,
 }: {
   threads: ChatThreadRecord[];
   activeThreadId: string | null;
   onSelect: (id: string) => void;
-  onNew: () => void;
   disabled: boolean;
 }) {
   const t = useTranslations("workspace_chat");
   return (
-    <div className="flex items-center gap-2 border-b border-rule bg-paper px-4 py-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-        {threads.length === 0 ? (
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-4">
-            {t("thread_default_title")}
-          </span>
-        ) : (
-          threads.map((thread) => {
+    <nav aria-label={t("history")} className="mt-6 border-t border-rule pt-5">
+      <h2 className="mb-2.5 flex items-center gap-2 px-2 text-sm font-semibold text-ink">
+        <History className="size-4 text-ink-3" aria-hidden />
+        {t("history")}
+      </h2>
+      {threads.length === 0 ? (
+        <p className="px-2 text-[13px] text-ink-3">{t("history_empty")}</p>
+      ) : (
+        <ul className="space-y-1">
+          {threads.map((thread) => {
             const isActive = thread.id === activeThreadId;
+            const title = thread.title || t("thread_default_title");
             return (
-              <button
-                key={thread.id}
-                type="button"
-                onClick={() => onSelect(thread.id)}
-                aria-current={isActive ? "true" : undefined}
-                title={thread.title || t("thread_default_title")}
-                className={cn(
-                  "max-w-[160px] shrink-0 truncate rounded-full border px-3 py-1 text-[12px] transition-colors",
-                  isActive
-                    ? "border-accent bg-accent-wash text-accent-ink"
-                    : "border-rule text-ink-3 hover:border-ink-3 hover:text-ink",
-                )}
-              >
-                {thread.title || t("thread_default_title")}
-              </button>
+              <li key={thread.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelect(thread.id)}
+                  disabled={disabled}
+                  aria-current={isActive || undefined}
+                  title={title}
+                  className={cn(
+                    "flex min-h-9 w-full items-center gap-2 rounded-[9px] border px-2.5 py-1.5 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-60",
+                    isActive
+                      ? "border-accent-soft bg-accent-wash font-semibold text-accent-ink"
+                      : "border-transparent text-ink-3 hover:bg-paper-3 hover:text-ink",
+                  )}
+                >
+                  <MessageSquare className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{title}</span>
+                </button>
+              </li>
             );
-          })
-        )}
-      </div>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        onClick={onNew}
-        disabled={disabled}
-        aria-label={t("new_thread")}
-        title={t("new_thread")}
-      >
-        <Plus className="h-3.5 w-3.5" aria-hidden />
-      </Button>
-    </div>
+          })}
+        </ul>
+      )}
+    </nav>
   );
 }
 
@@ -306,22 +434,20 @@ function ThreadSwitcher({
 function Composer({
   onSend,
   onCancel,
-  isStreaming,
-  isPreparing,
+  isBusy,
   messageCount,
   contextFill,
 }: {
   onSend: (text: string) => void;
   onCancel: () => void;
-  isStreaming: boolean;
-  isPreparing: boolean;
+  isBusy: boolean;
   messageCount: number;
   contextFill: ContextFill | null;
 }) {
   const t = useTranslations("workspace_chat");
   const pick = useLocalePick();
   const [draft, setDraft] = useState("");
-  const isBusy = isStreaming || isPreparing;
+  const canSend = draft.trim().length > 0;
 
   function submit(): void {
     const trimmed = draft.trim();
@@ -331,116 +457,89 @@ function Composer({
   }
 
   return (
-    <div className="border-t border-rule bg-paper-2 px-3 py-3">
+    <div className="col-start-1 row-start-3 bg-paper px-4 pt-1 pb-3 @lg:px-7 @lg:pb-5">
       <form
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
-        className="flex items-end gap-2 rounded-lg border border-rule bg-paper p-2 transition-colors focus-within:border-ink-5"
+        className="mx-auto max-w-[48rem]"
       >
-        <textarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-            if (e.key === "Escape" && isBusy) {
-              e.preventDefault();
-              onCancel();
-            }
-          }}
-          placeholder={t("composer_placeholder")}
-          rows={2}
-          disabled={isBusy}
-          className="flex-1 resize-none bg-transparent px-2 py-1 text-[13.5px] outline-none placeholder:text-ink-4 disabled:cursor-not-allowed disabled:text-ink-4"
-        />
-        {isBusy ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={onCancel}
-            aria-label={t("stop")}
-          >
-            <CircleStop className="h-3.5 w-3.5" aria-hidden />
-            {t("stop")}
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            disabled={isBusy || draft.trim().length === 0}
-          >
-            {isPreparing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : (
-              <Send className="h-3.5 w-3.5" aria-hidden />
-            )}
-            {t("send")}
-          </Button>
-        )}
-      </form>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-4">
-        <div className="flex items-center gap-1.5">
-          <Kbd>⌘</Kbd>
-          <Kbd>↵</Kbd>
-          <span>{t("send")}</span>
-          {isBusy ? (
-            <>
-              <span className="px-1">·</span>
-              <Kbd>Esc</Kbd>
-              <span>{t("stop")}</span>
-            </>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          {contextFill ? (
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 font-mono text-[10.5px]",
-                contextFill.pct >= 80 ? "text-amber-600" : "text-ink-4",
-              )}
-              title={pick(
-                `Bağlam ${contextFill.prompt.toLocaleString()} / ${contextFill.size.toLocaleString()} token · ${contextFill.model}`,
-                `Context ${contextFill.prompt.toLocaleString()} / ${contextFill.size.toLocaleString()} tokens · ${contextFill.model}`,
-              )}
-              data-testid="context-fill"
-            >
-              <Gauge className="h-3 w-3" aria-hidden />
-              {contextFill.pct}%
+        <div className="rounded-2xl border border-rule-strong bg-paper-2 p-2 shadow-[var(--shadow-soft)] transition-colors focus-within:border-accent">
+          <textarea
+            aria-label={t("composer_label")}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder={t("composer_placeholder")}
+            rows={2}
+            disabled={isBusy}
+            className="block min-h-[3rem] max-h-[27dvh] w-full field-sizing-content resize-none bg-transparent px-2 py-1.5 text-[16px] leading-relaxed text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed @lg:text-[15px]"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="hidden items-center gap-1.5 pl-2 text-xs text-ink-3 @lg:inline-flex">
+              <Kbd>Enter</Kbd> {t("send")}
+              <span aria-hidden>·</span>
+              <Kbd>Shift</Kbd><Kbd>Enter</Kbd> {t("new_line")}
             </span>
-          ) : null}
-          <span>
-            {messageCount} {pick("mesaj", "messages")}
-          </span>
+            {isBusy ? (
+              <Button type="button" size="sm" variant="ghost" className="ml-auto shadow-none" onClick={onCancel}>
+                <Square className="size-3.5 fill-current" aria-hidden />
+                {t("stop")}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                size="sm"
+                variant="ghost"
+                className="ml-auto min-w-10 border-accent-soft bg-accent-wash px-2.5 text-accent-ink shadow-none hover:bg-accent-wash disabled:border-rule disabled:bg-paper-3 disabled:text-ink-3 disabled:opacity-100 @lg:px-3"
+                aria-label={t("send")}
+                title={t("send")}
+                disabled={!canSend}
+              >
+                <ArrowUp className="size-4" aria-hidden />
+                <span className="hidden @lg:inline">{t("send")}</span>
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+        {messageCount > 0 ? (
+          <div className="mt-2 flex items-center justify-end gap-3 px-1 text-[11px] text-ink-3">
+            {contextFill ? (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 tabular-nums",
+                  contextFill.pct >= 80 && "font-semibold text-warn",
+                )}
+                title={pick(
+                  `Bağlam ${contextFill.prompt.toLocaleString()} / ${contextFill.size.toLocaleString()} token · ${contextFill.model}`,
+                  `Context ${contextFill.prompt.toLocaleString()} / ${contextFill.size.toLocaleString()} tokens · ${contextFill.model}`,
+                )}
+                data-testid="context-fill"
+              >
+                <Gauge className="size-3.5" aria-hidden />
+                <span className="sr-only">{t("context_label")} </span>
+                {contextFill.pct}%
+              </span>
+            ) : null}
+            <span>{t("message_count", { count: messageCount })}</span>
+          </div>
+        ) : null}
+      </form>
     </div>
   );
 }
 
-function TypingDots({
-  label,
-  pick,
-}: {
-  label: string;
-  pick: (tr: string, en: string) => string;
-}) {
+function TypingDots({ pick }: { pick: (tr: string, en: string) => string }) {
   return (
-    <div
-      className="flex items-center gap-2 text-[11.5px] text-ink-4"
-      aria-label={label}
-    >
-      <div className="flex gap-1">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-4 [animation-delay:0ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-4 [animation-delay:120ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-4 [animation-delay:240ms]" />
-      </div>
-      <span>{pick("Hazırlanıyor…", "Preparing…")}</span>
+    <div role="status" className="flex items-center gap-2.5 text-sm text-ink-3">
+      <Sparkles className="size-4 text-accent motion-safe:animate-pulse" aria-hidden />
+      {pick("Yanıt hazırlanıyor…", "Preparing a reply…")}
     </div>
   );
 }

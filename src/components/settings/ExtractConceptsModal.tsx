@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -18,13 +18,11 @@ import {
   type ContentLangMode,
 } from "@/lib/ai/content-language";
 import { findChatOption } from "@/lib/ai/model-options";
-import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
-import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
 import { getPreset } from "@/lib/ai/providers/presets";
 import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
-import { useVault } from "@/stores/vault";
 
 const ALL = "__all__";
 
@@ -37,9 +35,9 @@ type Props = {
 export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
   const pick = useLocalePick();
   const { toast } = useToast();
+  const scopeId = useId();
   const loadedSources = useSources(workspaceId);
   const sources = useMemo(() => loadedSources ?? [], [loadedSources]);
-  const masterKey = useVault((s) => s.masterKey);
   const modelId = usePrefs((s) => s.modelBindings.summary);
   const locale = usePrefs((s) => s.locale);
   const aiResponseLocale = usePrefs((s) => s.aiResponseLocale);
@@ -57,6 +55,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
     total: 0,
   });
   const cancelRef = useRef<AbortController | null>(null);
+  useEffect(() => () => cancelRef.current?.abort(), []);
 
   // Re-seed the language mode from current prefs each time the modal opens, so
   // a stale choice from a previous run doesn't leak in. Render-phase reset
@@ -71,6 +70,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
     () => sources.filter((s) => s.ingestStatus === "ready"),
     [sources],
   );
+  const selectedScope = readySources.some((source) => source.id === scope) ? scope : ALL;
 
   // Preview token cost for the selected scope. Charged input tokens approximate
   // the chunk text the prompt will see; output is bounded by maxTokens (~2k).
@@ -79,7 +79,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
     let cancelled = false;
     void (async () => {
       const targets =
-        scope === ALL ? readySources : readySources.filter((s) => s.id === scope);
+        selectedScope === ALL ? readySources : readySources.filter((s) => s.id === selectedScope);
       let chars = 0;
       for (const s of targets) {
         const chunks = await listChunksBySource(s.id);
@@ -91,7 +91,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [open, scope, readySources]);
+  }, [open, selectedScope, readySources]);
 
   const chatOption = useMemo(() => findChatOption(modelId), [modelId]);
   const presetId = chatOption?.presetId;
@@ -101,8 +101,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
       ? findCustomEndpoint(presetId.slice("custom:".length))
       : undefined;
   const baseUrl = customEndpoint?.baseUrl ?? preset?.baseUrl;
-  const isLocal = Boolean(baseUrl && isLocalUrl(baseUrl));
-  const isVaultLocked = !masterKey;
+  const keyless = presetId !== undefined && presetIsKeyless(presetId, baseUrl ?? "");
 
   const estimatedCost = useMemo(() => {
     return estimateConceptExtractCost(chatOption?.modelId ?? modelId, {
@@ -115,11 +114,10 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
   const canRun =
     !running &&
     Boolean(chatOption) &&
-    readySources.length > 0 &&
-    (isLocal || !isVaultLocked);
+    readySources.length > 0;
 
   async function handleRun(): Promise<void> {
-    if (!canRun || !chatOption) return;
+    if (!canRun || !chatOption || cancelRef.current) return;
     setRunning(true);
     setProgress({ done: 0, total: 0 });
     const ctl = new AbortController();
@@ -127,15 +125,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
     try {
       let apiKey = "";
       let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        if (!masterKey) {
-          throw new Error(
-            pick(
-              "Vault kilitli. Önce Settings → Anahtarlar üzerinden master parolayı gir.",
-              "Vault is locked. Unlock via Settings → Keys first.",
-            ),
-          );
-        }
+      if (!keyless) {
         const cred = await resolveChatCredentialForPreset(chatOption.presetId);
         if (!cred) {
           throw new Error(
@@ -157,7 +147,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
       );
       const args = {
         workspaceId,
-        ...(scope !== ALL ? { sourceId: scope } : {}),
+        ...(selectedScope !== ALL ? { sourceId: selectedScope } : {}),
         modelId,
         apiKey,
         ...(authKind ? { authKind } : {}),
@@ -239,10 +229,9 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
           {pick("Konseptleri çıkar", "Extract concepts")}
         </div>
       }
-      description={pick(
-        "Mevcut grafik tamamen yenilenir. Eski concepts ve edges silinir.",
-        "The existing graph is replaced wholesale. Old concepts and edges are deleted.",
-      )}
+      description={selectedScope === ALL
+        ? pick("Hazır kaynakların tümünden haritayı yeniden oluştur.", "Rebuild the map from all ready sources.")
+        : pick("Seçili kaynaktaki kavram ve bağlantıları mevcut haritaya ekle.", "Add concepts and connections from this source to the existing map.")}
       footer={
         <div className="flex items-center justify-between gap-3">
           <span className="font-mono text-[11px] text-ink-3">
@@ -292,17 +281,18 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
           </div>
         ) : (
           <div>
-            <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-3">
+            <label htmlFor={scopeId} className="mb-2 block text-sm font-semibold text-ink">
               {pick("Kapsam", "Scope")}
-            </div>
+            </label>
             <select
-              value={scope}
+              id={scopeId}
+              value={selectedScope}
               onChange={(e) => setScope(e.target.value)}
               className="w-full rounded-md border border-rule bg-paper px-3 py-2 text-[13.5px] text-ink focus:border-ink-5 focus:outline-none"
               disabled={running}
             >
               <option value={ALL}>
-                {pick("Tüm kaynaklar (workspace)", "All sources (workspace)")}
+                {pick("Tüm kaynaklar", "All sources")}
               </option>
               {readySources.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -365,14 +355,6 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
               {pick("girdi tokenı", "input tokens")}
             </span>
           </div>
-          {!isLocal && isVaultLocked ? (
-            <p className="mt-2 text-err">
-              {pick(
-                "Vault kilitli. Settings → Anahtarlar üzerinden parolayı gir, sonra dön.",
-                "Vault is locked. Unlock via Settings → Keys, then return.",
-              )}
-            </p>
-          ) : null}
         </div>
 
         {running && progress.total > 0 ? (

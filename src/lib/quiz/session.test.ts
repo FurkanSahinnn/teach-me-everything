@@ -115,6 +115,10 @@ describe("applyOpenEval", () => {
 });
 
 describe("nextItem", () => {
+  it("returns a written answer awaiting evaluation as unfinished", () => {
+    const state = submitAnswer(makeState([OPEN]), 0, { kind: "open", text: "My draft" }, 1000);
+    expect(nextItem(state, 0)).toBe(0);
+  });
   it("walks forward then wraps; returns null when all answered", () => {
     const s0 = makeState([MCQ, MCQ2, MCQ]);
     expect(nextItem(s0, 0)).toBe(0);

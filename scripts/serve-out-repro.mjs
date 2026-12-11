@@ -54,7 +54,7 @@ const server = createServer(async (req, res) => {
     const segs = pathname.split("/").filter(Boolean); // ["w","<id>","cards",...]
     if (segs.length >= 2) {
       segs[1] = "_"; // workspace id
-      const DYN_PARENTS = new Set(["roadmap", "read", "study", "audio"]);
+      const DYN_PARENTS = new Set(["roadmap", "read", "study", "audio", "analysis"]);
       for (let i = 2; i < segs.length - 1; i++) {
         const parent = segs[i];
         const child = segs[i + 1];

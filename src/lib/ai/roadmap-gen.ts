@@ -1,5 +1,8 @@
 import { findChatOption } from "@/lib/ai/model-options";
+import { presetIsKeyless, resolveChatCredentialForPreset, type ChatCredential } from "@/lib/ai/anthropic-credential";
 import { PRICING } from "@/lib/ai/pricing";
+import { getPreset } from "@/lib/ai/providers/presets";
+import { findCustomEndpoint } from "@/stores/prefs";
 import {
   buildRoadmapGenSystem,
   buildRoadmapGenUserMessage,
@@ -69,6 +72,15 @@ export type RoadmapGenSharedArgs = {
   authKind?: "oauth" | "api-key" | undefined;
   signal?: AbortSignal | undefined;
 };
+
+export async function resolveRoadmapCredential(modelId: string): Promise<ChatCredential | null> {
+  const option = findChatOption(modelId);
+  if (!option) throw new RoadmapGenError("unknown_model", modelId);
+  const baseUrl = getPreset(option.presetId)?.baseUrl ?? findCustomEndpoint(option.presetId)?.baseUrl ?? "";
+  return presetIsKeyless(option.presetId, baseUrl)
+    ? { apiKey: "" }
+    : resolveChatCredentialForPreset(option.presetId);
+}
 
 export type RunRoadmapGenArgs = RoadmapGenSharedArgs &
   RoadmapGenSystemInput;

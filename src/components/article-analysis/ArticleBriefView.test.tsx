@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ArticleBriefView } from "./ArticleBriefView";
 import type { ArticleAnalysisRecord } from "@/lib/article-analysis/types";
+import { usePrefs } from "@/stores/prefs";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/i18n/IntlProvider", () => ({ useLocalePick: () => (_tr: string, en: string) => en }));
@@ -43,6 +44,22 @@ describe("ArticleBriefView", () => {
     render(<ArticleBriefView analysis={{ ...analysis, status: "generating", brief: { ...analysis.brief!, sections: [] } }} />);
     expect(screen.getByText("A single central claim.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ask about this section|Ask about the analysis/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the default chat model when a different assistant model is selected", async () => {
+    const previous = usePrefs.getState().modelBindings.chat;
+    try {
+      render(<ArticleBriefView analysis={analysis} />);
+      await userEvent.click(screen.getByRole("button", { name: /Ask about this section/ }));
+      const selector = screen.getByRole<HTMLSelectElement>("combobox", { name: /Assistant model/ });
+      const alternative = [...selector.options].find((option) => option.value !== previous);
+      expect(alternative).toBeDefined();
+      await userEvent.selectOptions(selector, alternative!.value);
+      expect(selector.value).toBe(alternative!.value);
+      expect(usePrefs.getState().modelBindings.chat).toBe(previous);
+    } finally {
+      usePrefs.getState().setModelBinding("chat", previous);
+    }
   });
 
   it("explains a shallow draft specifically instead of a generic verification warning", () => {

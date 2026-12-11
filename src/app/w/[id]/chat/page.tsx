@@ -63,7 +63,7 @@ export default function WorkspaceChatPage() {
       title={t("title")}
       breadcrumb={breadcrumb}
     >
-      <div className="flex h-full min-h-0 flex-col" data-testid="workspace-chat-page">
+      <div className="flex h-[calc(100dvh-136px)] min-h-72 flex-col md:h-full md:min-h-0" data-testid="workspace-chat-page">
         <WorkspaceChatPanel
           workspaceId={workspaceId}
           threads={chat.threads}

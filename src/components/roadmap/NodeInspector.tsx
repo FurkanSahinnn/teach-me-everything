@@ -4,11 +4,11 @@ import {
   BookOpen,
   Check,
   ExternalLink,
-  GitBranchPlus,
   GraduationCap,
   Layers,
   Link2,
   Loader2,
+  Lock,
   Sparkles,
   Trash2,
   X,
@@ -18,17 +18,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { Switch } from "@/components/ui/Switch";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { runRoadmapSubtask, RoadmapGenError } from "@/lib/ai/roadmap-gen";
+import { resolveRoadmapCredential, runRoadmapSubtask, runRoadmapTranslate, RoadmapGenError } from "@/lib/ai/roadmap-gen";
 import { FlashcardGenError, runFlashcardGen } from "@/lib/ai/flashcard-gen";
 import { findChatOption } from "@/lib/ai/model-options";
 import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { getPreset } from "@/lib/ai/providers/presets";
-import { getApiKey } from "@/lib/db/api-keys-repo";
-import { createDeck, createFlashcard } from "@/lib/db/flashcards";
-import { createNote, updateNote } from "@/lib/db/notes";
+import { createDeck, getDeck, saveGeneratedFlashcards } from "@/lib/db/flashcards";
+import { createNote, getNote, updateNote } from "@/lib/db/notes";
 import { useSources } from "@/lib/db/hooks";
 import { db } from "@/lib/db/schema";
 import {
@@ -61,15 +61,18 @@ type Props = {
   roadmap: RoadmapRecord;
   node: RoadmapNodeRecord;
   hasChildren: boolean;
+  pendingPrerequisites: { id: string; title: string }[];
+  onSelectPrerequisite: (id: string) => void;
   onClose: () => void;
 };
 
-export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
+export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites, onSelectPrerequisite, onClose }: Props) {
   const pick = useLocalePick();
   const locale = usePrefs((s) => s.locale);
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const depthCapped = node.depth >= MAX_ROADMAP_DEPTH;
   const isDone = node.status === "done";
   const abortRef = useRef<AbortController | null>(null);
@@ -112,13 +115,38 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
   // activity" chip and re-renders as the user reviews.
   const deckProgress = useLiveQuery(async () => {
     if (!node.deckId) return null;
+    const deck = await getDeck(node.deckId);
+    if (deck?.workspaceId !== roadmap.workspaceId) return null;
     const cards = await db.flashcards
       .where("deckId")
-      .equals(node.deckId)
+      .equals(deck.id)
       .toArray();
     const learned = cards.filter((c) => c.repetitions >= 1).length;
-    return { total: cards.length, learned };
-  }, [node.deckId]);
+    return { deckId: deck.id, total: cards.length, learned };
+  }, [node.deckId, roadmap.workspaceId]);
+  const learnedFromCards = !!deckProgress?.total && deckProgress.learned === deckProgress.total;
+
+  async function openStudyNote(replacementContent?: string): Promise<void> {
+    const noteId = await db.transaction("rw", [db.notes, db.noteFolders, db.roadmapNodes], async () => {
+      const current = await db.roadmapNodes.get(node.id);
+      if (!current) throw new Error(pick("Adım bulunamadı.", "Step unavailable."));
+      const existing = current.noteId ? await getNote(current.noteId) : undefined;
+      if (existing?.workspaceId === roadmap.workspaceId) {
+        if (replacementContent) await updateNote(existing.id, { content: replacementContent });
+        return existing.id;
+      }
+      const note = await createNote({
+        workspaceId: roadmap.workspaceId,
+        title: node.title,
+        content: replacementContent ?? `# ${node.title}\n\n${node.description}\n`,
+      });
+      await updateRoadmapNode(node.id, { noteId: note.id });
+      return note.id;
+    });
+    if (mountedRef.current) {
+      router.push(`/w/${roadmap.workspaceId}/notes?id=${encodeURIComponent(noteId)}`);
+    }
+  }
 
   // "Study this" — turn the dead-end node into an editable, chat-able,
   // embeddable Note (title + description seeded). Linked back via node.noteId
@@ -126,24 +154,11 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
   async function handleStudyAsNote(): Promise<void> {
     if (noteBusy) return;
     setNoteBusy(true);
+    setError(null);
     try {
-      if (!node.noteId) {
-        const note = await createNote({
-          workspaceId: roadmap.workspaceId,
-          title: node.title,
-          content: `# ${node.title}\n\n${node.description}\n`,
-        });
-        await updateRoadmapNode(node.id, { noteId: note.id });
-      }
-      toast({
-        variant: "success",
-        title: node.noteId
-          ? pick("Not açılıyor", "Opening note")
-          : pick("Not oluşturuldu", "Note created"),
-        description: node.title,
-      });
-      router.push(`/w/${roadmap.workspaceId}/notes`);
-      onClose();
+      await openStudyNote();
+    } catch (err) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (mountedRef.current) setNoteBusy(false);
     }
@@ -232,29 +247,23 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
       if (result.cards.length === 0) {
         throw new Error(pick("Model kart üretmedi.", "Model produced no cards."));
       }
-      const deck = await createDeck({
-        workspaceId: roadmap.workspaceId,
-        name: node.title,
-        color: "#6E8BFF",
-      });
       const chunkIds = groundedChunks.map((c) => c.id);
       const generatedAt = Date.now();
-      for (const card of result.cards) {
-        await createFlashcard({
-          workspaceId: roadmap.workspaceId,
-          deckId: deck.id,
+      const deckId = await db.transaction("rw", [db.decks, db.flashcards, db.roadmapNodes], async () => {
+        const current = await db.roadmapNodes.get(node.id);
+        if (!current) throw new Error(pick("Adım bulunamadı.", "Step unavailable."));
+        const existing = current.deckId ? await getDeck(current.deckId) : undefined;
+        const deckInput = { workspaceId: roadmap.workspaceId, name: node.title, color: "#6E8BFF" };
+        const deck = existing?.workspaceId === roadmap.workspaceId ? existing : await createDeck(deckInput);
+        await saveGeneratedFlashcards(deckInput, deck.id, result.cards.map((card) => ({
           question: card.question,
           answer: card.answer,
           ...(card.tags ? { tags: card.tags } : {}),
-          generatedFrom: {
-            kind: "batch",
-            model: result.model,
-            ...(chunkIds.length > 0 ? { chunkIds } : {}),
-            generatedAt,
-          },
-        });
-      }
-      await updateRoadmapNode(node.id, { deckId: deck.id });
+          generatedFrom: { kind: "batch", model: result.model, ...(chunkIds.length ? { chunkIds } : {}), generatedAt },
+        })));
+        await updateRoadmapNode(node.id, { deckId: deck.id });
+        return deck.id;
+      });
       toast({
         variant: "success",
         title: pick(
@@ -266,8 +275,7 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
             ? `~$${result.estimatedCostUsd.toFixed(3)}`
             : pick("ücretsiz", "free"),
       });
-      router.push(`/w/${roadmap.workspaceId}/cards`);
-      onClose();
+      router.push(`/w/${roadmap.workspaceId}/cards?deck=${encodeURIComponent(deckId)}`);
     } catch (err) {
       if (!mountedRef.current) return;
       setError(
@@ -332,17 +340,7 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
         ...(authKind ? { authKind } : {}),
       });
       if (!mountedRef.current) return;
-      const content = composeLessonNote(node.title, result.body);
-      if (node.noteId) {
-        await updateNote(node.noteId, { content });
-      } else {
-        const note = await createNote({
-          workspaceId: roadmap.workspaceId,
-          title: node.title,
-          content,
-        });
-        await updateRoadmapNode(node.id, { noteId: note.id });
-      }
+      await openStudyNote(composeLessonNote(node.title, result.body));
       toast({
         variant: "success",
         title: pick("Ders oluşturuldu", "Lesson created"),
@@ -351,8 +349,6 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
             ? `~$${result.estimatedCostUsd.toFixed(3)}`
             : pick("ücretsiz", "free"),
       });
-      router.push(`/w/${roadmap.workspaceId}/notes`);
-      onClose();
     } catch (err) {
       if (!mountedRef.current) return;
       setError(
@@ -374,17 +370,8 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const option = findChatOption(roadmap.model);
-      if (!option) {
-        throw new RoadmapGenError(
-          "unknown_model",
-          `Model not registered: ${roadmap.model}`,
-        );
-      }
-      const apiKey = await getApiKey(
-        option.presetId as Parameters<typeof getApiKey>[0],
-      );
-      if (!apiKey || apiKey.length === 0) {
+      const credential = await resolveRoadmapCredential(roadmap.model);
+      if (!credential) {
         throw new Error(
           pick(
             "API anahtarı bulunamadı.",
@@ -398,23 +385,38 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
         roadmapTitle: roadmap.title,
         roadmapTimeframe: roadmap.timeframe,
         roadmapLevel: roadmap.level,
-        locale,
+        locale: roadmap.langMode === "en" ? "en" : roadmap.langMode ? "tr" : locale,
+        keepEnglishTerms: roadmap.langMode === "en_terms_tr",
         modelId: roadmap.model,
-        apiKey,
+        ...credential,
         signal: controller.signal,
       });
+      const translation = roadmap.langMode === "both"
+        ? await runRoadmapTranslate({
+            target: "en",
+            items: result.response.children,
+            modelId: roadmap.model,
+            ...credential,
+            signal: controller.signal,
+          })
+        : null;
+      controller.signal.throwIfAborted();
       const childDepth = (node.depth + 1) as RoadmapNodeDepth;
       await addSubnodes(
         roadmap.id,
         node.id,
         childDepth,
-        result.response.children.map((c) => ({
-          tempId: c.id,
-          parentId: node.id,
-          depth: childDepth,
-          title: c.title,
-          description: c.description,
-        })),
+        result.response.children.map((c) => {
+          const english = translation?.translations.get(c.id);
+          return {
+            tempId: c.id,
+            parentId: node.id,
+            depth: childDepth,
+            title: c.title,
+            description: c.description,
+            ...(english ? { titleEn: english.title, descriptionEn: english.description } : {}),
+          };
+        }),
         result.response.edges.map((e) => ({
           fromTempId: e.from,
           toTempId: e.to,
@@ -424,14 +426,14 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
         variant: "success",
         title: pick("Alt konular eklendi", "Subtasks added"),
         description: pick(
-          `${result.response.children.length} adet yeni node`,
-          `${result.response.children.length} new nodes`,
+          `${result.response.children.length} yeni adım`,
+          `${result.response.children.length} new steps`,
         ),
       });
     } catch (err) {
       // Aborted (inspector closed mid-stream) is a silent no-op; the
       // component is likely unmounting so don't touch state.
-      if (err instanceof RoadmapGenError && err.code === "aborted") return;
+      if (controller.signal.aborted || (err instanceof RoadmapGenError && err.code === "aborted")) return;
       if (!mountedRef.current) return;
       const msg =
         err instanceof RoadmapGenError
@@ -462,7 +464,12 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
   }
 
   async function handleToggleDone(checked: boolean): Promise<void> {
-    await setNodeStatus(node.id, checked ? "done" : "todo");
+    setError(null);
+    try {
+      await setNodeStatus(node.id, checked ? "done" : "todo");
+    } catch (err) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function handleDelete(): Promise<void> {
@@ -472,9 +479,12 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
       await deleteRoadmapNode(node.id);
       toast({
         variant: "info",
-        title: pick("Node silindi", "Node deleted"),
+        title: pick("Adım silindi", "Step deleted"),
       });
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setConfirmDelete(false);
     } finally {
       setBusy(false);
     }
@@ -482,21 +492,15 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
 
   return (
     <aside
-      className={cn(
-        "absolute right-0 top-0 z-30 flex h-full w-full max-w-[360px] flex-col",
-        "border-l border-rule bg-paper shadow-[var(--shadow-deep)]",
-      )}
-      aria-label={pick("Node detayları", "Node details")}
+      className="min-w-0 overflow-hidden rounded-2xl border border-rule bg-paper-2"
+      aria-label={pick("Adım ayrıntıları", "Step details")}
     >
-      <header className="flex items-start justify-between gap-2 border-b border-rule-soft px-4 py-3">
+      <header className="flex items-start justify-between gap-2 border-b border-rule px-4 py-3.5">
         <div className="min-w-0">
-          <div className="text-[11px] font-mono uppercase tracking-[0.06em] text-ink-4">
-            {pick("Node", "Node")} · {pick(
-              `Derinlik ${node.depth}`,
-              `Depth ${node.depth}`,
-            )}
+          <div className="text-xs font-semibold text-accent-ink">
+            {node.depth > 0 ? pick("Alt adım", "Substep") : pick("Adım ayrıntıları", "Step details")}
           </div>
-          <h2 className="mt-0.5 font-serif text-[16px] font-medium text-ink leading-snug">
+          <h2 className="mt-1 font-serif text-xl leading-snug tracking-tight text-ink [overflow-wrap:anywhere]">
             {node.title}
           </h2>
         </div>
@@ -504,78 +508,75 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
           type="button"
           onClick={onClose}
           aria-label={pick("Kapat", "Close")}
-          className="-m-1 grid h-7 w-7 place-items-center rounded-[8px] text-ink-3 hover:bg-paper-3 hover:text-ink"
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-paper-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
         >
           <X className="h-4 w-4" aria-hidden />
         </button>
       </header>
-      <div className="flex-1 overflow-auto px-4 py-3">
-        <p className="text-[13px] leading-relaxed text-ink-2 whitespace-pre-wrap">
+      <div className="px-4 py-3.5">
+        <p className="text-sm leading-relaxed whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">
           {node.description}
         </p>
-        {node.deckId && deckProgress ? (
-          <div className="mt-3 flex items-center gap-2 text-[11.5px] text-ink-4">
-            <Layers className="h-3 w-3" aria-hidden />
-            <span>
-              {pick(
-                `${deckProgress.learned}/${deckProgress.total} kart öğrenildi`,
-                `${deckProgress.learned}/${deckProgress.total} cards learned`,
-              )}
-            </span>
-            <div className="ml-auto h-1.5 w-20 overflow-hidden rounded-full bg-paper-3">
-              <div
-                className="h-full bg-ok"
-                style={{
-                  width: `${
-                    deckProgress.total > 0
-                      ? Math.round(
-                          (deckProgress.learned / deckProgress.total) * 100,
-                        )
-                      : 0
-                  }%`,
-                }}
-                aria-hidden
-              />
+        {pendingPrerequisites.length && !isDone && !learnedFromCards ? (
+          <div className="mt-3 rounded-xl border border-rule bg-paper p-3">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-ink"><Lock className="size-3.5" aria-hidden />{pick("Önerilen önkoşullar", "Recommended prerequisites")}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {pendingPrerequisites.map(({ id, title }) => (
+                <button type="button" key={id} onClick={() => onSelectPrerequisite(id)}
+                  className="min-h-8 max-w-full rounded-lg border border-accent-soft bg-accent-wash px-2 text-start text-xs font-medium text-accent-ink [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-accent">
+                  {title}
+                </button>
+              ))}
             </div>
           </div>
         ) : null}
-        <div className="mt-5 flex items-center justify-between gap-3 rounded-[10px] border border-rule-soft bg-paper-2 px-3 py-2.5">
+        {deckProgress ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-3">
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="size-3.5" aria-hidden />
+              {pick(
+                `${deckProgress.learned} / ${deckProgress.total} kart öğrenildi`,
+                `${deckProgress.learned} / ${deckProgress.total} cards learned`,
+              )}
+            </span>
+            <Link className="rounded font-semibold text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+              href={`/w/${roadmap.workspaceId}/cards?deck=${encodeURIComponent(deckProgress.deckId)}`}>
+              {pick("Desteyi aç", "Open deck")}
+            </Link>
+          </div>
+        ) : null}
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-rule bg-paper px-3 py-2.5">
           <div className="flex items-center gap-2">
             <span
               className={cn(
                 "grid h-7 w-7 place-items-center rounded-full border",
-                isDone ? "border-ok bg-ok/15 text-ok" : "border-rule-strong text-ink-3",
+                isDone || learnedFromCards ? "border-accent-soft bg-accent-wash text-accent-ink" : "border-rule-strong text-ink-3",
               )}
             >
               <Check className="h-3.5 w-3.5" aria-hidden />
             </span>
             <div>
-              <div className="text-[13px] font-medium text-ink">
-                {pick("Tamamlandı", "Completed")}
+              <div className="text-[13px] font-semibold text-ink">
+                {isDone || learnedFromCards ? pick("Tamamlandı", "Completed") : pick("Tamamlandı olarak işaretle", "Mark as complete")}
               </div>
-              <div className="text-[11.5px] text-ink-4">
-                {isDone
-                  ? pick("Bu konu kapatıldı.", "This topic is marked done.")
-                  : pick(
-                      "İlerlemeni işaretlemek için aç.",
-                      "Flip on to mark progress.",
-                    )}
-              </div>
+              {learnedFromCards ? (
+                <div className="text-xs text-ink-3">{pick("Bağlı destedeki kartları öğrendin.", "You’ve learned the cards in the linked deck.")}</div>
+              ) : null}
             </div>
           </div>
           <Switch
             checked={isDone}
             onCheckedChange={handleToggleDone}
             size="sm"
-            ariaLabel={pick("Tamamlandı", "Completed")}
+            ariaLabel={learnedFromCards ? pick("Elle tamamlandı olarak işaretle", "Manually mark as completed") : pick("Tamamlandı olarak işaretle", "Mark as completed")}
           />
         </div>
-        <div className="mt-5 flex flex-col gap-2">
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-rule pt-4">
           <Button
             variant="default"
             size="sm"
             onClick={() => void handleStudyAsNote()}
-            disabled={noteBusy}
+            disabled={noteBusy || lessonBusy}
           >
             {noteBusy ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -622,7 +623,7 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
             variant="default"
             size="sm"
             onClick={() => void handleGenerateLesson()}
-            disabled={lessonBusy}
+            disabled={lessonBusy || noteBusy}
             title={pick(
               "Bu konu için kaynak-temelli bir ders üret (token harcar)",
               "Generate a source-grounded lesson for this topic (spends tokens)",
@@ -638,13 +639,13 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
               : pick("Ders üret", "Generate lesson")}
           </Button>
           {related.kind === "done" && related.sources.length > 0 ? (
-            <ul className="flex flex-col gap-1 pl-1">
+            <ul className="flex w-full flex-col gap-1 pl-1">
               {related.sources.map((s) => (
                 <li key={s.sourceId}>
                   <Link
                     href={`/w/${roadmap.workspaceId}/read/${s.sourceId}`}
                     onClick={onClose}
-                    className="flex items-center gap-1.5 text-[12px] text-accent hover:underline"
+                    className="flex items-center gap-1.5 text-xs text-accent-ink hover:underline"
                   >
                     <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
                     <span className="truncate">
@@ -657,12 +658,12 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
             </ul>
           ) : null}
           {related.kind === "done" && related.sources.length === 0 ? (
-            <p className="text-[11.5px] text-ink-4">
+            <p className="w-full text-xs text-ink-3">
               {pick("İlgili kaynak bulunamadı.", "No related sources found.")}
             </p>
           ) : null}
           {related.kind === "error" ? (
-            <p className="text-[11.5px] text-warn">
+            <p className="w-full text-xs text-ink-3">
               {relatedReasonText(related.reason, pick)}
               {related.detail ? (
                 <span className="mt-0.5 block break-words font-mono text-[10.5px] text-ink-4">
@@ -672,20 +673,14 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
             </p>
           ) : null}
         </div>
-        <div className="mt-5 flex flex-col gap-2">
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-rule pt-4">
+          {!depthCapped ? (
           <Button
-            variant="primary"
+            variant="ghost"
+            className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none"
             size="sm"
             onClick={handleCreateSubtasks}
             disabled={busy || depthCapped}
-            title={
-              depthCapped
-                ? pick(
-                    "Maksimum derinliğe ulaşıldı.",
-                    "Maximum depth reached.",
-                  )
-                : undefined
-            }
           >
             {busy ? (
               <>
@@ -699,39 +694,33 @@ export function NodeInspector({ roadmap, node, hasChildren, onClose }: Props) {
               </>
             )}
           </Button>
-          {depthCapped ? (
-            <p className="text-[11.5px] text-ink-4">
-              {pick(
-                "Bu node maksimum derinlikte. Daha fazla alt konu eklenemez.",
-                "This node is at max depth. Cannot expand further.",
-              )}
-            </p>
           ) : null}
           <Button
             variant="ghost"
             size="sm"
-            onClick={handleDelete}
-            disabled={busy}
+            onClick={() => setConfirmDelete(true)}
+            disabled={busy || noteBusy || cardsBusy || lessonBusy}
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden />
-            {hasChildren
-              ? pick(
-                  "Node'u ve alt node'ları sil",
-                  "Delete node & subtree",
-                )
-              : pick("Node'u sil", "Delete node")}
+            {pick("Adımı sil", "Delete step")}
           </Button>
         </div>
         {error ? (
-          <div className="mt-4 rounded-[10px] border border-err/30 bg-err/10 px-3 py-2 text-[12px] text-err">
-            <div className="flex items-center gap-1.5 font-medium">
-              <GitBranchPlus className="h-3 w-3" aria-hidden />
-              {pick("Üretim başarısız", "Generation failed")}
-            </div>
-            <div className="mt-0.5">{error}</div>
+          <div role="alert" className="mt-4 rounded-xl border border-err/30 bg-err/10 px-3 py-2 text-xs text-ink [overflow-wrap:anywhere]">
+            {error}
           </div>
         ) : null}
       </div>
+      <Modal open={confirmDelete} onClose={() => { if (!busy) setConfirmDelete(false); }}
+        size="sm" title={pick("Adımı sil", "Delete step")}
+        description={hasChildren
+          ? pick(`“${node.title}” ve bağlı alt adımları silinecek.`, `“${node.title}” and its substeps will be deleted.`)
+          : pick(`“${node.title}” yol haritasından silinecek.`, `“${node.title}” will be removed from the roadmap.`)}
+        footer={<>
+          <Button variant="ghost" disabled={busy} onClick={() => setConfirmDelete(false)}>{pick("İptal", "Cancel")}</Button>
+          <Button variant="danger" loading={busy} onClick={handleDelete}>{pick("Adımı sil", "Delete step")}</Button>
+        </>}
+      />
     </aside>
   );
 }

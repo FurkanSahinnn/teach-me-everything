@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Sparkles } from "lucide-react";
+import { Check, Loader2, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -11,16 +11,12 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import {
   runRoadmapGen,
   runRoadmapTranslate,
+  resolveRoadmapCredential,
   RoadmapGenError,
   type RoadmapTranslation,
 } from "@/lib/ai/roadmap-gen";
 import { findChatOption } from "@/lib/ai/model-options";
-import { getApiKey } from "@/lib/db/api-keys-repo";
-import {
-  createRoadmap,
-  replaceRoadmapGraph,
-  type RoadmapNodeInput,
-} from "@/lib/db/roadmaps";
+import { createRoadmap, type RoadmapNodeInput } from "@/lib/db/roadmaps";
 import { useSources } from "@/lib/db/hooks";
 import type { SourceRecord } from "@/lib/db/types";
 import { buildRoadmapSourceContext } from "@/lib/roadmap/source-context";
@@ -30,8 +26,10 @@ import type {
   RoadmapTimeframe,
 } from "@/lib/roadmap/types";
 import { usePrefs } from "@/stores/prefs";
+import { cn } from "@/lib/utils/cn";
 
 type Step = 1 | 2 | 3;
+const WIZARD_OPTIONS = "[&_[aria-checked=true]]:border-accent-soft [&_[aria-checked=true]]:bg-accent-wash [&_[aria-checked=true]]:text-accent-ink";
 
 // Map the wizard's language-mode choice to generation params: which language
 // the single canonical generation runs in, whether to keep English terms, and
@@ -173,16 +171,8 @@ export function RoadmapWizardModal({
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const option = findChatOption(roadmapModelId);
-      if (!option) {
-        throw new RoadmapGenError(
-          "unknown_model",
-          `Model not registered: ${roadmapModelId}`,
-        );
-      }
-      const apiKeyProvider = option.presetId as Parameters<typeof getApiKey>[0];
-      const apiKey = await getApiKey(apiKeyProvider);
-      if (!apiKey || apiKey.length === 0) {
+      const credential = await resolveRoadmapCredential(roadmapModelId);
+      if (!credential) {
         throw new Error(
           pick(
             "API anahtarı bulunamadı. Ayarlar → API anahtarları üzerinden ekleyin.",
@@ -214,7 +204,7 @@ export function RoadmapWizardModal({
         locale: primary,
         keepEnglishTerms,
         modelId: roadmapModelId,
-        apiKey,
+        ...credential,
         signal: controller.signal,
       });
 
@@ -237,7 +227,7 @@ export function RoadmapWizardModal({
           target: translateTo,
           items,
           modelId: roadmapModelId,
-          apiKey,
+          ...credential,
           signal: controller.signal,
         });
         translations = tr.translations;
@@ -281,6 +271,13 @@ export function RoadmapWizardModal({
         result.response.title,
       );
 
+      controller.signal.throwIfAborted();
+      const nodeInputs: RoadmapNodeInput[] = result.response.nodes.map((n) => ({
+        tempId: n.id,
+        parentId: null,
+        depth: 0,
+        ...resolvePair(n.id, n.title, n.description),
+      }));
       const rmp = await createRoadmap({
         workspaceId,
         title: titlePair.title,
@@ -290,27 +287,19 @@ export function RoadmapWizardModal({
         timeframe,
         level,
         ...(goal.trim() ? { goal: goal.trim() } : {}),
-        usedSources: groundInSources,
+        usedSources: Boolean(sourceContext),
         // Persist the encoded binding (not the provider-reported
         // `result.model`, which can be a dated snapshot id that findChatOption
         // can't resolve) so "Create subtasks" re-resolves the same model from
         // NodeInspector even if the user later changes the Settings default.
         model: roadmapModelId,
-      });
-      const nodeInputs: RoadmapNodeInput[] = result.response.nodes.map((n) => ({
-        tempId: n.id,
-        parentId: null,
-        depth: 0 as const,
-        ...resolvePair(n.id, n.title, n.description),
-      }));
-      await replaceRoadmapGraph(
-        rmp.id,
-        nodeInputs,
-        result.response.edges.map((e) => ({
+      }, {
+        nodes: nodeInputs,
+        edges: result.response.edges.map((e) => ({
           fromTempId: e.from,
           toTempId: e.to,
         })),
-      );
+      });
       if (translatePartial) {
         toast({
           variant: "info",
@@ -353,11 +342,7 @@ export function RoadmapWizardModal({
       open={open}
       onClose={busy ? () => {} : onClose}
       size="lg"
-      title={pick("Yeni roadmap", "New roadmap")}
-      description={pick(
-        `Adım ${step} / 3`,
-        `Step ${step} of 3`,
-      )}
+      title={pick("Yeni yol haritası", "New roadmap")}
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <Button
@@ -372,7 +357,8 @@ export function RoadmapWizardModal({
           </Button>
           {step < 3 ? (
             <Button
-              variant="primary"
+              variant="ghost"
+              className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none"
               size="sm"
               onClick={next}
               disabled={!canAdvance || busy}
@@ -381,7 +367,8 @@ export function RoadmapWizardModal({
             </Button>
           ) : (
             <Button
-              variant="primary"
+              variant="ghost"
+              className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none"
               size="sm"
               onClick={handleCreate}
               disabled={busy}
@@ -394,7 +381,7 @@ export function RoadmapWizardModal({
               ) : (
                 <>
                   <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                  {pick("Roadmap oluştur", "Create roadmap")}
+                  {pick("Yol haritası oluştur", "Create roadmap")}
                 </>
               )}
             </Button>
@@ -402,6 +389,23 @@ export function RoadmapWizardModal({
         </div>
       }
     >
+      <ol className="mb-5 grid grid-cols-3 gap-1.5">
+        {[pick("Konu", "Topic"), pick("Tempo", "Pace"), pick("Tercihler", "Preferences")].map((label, index) => (
+          <li
+            key={label}
+            aria-current={step === index + 1 ? "step" : undefined}
+            className={cn(
+              "flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-medium",
+              step === index + 1 ? "border-accent-soft bg-accent-wash text-accent-ink" : "border-rule bg-paper-2 text-ink-3",
+            )}
+          >
+            <span className="grid size-5 shrink-0 place-items-center rounded-full border border-current text-[10px]">
+              {step > index + 1 ? <Check className="size-3" aria-hidden /> : index + 1}
+            </span>
+            {label}
+          </li>
+        ))}
+      </ol>
       {step === 1 ? (
         <StepOne
           topic={topic}
@@ -436,7 +440,7 @@ export function RoadmapWizardModal({
         />
       ) : null}
       {error ? (
-        <div className="mt-4 rounded-[10px] border border-err/30 bg-err/10 px-3 py-2 text-[12.5px] text-err">
+        <div role="alert" className="mt-4 rounded-[10px] border border-err/30 bg-err/10 px-3 py-2 text-[12.5px] text-ink">
           {error}
         </div>
       ) : null}
@@ -485,37 +489,26 @@ function StepOne(props: {
           onChange={(e) => onTopicChange(e.target.value)}
           rows={4}
           placeholder={pick(
-            "Örneğin: \"NLP'de transformer mimarisi\"",
-            "Example: \"Transformer architecture in NLP\"",
+            "Örneğin NLP’de transformer mimarisi",
+            "For example, transformer architecture in NLP",
           )}
           className="rounded-[10px] border border-rule-strong bg-paper px-3 py-2.5 text-[13px] text-ink resize-none focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30"
         />
-        <span className="text-[11.5px] text-ink-4">
-          {pick(
-            "En az birkaç kelime. Açıklayıcı bir konu daha iyi grafik üretir.",
-            "A few words minimum. A descriptive topic produces a better graph.",
-          )}
-        </span>
       </label>
       <div className="flex items-start justify-between gap-3 rounded-[10px] border border-rule-soft bg-paper-2 px-3 py-2.5">
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-ink">
-            {pick("Workspace kaynaklarını kullan", "Use workspace sources")}
+            {pick("Çalışma alanı kaynaklarını kullan", "Use workspace sources")}
           </div>
-          <div className="mt-0.5 text-[11.5px] text-ink-4">
-            {pick(
-              "AI roadmap'i seçili dokümanların ilgili bölümlerine bağlar.",
-              "AI grounds the roadmap in relevant excerpts from the selected docs.",
+          <div className="mt-0.5 text-xs text-ink-3">
+            {hasSources ? pick(
+              "Planı seçtiğin kaynakların ilgili bölümlerine dayandır.",
+              "Base the plan on relevant excerpts from the sources you select.",
+            ) : pick(
+              "Bir kaynak işlendikten sonra bu seçenek kullanılabilir.",
+              "This option becomes available once a source is processed.",
             )}
           </div>
-          {!hasSources ? (
-            <div className="mt-1 text-[11px] text-warn">
-              {pick(
-                "Henüz işlenmiş kaynak yok — bu seçenek devre dışı.",
-                "No processed sources yet — this option is disabled.",
-              )}
-            </div>
-          ) : null}
         </div>
         <Switch
           checked={groundInSources && hasSources}
@@ -523,7 +516,7 @@ function StepOne(props: {
           disabled={!hasSources}
           size="sm"
           ariaLabel={pick(
-            "Workspace kaynaklarını kullan",
+            "Çalışma alanı kaynaklarını kullan",
             "Use workspace sources",
           )}
         />
@@ -538,15 +531,14 @@ function StepOne(props: {
               <button
                 type="button"
                 onClick={() => onSelectAllSources(true)}
-                className="text-accent hover:underline"
+                className="text-accent-ink hover:underline"
               >
                 {pick("Tümü", "All")}
               </button>
-              <span className="text-ink-4">·</span>
               <button
                 type="button"
                 onClick={() => onSelectAllSources(false)}
-                className="text-accent hover:underline"
+                className="text-accent-ink hover:underline"
               >
                 {pick("Hiçbiri", "None")}
               </button>
@@ -569,12 +561,6 @@ function StepOne(props: {
               </li>
             ))}
           </ul>
-          <span className="text-[11px] text-ink-4">
-            {pick(
-              "Seçili dokümanlardan yalnızca konuyla en alakalı bölümler kullanılır — tam metin gönderilmez (düşük maliyet).",
-              "Only the excerpts most relevant to the topic are used — never full text (keeps cost low).",
-            )}
-          </span>
         </div>
       ) : null}
     </div>
@@ -591,16 +577,18 @@ function StepTwo(props: {
     <div className="flex flex-col gap-4">
       <div>
         <div className="text-[13px] font-medium text-ink">
-          {pick("Zaman dilimi", "Timeframe")}
+          {pick("Çalışma temposu", "Study pace")}
         </div>
-        <div className="mt-0.5 text-[11.5px] text-ink-4">
+        <div className="mt-0.5 text-xs text-ink-3">
           {pick(
-            "AI kaç node üreteceğini buradan belirler.",
-            "Determines how many nodes the AI produces.",
+            "Daha geniş bir zaman dilimi seçersen plan daha fazla adım içerir.",
+            "A longer study period gives you more steps.",
           )}
         </div>
       </div>
       <SegmentedControl<RoadmapTimeframe>
+        className={WIZARD_OPTIONS}
+        ariaLabel={pick("Çalışma temposu", "Study pace")}
         value={timeframe}
         onChange={onTimeframeChange}
         size="md"
@@ -610,7 +598,7 @@ function StepTwo(props: {
             label: (
               <span className="flex flex-col items-center">
                 <span>{pick("Günlük", "Daily")}</span>
-                <span className="text-[10.5px] opacity-70">4-6</span>
+                <span className="text-xs">{pick("4–6 adım", "4–6 steps")}</span>
               </span>
             ),
           },
@@ -619,7 +607,7 @@ function StepTwo(props: {
             label: (
               <span className="flex flex-col items-center">
                 <span>{pick("Haftalık", "Weekly")}</span>
-                <span className="text-[10.5px] opacity-70">8-12</span>
+                <span className="text-xs">{pick("8–12 adım", "8–12 steps")}</span>
               </span>
             ),
           },
@@ -628,7 +616,7 @@ function StepTwo(props: {
             label: (
               <span className="flex flex-col items-center">
                 <span>{pick("Aylık", "Monthly")}</span>
-                <span className="text-[10.5px] opacity-70">16-24</span>
+                <span className="text-xs">{pick("16–24 adım", "16–24 steps")}</span>
               </span>
             ),
           },
@@ -661,8 +649,8 @@ function StepThree(props: {
   const langHint =
     langMode === "both"
       ? pick(
-          "İçerik hem Türkçe hem İngilizce üretilir; roadmap görünümünde tek tıkla geçiş yapabilirsin. (~2× üretim maliyeti.)",
-          "Content is produced in both Turkish and English; switch with one click in the roadmap view. (~2× generation cost.)",
+          "İçerik iki dilde hazırlanır. Yol haritasında Türkçe ve İngilizce arasında geçiş yapabilirsin.",
+          "The roadmap is generated in two languages. Switch between Turkish and English when studying.",
         )
       : langMode === "en_terms_tr"
         ? pick(
@@ -680,7 +668,8 @@ function StepThree(props: {
           {pick("Seviye", "Level")}
         </div>
         <SegmentedControl<RoadmapLevel>
-          className="mt-2"
+          className={cn("mt-2", WIZARD_OPTIONS)}
+          ariaLabel={pick("Seviye", "Level")}
           value={level}
           onChange={onLevelChange}
           size="md"
@@ -696,7 +685,8 @@ function StepThree(props: {
           {pick("İçerik dili", "Content language")}
         </div>
         <SegmentedControl<RoadmapLangMode>
-          className="mt-2"
+          className={cn("mt-2", WIZARD_OPTIONS)}
+          ariaLabel={pick("İçerik dili", "Content language")}
           value={langMode}
           onChange={onLangModeChange}
           size="md"
@@ -707,12 +697,12 @@ function StepThree(props: {
             { value: "both", label: pick("İkisi", "Both") },
           ]}
         />
-        <div className="mt-1.5 text-[11.5px] text-ink-4">{langHint}</div>
+        <div className="mt-1.5 text-xs text-ink-3">{langHint}</div>
       </div>
       <label className="flex flex-col gap-1.5">
         <span className="text-[13px] font-medium text-ink">
           {pick("Hedef", "Goal")}
-          <span className="ml-1 text-[11.5px] font-normal text-ink-4">
+          <span className="ml-1 text-xs font-normal text-ink-3">
             {pick("(opsiyonel)", "(optional)")}
           </span>
         </span>
@@ -721,7 +711,7 @@ function StepThree(props: {
           value={goal}
           onChange={(e) => onGoalChange(e.target.value)}
           placeholder={pick(
-            "Roadmap sonunda ne yapabilmek istersin?",
+            "Yol haritasını bitirdiğinde ne yapabilmek istersin?",
             "What do you want to be able to do?",
           )}
           className="rounded-[10px] border border-rule-strong bg-paper px-3 py-2 text-[13px] text-ink focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30"
@@ -734,7 +724,7 @@ function StepThree(props: {
         <div className="flex items-center rounded-[10px] border border-rule-soft bg-paper-2 px-3 py-2 text-[13px] text-ink-2">
           <span className="truncate">{modelLabel}</span>
         </div>
-        <span className="text-[11.5px] text-ink-4">
+        <span className="text-xs text-ink-3">
           {pick(
             "Ayarlar → Varsayılan modeller → Roadmap üretimi'nden değiştir.",
             "Change it under Settings → Default models → Roadmap generation.",

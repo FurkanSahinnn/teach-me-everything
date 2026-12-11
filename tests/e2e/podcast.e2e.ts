@@ -41,6 +41,74 @@ import { seedPodcastWorkspace } from "./helpers/seed-state";
 
 const TTS_HITS_LABEL = "podcast-script";
 
+test("Audio overview opens from the sidebar and lists saved podcasts", async ({ page }) => {
+  const { workspaceId } = await seedPodcastWorkspace(page);
+  await page.goto(`/w/${workspaceId}`);
+  const audioPath = `/w/${workspaceId}/audio`;
+  await page.getByRole("link", { name: /^(ses özeti|audio overview)$/i }).click();
+  await expect(page).toHaveURL(new RegExp(audioPath + "/?$"));
+  await expect(page.getByRole("heading", { name: /^(ses özeti|audio overview)$/i })).toBeVisible();
+  await expect(page.getByText(/henüz podcast yok|no podcasts yet/i)).toBeVisible();
+  await page.getByRole("button", { name: /podcast oluştur|create podcast/i }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  const podcastId = "pod_overview";
+  await page.evaluate(async ({ workspaceId, podcastId }) => {
+    const name = (await indexedDB.databases()).find((entry) => entry.name)?.name;
+    if (!name) throw new Error("Workspace database is unavailable");
+    const request = indexedDB.open(name);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("podcasts", "readwrite");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        const now = Date.now();
+        const drafts = tx.objectStore("podcasts");
+        const draft = {
+          id: podcastId, workspaceId, title: "Saved topic", locale: "en",
+          sourceIds: [], segments: [], chapters: [], voices: [],
+          modelId: "test", generationPromptVersion: "test",
+          status: "draft", createdAt: now, updatedAt: now,
+        };
+        drafts.put(draft);
+        drafts.put({
+          ...draft, id: "pod_ready", title: "First listen",
+          description: "An overview of the reading material.",
+          status: "ready", totalMs: 370_000, createdAt: now - 60_000,
+        });
+      });
+    } finally {
+      db.close();
+    }
+  }, { workspaceId, podcastId });
+  await page.reload();
+  const featured = page.getByRole("region", { name: "First listen" });
+  await expect(featured.getByRole("link", { name: /bölümü aç|open episode/i }))
+    .toHaveAttribute("href", audioPath + "/pod_ready");
+  const archive = page.getByRole("region", { name: /podcast arşivi|podcast archive/i });
+  const search = archive.getByRole("searchbox", { name: /podcast ara|search podcasts/i });
+  await archive.getByRole("button", { name: /hazır olanlar|ready only/i }).click();
+  await expect(archive.getByRole("link", { name: /first listen/i })).toBeVisible();
+  await expect(archive.getByRole("link", { name: /saved topic/i })).toHaveCount(0);
+  await archive.getByRole("button", { name: /hazır olanlar|ready only/i }).click();
+  await search.fill("no matching episode");
+  await expect(archive.getByRole("status")).toHaveText(/eşleşen podcast yok|no matching podcasts/i);
+  await page.setViewportSize({ width: 390, height: 830 });
+  await search.fill("SAVED");
+  await expect(archive.getByRole("link", { name: /first listen/i })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await archive.getByRole("link", { name: /saved topic/i }).click();
+  await expect(page).toHaveURL(new RegExp(audioPath + "/" + podcastId + "/?$"));
+  await expect(page.getByRole("heading", { name: "Saved topic" })).toBeVisible();
+});
+
 // Minimal "MP3 bytes" — the stubbed AudioContext only checks byteLength
 // is > 0 before returning the canned buffer. Real ElevenLabs MP3 would
 // be tens of KB; 32 bytes is enough to round-trip through the proxy.

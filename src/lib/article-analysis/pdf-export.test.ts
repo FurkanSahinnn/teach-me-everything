@@ -114,4 +114,20 @@ describe("analysisToHtml", () => {
     expect(html).toContain("How it works");
     expect(html).not.toContain("5 C's assessment");
   });
+
+  it("marks an exported reading brief as a draft when sections are incomplete", () => {
+    const html = analysisToHtml(record({
+      status: "draft",
+      payload: undefined,
+      brief: {
+        version: 2, paperType: "empirical", coverage: { includedChunks: 2, omittedChunks: 0 },
+        thesis: { id: "thesis", kind: "prose", text: "Recovered section", grounding: "interpretation" },
+        sections: [],
+      },
+      fallbackReason: "Generation was interrupted",
+    }));
+    expect(html).toContain('class="draft"');
+    expect(html).toContain("Generation was interrupted");
+    expect(html).toContain("Recovered section");
+  });
 });

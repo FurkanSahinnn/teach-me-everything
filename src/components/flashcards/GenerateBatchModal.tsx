@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -22,15 +22,13 @@ import {
 } from "@/lib/ai/content-language";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import { findChatOption } from "@/lib/ai/model-options";
-import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
-import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
 import { getPreset } from "@/lib/ai/providers/presets";
 import { findCustomEndpoint } from "@/stores/prefs";
 import { usePrefs } from "@/stores/prefs";
-import { useVault } from "@/stores/vault";
 
 const COUNT_CHOICES = [5, 10, 20] as const;
 type CountChoice = (typeof COUNT_CHOICES)[number];
@@ -79,9 +77,10 @@ export function GenerateBatchModal({
 }: GenerateBatchModalProps) {
   const pick = useLocalePick();
   const { toast } = useToast();
+  const sourceLabelId = useId();
+  const operation = useRef<AbortController | null>(null);
   const loadedSources = useSources(workspaceId);
   const sources = useMemo(() => loadedSources ?? [], [loadedSources]);
-  const masterKey = useVault((s) => s.masterKey);
   const modelId = usePrefs((s) => s.modelBindings.flashcardGen);
   const locale = usePrefs((s) => s.locale);
   const aiResponseLocale = usePrefs((s) => s.aiResponseLocale);
@@ -97,23 +96,8 @@ export function GenerateBatchModal({
     defaultContentLangMode(aiResponseLocale, locale),
   );
   const [running, setRunning] = useState(false);
-  const [proposal, setProposal] = useState<RunFlashcardGenResult | null>(null);
-  // The langMode the current proposal was generated under — drives whether the
-  // deck/cards land as bilingual.
-  const [proposalLangMode, setProposalLangMode] =
-    useState<ContentLangMode>("tr");
-
-  // When sources list resolves and no source is selected yet, pre-pick the
-  // first ready one so the cost preview can render immediately.
-  useEffect(() => {
-    if (!open) return;
-    if (sourceId) return;
-    const first = sources.find((s) => s.ingestStatus === "ready") ?? sources[0];
-    if (first) {
-      const id = first.id;
-      queueMicrotask(() => setSourceId(id));
-    }
-  }, [open, sourceId, sources]);
+  const [proposal, setProposal] = useState<{ result: RunFlashcardGenResult; sourceId: string; langMode: ContentLangMode } | null>(null);
+  useEffect(() => () => operation.current?.abort(), []);
 
   // Re-seed the language mode from current prefs each time the modal opens so a
   // settings change between sessions is reflected.
@@ -124,23 +108,24 @@ export function GenerateBatchModal({
   }, [open, aiResponseLocale, locale]);
 
   const chatOption = useMemo(() => findChatOption(modelId), [modelId]);
-  const selectedSource = useMemo(
-    () => sources.find((s) => s.id === sourceId),
-    [sources, sourceId],
-  );
+  const lockedSourceId = chunkIds?.length ? initialSourceId : undefined;
+  const readySources = sources.filter((source) => source.ingestStatus === "ready");
+  const selectedSource = readySources.find((source) => source.id === (lockedSourceId ?? sourceId))
+    ?? (lockedSourceId ? undefined : readySources[0]);
+  const selectedSourceId = selectedSource?.id;
 
   const [estimateTokens, setEstimateTokens] = useState(0);
   // Recompute token estimate when source, chunk allowlist, or count changes.
   // Loaded once per selection — chunks are read straight from Dexie because
   // the upper bound (50 chunks @ ~1k tokens) keeps the call cheap.
   useEffect(() => {
-    if (!sourceId) {
+    if (!selectedSourceId) {
       queueMicrotask(() => setEstimateTokens(0));
       return;
     }
     let cancelled = false;
     void (async () => {
-      const all = await listChunksBySource(sourceId);
+      const all = await listChunksBySource(selectedSourceId);
       if (cancelled) return;
       const allow = chunkIds && chunkIds.length > 0 ? new Set(chunkIds) : null;
       const filtered = allow
@@ -151,7 +136,7 @@ export function GenerateBatchModal({
     return () => {
       cancelled = true;
     };
-  }, [sourceId, chunkIds]);
+  }, [selectedSourceId, chunkIds]);
 
   const estimatedCost = useMemo(() => {
     return estimateCost(chatOption?.modelId ?? modelId, {
@@ -160,26 +145,16 @@ export function GenerateBatchModal({
     });
   }, [chatOption?.modelId, modelId, estimateTokens, count]);
 
-  const isVaultLocked = !masterKey;
   const presetId = chatOption?.presetId;
   const preset = presetId ? getPreset(presetId) : undefined;
-  const isLocal =
-    preset?.id === "ollama" ||
-    preset?.id === "lm-studio" ||
-    preset?.id === "llama-cpp" ||
-    (preset && isLocalUrl(preset.baseUrl)) ||
-    (presetId && String(presetId).startsWith("custom:") &&
-      (() => {
-        const epId = String(presetId).slice("custom:".length);
-        const ep = findCustomEndpoint(epId);
-        return ep ? isLocalUrl(ep.baseUrl) : false;
-      })());
-
-  const canRun =
-    !running && Boolean(selectedSource) && Boolean(chatOption) && (isLocal || !isVaultLocked);
+  const customEndpoint = presetId?.startsWith("custom:") ? findCustomEndpoint(presetId.slice(7)) : undefined;
+  const keyless = presetId !== undefined && presetIsKeyless(presetId, customEndpoint?.baseUrl ?? preset?.baseUrl ?? "");
+  const canRun = !running && Boolean(selectedSource) && Boolean(chatOption);
 
   async function handleRun(): Promise<void> {
-    if (!canRun || !selectedSource || !chatOption) return;
+    if (!canRun || !selectedSource || !chatOption || operation.current) return;
+    const task = new AbortController();
+    operation.current = task;
     setRunning(true);
     try {
       const all = await listChunksBySource(selectedSource.id);
@@ -200,15 +175,7 @@ export function GenerateBatchModal({
       }
       let apiKey = "";
       let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        if (!masterKey) {
-          throw new Error(
-            pick(
-              "Vault kilitli. Önce Settings → Anahtarlar üzerinden master parolayı gir.",
-              "Vault is locked. Unlock via Settings → Keys first.",
-            ),
-          );
-        }
+      if (!keyless) {
         const cred = await resolveChatCredentialForPreset(chatOption.presetId);
         if (!cred) {
           throw new Error(
@@ -227,6 +194,7 @@ export function GenerateBatchModal({
       );
       // One canonical generation produces the cards in `primary`.
       const result = await runFlashcardGen({
+        signal: task.signal,
         modelId,
         apiKey,
         ...(authKind ? { authKind } : {}),
@@ -248,6 +216,7 @@ export function GenerateBatchModal({
           fields: { question: c.question, answer: c.answer },
         }));
         const translated = await runTranslate({
+          signal: task.signal,
           target: translateTo,
           items,
           modelId,
@@ -289,9 +258,10 @@ export function GenerateBatchModal({
         }
       }
 
-      setProposalLangMode(langMode);
-      setProposal(result);
+      task.signal.throwIfAborted();
+      setProposal({ result, sourceId: selectedSource.id, langMode });
     } catch (err) {
+      if (task.signal.aborted) return;
       const message =
         err instanceof FlashcardGenError
           ? `${err.code}: ${err.message}`
@@ -304,6 +274,7 @@ export function GenerateBatchModal({
         description: message,
       });
     } finally {
+      operation.current = null;
       setRunning(false);
     }
   }
@@ -317,7 +288,7 @@ export function GenerateBatchModal({
     <>
       <Modal
         open={open && !proposal}
-        onClose={onClose}
+        onClose={running ? () => operation.current?.abort() : onClose}
         size="lg"
         title={
           <div className="flex items-center gap-2">
@@ -349,7 +320,7 @@ export function GenerateBatchModal({
                   )}
             </span>
             <div className="flex items-center gap-2">
-              <Button size="sm" onClick={onClose} disabled={running}>
+              <Button size="sm" onClick={running ? () => operation.current?.abort() : onClose}>
                 {pick("İptal", "Cancel")}
               </Button>
               <Button
@@ -389,11 +360,13 @@ export function GenerateBatchModal({
             </div>
           ) : (
             <div>
-              <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-3">
+              <label htmlFor={sourceLabelId} className="mb-2 block text-sm font-semibold text-ink">
                 {pick("Kaynak", "Source")}
-              </div>
+              </label>
               <select
-                value={sourceId ?? ""}
+                id={sourceLabelId}
+                value={selectedSourceId ?? ""}
+                disabled={running || Boolean(lockedSourceId) || !readySources.length}
                 onChange={(e) => setSourceId(e.target.value || undefined)}
                 className="w-full rounded-md border border-rule bg-paper px-3 py-2 text-[13.5px] text-ink focus:border-ink-5 focus:outline-none"
               >
@@ -413,6 +386,8 @@ export function GenerateBatchModal({
             </div>
             <SegmentedControl
               value={String(count)}
+              disabled={running}
+              ariaLabel={pick("Kart sayısı", "Card count")}
               onChange={(v) => {
                 const n = Number(v) as CountChoice;
                 if (COUNT_CHOICES.includes(n)) setCount(n);
@@ -430,6 +405,8 @@ export function GenerateBatchModal({
             </div>
             <SegmentedControl<ContentLangMode>
               value={langMode}
+              disabled={running}
+              ariaLabel={pick("İçerik dili", "Content language")}
               onChange={setLangMode}
               options={[
                 { value: "tr", label: pick("Türkçe", "Turkish") },
@@ -468,19 +445,11 @@ export function GenerateBatchModal({
                 ~{estimateTokens.toLocaleString()} {pick("girdi tokenı", "input tokens")}
               </span>
             </div>
-            {!isLocal && isVaultLocked ? (
-              <p className="mt-2 text-err">
-                {pick(
-                  "Vault kilitli. Settings → Anahtarlar üzerinden parolayı gir, sonra dön.",
-                  "Vault is locked. Unlock via Settings → Keys, then return.",
-                )}
-              </p>
-            ) : null}
           </div>
         </div>
       </Modal>
 
-      {proposal && selectedSource ? (
+      {proposal ? (
         <FlashcardProposalModal
           open
           onClose={() => {
@@ -488,15 +457,15 @@ export function GenerateBatchModal({
             onClose();
           }}
           workspaceId={workspaceId}
-          sourceId={selectedSource.id}
-          cards={proposal.cards}
-          langMode={proposalLangMode}
-          estimatedCostUsd={proposal.estimatedCostUsd}
+          sourceId={proposal.sourceId}
+          cards={proposal.result.cards}
+          langMode={proposal.langMode}
+          estimatedCostUsd={proposal.result.estimatedCostUsd}
           provenance={{
             kind: mode === "single" ? "chat" : "batch",
             ...(proposalChunkIds ? { chunkIds: proposalChunkIds } : {}),
             ...(threadId ? { threadId } : {}),
-            model: proposal.model,
+            model: proposal.result.model,
           }}
         />
       ) : null}

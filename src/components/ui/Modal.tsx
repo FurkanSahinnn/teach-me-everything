@@ -202,7 +202,7 @@ export function Modal({
         )}
       >
         {(title || !hideClose) && (
-          <header className="flex items-start justify-between gap-3 border-b border-rule-soft px-5 pt-4 pb-3">
+          <div className="flex items-start justify-between gap-3 border-b border-rule-soft px-5 pt-4 pb-3">
             <div className="min-w-0 flex-1">
               {title && (
                 <h2
@@ -233,7 +233,7 @@ export function Modal({
                 <X className="h-4 w-4" aria-hidden />
               </button>
             )}
-          </header>
+          </div>
         )}
         <div
           className={cn(
@@ -244,9 +244,9 @@ export function Modal({
           {children}
         </div>
         {footer && (
-          <footer className="flex items-center justify-end gap-2 border-t border-rule-soft bg-paper-2 px-5 py-3 rounded-b-[var(--radius-lg)]">
+          <div className="flex items-center justify-end gap-2 border-t border-rule-soft bg-paper-2 px-5 py-3 rounded-b-[var(--radius-lg)]">
             {footer}
-          </footer>
+          </div>
         )}
       </div>
     </div>

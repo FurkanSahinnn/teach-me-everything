@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Maximize2, RotateCcw } from "lucide-react";
+import { Check, Maximize2, Minus, Plus, RotateCcw } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -68,6 +68,13 @@ const MAX_ZOOM = 4;
 // Pixels of pointer travel before a press is treated as a drag rather than a
 // click/tap (matches the pan threshold).
 const DRAG_THRESHOLD = 3;
+const CONTROL = "grid size-9 place-items-center rounded-lg border border-rule bg-paper-2 text-ink-3 hover:bg-paper-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent";
+
+function zoom(view: ViewBox, factor: number, baseWidth: number, anchor = { x: 0.5, y: 0.5 }): ViewBox {
+  const w = Math.min(baseWidth * MAX_ZOOM, Math.max(baseWidth * MIN_ZOOM, view.w * factor));
+  const h = view.h * (w / view.w);
+  return { x: view.x + anchor.x * (view.w - w), y: view.y + anchor.y * (view.h - h), w, h };
+}
 
 export function RoadmapCanvas({
   nodes,
@@ -137,21 +144,12 @@ export function RoadmapCanvas({
         if (!v) return v;
         const rect = el.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return v;
-        const mx = (e.clientX - rect.left) / rect.width;
-        const my = (e.clientY - rect.top) / rect.height;
+        const unitsPerPixel = Math.max(v.w / rect.width, v.h / rect.height);
         const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
-        const minW = base.width * MIN_ZOOM;
-        const maxW = base.width * MAX_ZOOM;
-        const newW = Math.min(maxW, Math.max(minW, v.w * factor));
-        const newH = v.h * (newW / v.w);
-        const cursorX = v.x + mx * v.w;
-        const cursorY = v.y + my * v.h;
-        return {
-          x: cursorX - mx * newW,
-          y: cursorY - my * newH,
-          w: newW,
-          h: newH,
-        };
+        return zoom(v, factor, base.width, {
+          x: 0.5 + (e.clientX - rect.left - rect.width / 2) * unitsPerPixel / v.w,
+          y: 0.5 + (e.clientY - rect.top - rect.height / 2) * unitsPerPixel / v.h,
+        });
       });
     };
     el.addEventListener("wheel", onWheel, { passive: false });
@@ -230,6 +228,7 @@ export function RoadmapCanvas({
     setDraggingId(null);
     if (!d.moved) {
       // A press that didn't travel = select the node.
+      setDragPos({});
       onSelectNode(d.id);
       return;
     }
@@ -240,6 +239,12 @@ export function RoadmapCanvas({
     const y = d.origY + delta.y;
     setDragPos((prev) => ({ ...prev, [d.id]: { x, y } }));
     onMoveNode?.(d.id, x, y);
+  }
+
+  function onNodeDragCancel(): void {
+    drag.current = null;
+    setDraggingId(null);
+    setDragPos({});
   }
 
   function onPointerDown(e: ReactPointerEvent<SVGSVGElement>): void {
@@ -282,6 +287,10 @@ export function RoadmapCanvas({
     setView({ x: base.x, y: base.y, w: base.width, h: base.height });
   }
 
+  function changeZoom(factor: number): void {
+    setView((current) => current ? zoom(current, factor, base.width) : current);
+  }
+
   if (!layout || !view) {
     return (
       <div className="flex h-full w-full items-center justify-center text-[13px] text-ink-3">
@@ -316,12 +325,12 @@ export function RoadmapCanvas({
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         preserveAspectRatio="xMidYMid meet"
         className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
-        role="img"
+        role="group"
         aria-label={pick("Roadmap grafiği", "Roadmap graph")}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={() => { pan.current = null; }}
       >
         <defs>
           <marker
@@ -377,32 +386,34 @@ export function RoadmapCanvas({
               key={n.id}
               node={n}
               selected={n.id === selectedId}
-              dimmed={selectedId != null && n.id !== selectedId}
               dragging={n.id === draggingId}
               done={n.status === "done" || (completeIds?.has(n.id) ?? false)}
               isRoot={rootIds.has(n.id)}
               startLabel={startLabel}
               draggable={Boolean(onMoveNode)}
+              onSelect={() => onSelectNode(n.id)}
               onDragStart={onNodeDragStart}
               onDragMove={onNodeDragMove}
               onDragEnd={onNodeDragEnd}
+              onDragCancel={onNodeDragCancel}
             />
           ))}
         </g>
       </svg>
       <div className="absolute bottom-3 right-3 flex items-center gap-2">
+        <button type="button" onClick={() => changeZoom(1.25)} aria-label={pick("Uzaklaştır", "Zoom out")} title={pick("Uzaklaştır", "Zoom out")} className={CONTROL}>
+          <Minus className="size-4" aria-hidden />
+        </button>
+        <button type="button" onClick={() => changeZoom(0.8)} aria-label={pick("Yakınlaştır", "Zoom in")} title={pick("Yakınlaştır", "Zoom in")} className={CONTROL}>
+          <Plus className="size-4" aria-hidden />
+        </button>
         {onResetLayout ? (
           <button
             type="button"
             onClick={onResetLayout}
             aria-label={pick("Düzeni sıfırla", "Reset layout")}
             title={pick("Düzeni sıfırla", "Reset layout")}
-            className={cn(
-              "grid h-8 w-8 place-items-center rounded-[8px]",
-              "border border-rule-soft bg-paper-2 text-ink-3",
-              "hover:bg-paper-3 hover:text-ink",
-              "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-            )}
+            className={CONTROL}
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden />
           </button>
@@ -412,12 +423,7 @@ export function RoadmapCanvas({
           onClick={fit}
           aria-label={pick("Sığdır", "Fit")}
           title={pick("Sığdır", "Fit")}
-          className={cn(
-            "grid h-8 w-8 place-items-center rounded-[8px]",
-            "border border-rule-soft bg-paper-2 text-ink-3",
-            "hover:bg-paper-3 hover:text-ink",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-          )}
+          className={CONTROL}
         >
           <Maximize2 className="h-3.5 w-3.5" aria-hidden />
         </button>
@@ -429,28 +435,30 @@ export function RoadmapCanvas({
 function NodeMark(props: {
   node: RoadmapLayoutNode;
   selected: boolean;
-  dimmed: boolean;
   dragging: boolean;
   done: boolean;
   isRoot: boolean;
   startLabel: string;
   draggable: boolean;
+  onSelect: () => void;
   onDragStart: (node: RoadmapLayoutNode, cx: number, cy: number) => void;
   onDragMove: (cx: number, cy: number) => void;
   onDragEnd: (cx: number, cy: number) => void;
+  onDragCancel: () => void;
 }) {
   const {
     node,
     selected,
-    dimmed,
     dragging,
     done,
     isRoot,
     startLabel,
     draggable,
+    onSelect,
     onDragStart,
     onDragMove,
     onDragEnd,
+    onDragCancel,
   } = props;
   const box = NODE_BOX[node.depth];
   const fontSize = FONT_SIZE[node.depth];
@@ -477,7 +485,6 @@ function NodeMark(props: {
   return (
     <g
       transform={`translate(${node.x},${node.y})`}
-      style={{ opacity: dimmed && !selected ? 0.45 : 1 }}
     >
       {/* Native tooltip shows the full title on hover when it's clamped. */}
       <title>{node.title}</title>
@@ -490,12 +497,12 @@ function NodeMark(props: {
             height={18}
             rx={9}
             ry={9}
-            className="fill-accent"
+            className="fill-accent-wash stroke-accent-soft"
           />
           <text
             textAnchor="middle"
             dominantBaseline="central"
-            className="fill-paper"
+            className="fill-accent-ink"
             style={{ fontSize: "10px", fontWeight: 600, letterSpacing: "0.02em" }}
           >
             {startLabel}
@@ -517,6 +524,10 @@ function NodeMark(props: {
       ) : null}
       <rect
         data-node-id={node.id}
+        role="button"
+        tabIndex={0}
+        aria-label={node.title}
+        aria-pressed={selected}
         x={-hw}
         y={-hh}
         width={box.w}
@@ -524,8 +535,8 @@ function NodeMark(props: {
         rx={10}
         ry={10}
         className={cn(
-          "stroke-rule-strong transition-[fill,opacity] duration-[120ms]",
-          isDone ? "fill-paper-3 opacity-70" : "fill-paper",
+          "stroke-rule-strong transition-[fill,stroke] duration-[120ms] focus-visible:stroke-accent focus-visible:[stroke-width:3px]",
+          isDone ? "fill-paper-3" : "fill-paper-2",
           draggable
             ? dragging
               ? "cursor-grabbing"
@@ -536,13 +547,21 @@ function NodeMark(props: {
         onPointerDown={handleDown}
         onPointerMove={handleMove}
         onPointerUp={handleUp}
-        onPointerCancel={handleUp}
+        onPointerCancel={onDragCancel}
+        onClick={draggable ? undefined : onSelect}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSelect();
+          }
+        }}
       />
       <foreignObject
         x={-hw}
         y={-hh}
         width={box.w}
         height={box.h}
+        aria-hidden
         style={{ pointerEvents: "none" }}
       >
         <div

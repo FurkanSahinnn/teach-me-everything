@@ -1,8 +1,8 @@
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
 import type { ContentLangMode } from "@/lib/ai/content-language";
+import { answerForIndex, applyOpenEval, computeScore, nextItem, submitAnswer } from "@/lib/quiz/session";
 import type {
-  QuizAnswer,
   QuizItem,
   QuizSessionRecord,
 } from "@/lib/quiz/types";
@@ -39,30 +39,57 @@ export async function getQuizSession(
   return db.quizSessions.get(id);
 }
 
-/**
- * Replace the answers array on the session row. Idempotent — the caller
- * always passes the full new array so we don't have to merge.
- */
-export async function patchQuizAnswers(
+export async function saveQuizAnswer(
   id: string,
-  answers: QuizAnswer[],
-): Promise<void> {
-  await db.quizSessions.update(id, { answers });
+  index: number,
+  response: Parameters<typeof submitAnswer>[2],
+): Promise<number> {
+  return db.transaction("rw", db.quizSessions, async () => {
+    const session = await db.quizSessions.get(id);
+    if (!session || session.finishedAt !== undefined) throw new Error("This quiz is no longer open.");
+    const previous = answerForIndex(session, index);
+    if (previous && previous.correct !== null) throw new Error("This answer has already been checked.");
+    const item = session.items[index];
+    if (!item || item.kind !== response.kind) throw new Error("Question not found.");
+    if (response.kind === "mcq" && response.selectedIndex !== null && (response.selectedIndex < 0 || response.selectedIndex >= (item.kind === "mcq" ? item.choices.length : 0))) {
+      throw new Error("Choice not found.");
+    }
+    const answeredAt = Date.now();
+    const next = submitAnswer(session, index, response, answeredAt);
+    await db.quizSessions.update(id, { answers: next.answers });
+    return answeredAt;
+  });
 }
 
-/**
- * Mark a session finished, persisting the cached score so the summary view
- * doesn't have to recompute. Use the `finishSession` reducer in
- * `lib/quiz/session.ts` to derive the values, then pass them in.
- */
+export async function saveQuizOpenVerdict(
+  id: string,
+  index: number,
+  submitted: { text: string; answeredAt: number },
+  verdict: { correct: boolean; feedback: string },
+): Promise<void> {
+  await db.transaction("rw", db.quizSessions, async () => {
+    const session = await db.quizSessions.get(id);
+    if (!session || session.finishedAt !== undefined) throw new Error("This quiz is no longer open.");
+    const answer = answerForIndex(session, index);
+    if (
+      answer?.kind !== "open" || answer.correct !== null ||
+      answer.answeredAt !== submitted.answeredAt || answer.text !== submitted.text
+    ) throw new Error("A newer answer exists for this question.");
+    const next = applyOpenEval(session, index, verdict);
+    await db.quizSessions.update(id, { answers: next.answers });
+  });
+}
+
 export async function finishQuizSession(
   id: string,
-  args: { finishedAt: number; score: number; answers: QuizAnswer[] },
+  finishedAt = Date.now(),
 ): Promise<void> {
-  await db.quizSessions.update(id, {
-    finishedAt: args.finishedAt,
-    score: args.score,
-    answers: args.answers,
+  await db.transaction("rw", db.quizSessions, async () => {
+    const session = await db.quizSessions.get(id);
+    if (!session) throw new Error("Quiz not found.");
+    if (session.finishedAt !== undefined) return;
+    if (nextItem(session, 0) !== null) throw new Error("Finish checking the remaining answers first.");
+    await db.quizSessions.update(id, { finishedAt, score: computeScore(session) });
   });
 }
 

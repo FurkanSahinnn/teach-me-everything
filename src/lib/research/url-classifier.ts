@@ -102,6 +102,18 @@ export function classifyUrl(input: string): ClassifiedUrl {
   return { kind: "web", url: parsed.toString(), raw };
 }
 
+/** Stable identity for matching search results with imported sources. */
+export function researchUrlKey(input: string): string | undefined {
+  const classified = classifyUrl(input);
+  switch (classified.kind) {
+    case "doi": return `doi:${classified.doi.toLowerCase()}`;
+    case "arxiv": return `arxiv:${classified.arxivId}`;
+    case "youtube": return `youtube:${classified.videoId}`;
+    case "web": return classified.url;
+    case "invalid": return undefined;
+  }
+}
+
 function extractYoutubeId(parsed: URL): string | null {
   // youtu.be/<id>
   if (parsed.hostname.toLowerCase() === "youtu.be") {

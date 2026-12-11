@@ -5,6 +5,9 @@ import {
   createQuizSession,
   finishQuizSession,
   getLatestQuizResult,
+  getQuizSession,
+  saveQuizAnswer,
+  saveQuizOpenVerdict,
 } from "./quiz-sessions";
 import { db } from "./schema";
 
@@ -26,12 +29,13 @@ async function finishedSession(
     items: results.map((_, i) => mcq(`q${i}`)),
   });
   const answers = results.map((ok, i) => answer(i, ok));
-  const correct = results.filter(Boolean).length;
-  await finishQuizSession(session.id, {
-    finishedAt,
-    score: correct / results.length,
-    answers,
-  });
+  await Promise.all(answers.map((answer) =>
+    saveQuizAnswer(session.id, answer.itemIndex, {
+      kind: "mcq",
+      selectedIndex: answer.kind === "mcq" ? answer.selectedIndex : null,
+    }),
+  ));
+  await finishQuizSession(session.id, finishedAt);
   return session;
 }
 
@@ -52,5 +56,38 @@ describe("getLatestQuizResult", () => {
     await finishedSession("ws-2", 3_000, [false]);
 
     expect(await getLatestQuizResult("ws-1")).toEqual({ correct: 3, total: 4 });
+  });
+});
+
+describe("quiz answer persistence", () => {
+  afterEach(async () => db.quizSessions.clear());
+
+  it("keeps concurrent responses and only finishes after a saved written response is graded", async () => {
+    const session = await createQuizSession({
+      workspaceId: "quiz-progress",
+      items: [mcq("First"), { kind: "open", q: "Explain", rubric: "Name the example." }],
+    });
+    const [, answeredAt] = await Promise.all([
+      saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 0 }),
+      saveQuizAnswer(session.id, 1, { kind: "open", text: "My response" }),
+    ]);
+    await expect(finishQuizSession(session.id)).rejects.toThrow("remaining answers");
+    await saveQuizOpenVerdict(session.id, 1, { answeredAt, text: "My response" }, { correct: false, feedback: "Add a detail." });
+    await finishQuizSession(session.id, 5000);
+    const finished = await getQuizSession(session.id);
+    expect(finished?.answers.map((answer) => answer.correct)).toEqual([true, false]);
+    expect(finished).toMatchObject({ score: 0.5, finishedAt: 5000 });
+  });
+
+  it("ignores an evaluation for a draft that was replaced in a different view", async () => {
+    const session = await createQuizSession({
+      workspaceId: "quiz-progress",
+      items: [{ kind: "open", q: "Explain", rubric: "Name the example." }],
+    });
+    const answeredAt = await saveQuizAnswer(session.id, 0, { kind: "open", text: "Earlier draft" });
+    await saveQuizAnswer(session.id, 0, { kind: "open", text: "Updated draft" });
+    await expect(saveQuizOpenVerdict(session.id, 0, { answeredAt, text: "Earlier draft" }, { correct: true, feedback: "Good." })).rejects.toThrow("newer answer");
+    const latest = await getQuizSession(session.id);
+    expect(latest?.answers[0]).toMatchObject({ text: "Updated draft", correct: null });
   });
 });

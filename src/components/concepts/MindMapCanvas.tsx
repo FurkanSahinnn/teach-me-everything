@@ -1,301 +1,268 @@
-"use client";
+﻿"use client";
 
-// Canvas-based mind map view. The layout (`runForceLayout`) populates
-// (x, y) once per graph change; the canvas re-renders on every pointer
-// interaction so dragging stays smooth without a per-frame physics loop.
-//
-// Click empty space → clear selection. Click a node → onSelect(id).
-// Wheel → zoom. Drag bg → pan. Drag a node → fix its position.
-
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  buildLayoutGraph,
-  runForceLayout,
-  type LayoutGraph,
-  type LayoutNode,
-} from "@/lib/concepts/layout";
-import type {
-  ConceptEdgeKind,
-  ConceptEdgeRecord,
-  ConceptKind,
-  ConceptRecord,
-} from "@/lib/concepts/types";
+import { Maximize, Minus, Plus } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { useLocalePick } from "@/i18n/IntlProvider";
+import { buildLayoutGraph, runForceLayout } from "@/lib/concepts/layout";
+import type { ConceptEdgeKind, ConceptEdgeRecord, ConceptRecord } from "@/lib/concepts/types";
 import { usePrefs } from "@/stores/prefs";
 
-const NODE_RADIUS = 20;
-const NODE_FILL: Record<ConceptKind, string> = {
-  concept: "#E8E2D6", // paper-3 / accent-soft tones
-  term: "#D9D2C2",
-  person: "#F0C9A6",
-  place: "#C7DBC8",
-  method: "#C8D4E8",
-  event: "#E8C8C8",
-  work: "#D6C8E8",
+const NODE_WIDTH = 176;
+const NODE_HEIGHT = 44;
+const EDGE_DASH: Record<ConceptEdgeKind, number[]> = {
+  "is-a": [],
+  "part-of": [7, 3],
+  related: [2, 5],
+  "depends-on": [7, 3, 2, 3],
 };
 
-type EdgeStyle = {
-  color: string;
-  width: number;
-  dash: number[];
-};
-
-const EDGE_STYLE: Record<ConceptEdgeKind, EdgeStyle> = {
-  "is-a": { color: "#3a3a3a", width: 2, dash: [] },
-  "part-of": { color: "#3a6663", width: 1.5, dash: [] },
-  related: { color: "#9a9a9a", width: 1, dash: [4, 3] },
-  "depends-on": { color: "#6a4a8a", width: 1.5, dash: [1, 3] },
-};
-
+type Viewport = { scale: number; x: number; y: number };
+type Size = { width: number; height: number };
+type Point = { x: number; y: number };
+type Gesture = { id: number; origin: Point; viewport: Viewport; moved: boolean };
 type Props = {
   concepts: ConceptRecord[];
   edges: ConceptEdgeRecord[];
-  selectedId?: string;
+  selectedId: string | null;
+  focus: { id: string } | null;
   onSelect: (id: string | null) => void;
-  width: number;
-  height: number;
 };
 
-type Viewport = { scale: number; tx: number; ty: number };
+function zoomAround(v: Viewport, anchor: Point, factor: number): Viewport {
+  const scale = Math.max(0.08, Math.min(3, v.scale * factor));
+  const ratio = scale / v.scale;
+  return {
+    scale,
+    x: anchor.x - (anchor.x - v.x) * ratio,
+    y: anchor.y - (anchor.y - v.y) * ratio,
+  };
+}
 
-export function MindMapCanvas({
-  concepts,
-  edges,
-  selectedId,
-  onSelect,
-  width,
-  height,
-}: Props) {
+export function MindMapCanvas({ concepts, edges, selectedId, focus, onSelect }: Props) {
+  const pick = useLocalePick();
+  const theme = usePrefs((state) => state.theme);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const graphRef = useRef<LayoutGraph | null>(null);
-  const theme = usePrefs((s) => s.theme);
-  const [viewport, setViewport] = useState<Viewport>({
-    scale: 1,
-    tx: 0,
-    ty: 0,
-  });
-  const draggingRef = useRef<
-    | { kind: "none" }
-    | { kind: "pan"; lastX: number; lastY: number }
-    | { kind: "node"; node: LayoutNode; offsetX: number; offsetY: number }
-  >({ kind: "none" });
+  const gesture = useRef<Gesture | null>(null);
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 });
+  const [viewport, setViewport] = useState<{ focus: Props["focus"]; view: Viewport } | null>(null);
+  const graph = useMemo(() => runForceLayout(buildLayoutGraph(concepts, edges), {
+    width: 900,
+    height: 700,
+    iterations: concepts.length > 200 ? 80 : 175,
+    charge: -1800,
+    linkDistance: 204,
+    nodeSize: { width: NODE_WIDTH + 16, height: NODE_HEIGHT + 14 },
+  }), [concepts, edges]);
+  const byId = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph]);
+  const bounds = useMemo(() => {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const node of graph.nodes) {
+      left = Math.min(left, node.x - NODE_WIDTH / 2);
+      top = Math.min(top, node.y - NODE_HEIGHT / 2);
+      right = Math.max(right, node.x + NODE_WIDTH / 2);
+      bottom = Math.max(bottom, node.y + NODE_HEIGHT / 2);
+    }
+    return graph.nodes.length ? { left, top, right, bottom } : { left: 0, top: 0, right: 1, bottom: 1 };
+  }, [graph]);
+  const fitted = useMemo(() => {
+    const scale = Math.max(0.01, Math.min(1.25,
+      (size.width - 64) / (bounds.right - bounds.left),
+      (size.height - 84) / (bounds.bottom - bounds.top),
+    ));
+    return {
+      scale,
+      x: size.width / 2 - (bounds.right + bounds.left) * scale / 2,
+      y: size.height / 2 - (bounds.bottom + bounds.top) * scale / 2,
+    };
+  }, [bounds, size]);
+  const centered = useMemo(() => {
+    const node = focus ? byId.get(focus.id) : undefined;
+    if (!node) return fitted;
+    const scale = Math.max(0.9, fitted.scale);
+    return {
+      scale,
+      x: size.width / 2 - node.x * scale,
+      y: size.height / 2 - node.y * scale,
+    };
+  }, [focus, byId, fitted, size]);
+  const view = viewport?.focus === focus ? viewport.view : centered;
+  const updateView = useCallback((next: Viewport | ((current: Viewport) => Viewport)) => {
+    setViewport((current) => ({
+      focus,
+      view: typeof next === "function"
+        ? next(current?.focus === focus ? current.view : centered)
+        : next,
+    }));
+  }, [centered, focus]);
+  const related = useMemo(() => {
+    const ids = new Set<string>();
+    for (const edge of graph.links) {
+      if (edge.source === selectedId) ids.add(edge.target);
+      if (edge.target === selectedId) ids.add(edge.source);
+    }
+    return ids;
+  }, [graph, selectedId]);
 
-  const draw = useCallback(() => {
+  useLayoutEffect(() => {
+    const area = canvasRef.current?.parentElement;
+    if (!area) return;
+    function measure(entry: Element) {
+      const rect = entry.getBoundingClientRect();
+      const width = Math.floor(rect.width);
+      const height = Math.floor(rect.height);
+      setSize((prev) => prev.width === width && prev.height === height ? prev : { width, height });
+    }
+    measure(area);
+    const observer = new ResizeObserver(() => measure(area));
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
-    const graph = graphRef.current;
-    if (!canvas || !graph) return;
+    if (!canvas || !size.width || !size.height) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
+    canvas.width = Math.round(size.width * dpr);
+    canvas.height = Math.round(size.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.scale, view.scale);
+    const style = getComputedStyle(document.documentElement);
+    const color = (token: string) => style.getPropertyValue("--color-" + token).trim();
 
-    ctx.save();
-    ctx.translate(viewport.tx, viewport.ty);
-    ctx.scale(viewport.scale, viewport.scale);
-
-    const rootStyles =
-      typeof document !== "undefined"
-        ? getComputedStyle(document.documentElement)
-        : null;
-    const inkColor =
-      rootStyles?.getPropertyValue("--color-ink").trim() || "#E6EDF3";
-    const accentColor =
-      rootStyles?.getPropertyValue("--color-accent").trim() || "#B8601C";
-    const ruleStrongColor =
-      rootStyles?.getPropertyValue("--color-rule-strong").trim() || "#6E7681";
-
-    // Edges first so nodes paint on top.
     for (const link of graph.links) {
-      const a = graph.nodes.find((n) => n.id === link.source);
-      const b = graph.nodes.find((n) => n.id === link.target);
+      const a = byId.get(link.source);
+      const b = byId.get(link.target);
       if (!a || !b) continue;
-      const style = EDGE_STYLE[link.kind];
-      ctx.strokeStyle =
-        link.kind === "is-a" ? ruleStrongColor : style.color;
-      ctx.lineWidth = style.width;
-      ctx.setLineDash(style.dash);
+      const active = a.id === selectedId || b.id === selectedId;
+      ctx.globalAlpha = !selectedId || active ? 1 : 0.24;
+      ctx.strokeStyle = color(active ? "accent" : "rule-strong");
+      ctx.lineWidth = active ? 2.5 : 1.5;
+      ctx.setLineDash(EDGE_DASH[link.kind]);
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
     }
-    ctx.setLineDash([]);
 
-    // Nodes.
-    ctx.font =
-      "500 12.5px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    for (const node of graph.nodes) {
-      const isSelected = node.id === selectedId;
-      ctx.fillStyle = NODE_FILL[node.kind] ?? NODE_FILL.concept;
-      ctx.strokeStyle = isSelected ? accentColor : ruleStrongColor;
-      ctx.lineWidth = isSelected ? 3 : 1.5;
+    ctx.setLineDash([]);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.font = "600 13px " + style.getPropertyValue("--font-sans").trim();
+    const nodes = selectedId
+      ? [...graph.nodes.filter((node) => node.id !== selectedId), ...graph.nodes.filter((node) => node.id === selectedId)]
+      : graph.nodes;
+    for (const node of nodes) {
+      const active = node.id === selectedId;
+      ctx.globalAlpha = !selectedId || active || related.has(node.id) ? 1 : 0.47;
+      ctx.fillStyle = color(active ? "accent-wash" : "paper-2");
+      ctx.strokeStyle = color(active ? "accent" : "rule-strong");
+      ctx.lineWidth = active ? 2 : 1;
       ctx.beginPath();
-      ctx.arc(node.x, node.y, NODE_RADIUS, 0, Math.PI * 2);
+      ctx.roundRect(node.x - NODE_WIDTH / 2, node.y - NODE_HEIGHT / 2, NODE_WIDTH, NODE_HEIGHT, 11);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = inkColor;
-      const truncated =
-        node.label.length > 24 ? node.label.slice(0, 23) + "…" : node.label;
-      ctx.fillText(truncated, node.x, node.y + NODE_RADIUS + 6);
+      ctx.fillStyle = color(active || node.kind === "concept" ? "accent" : "ink-3");
+      ctx.beginPath();
+      ctx.arc(node.x - NODE_WIDTH / 2 + 15, node.y, 3.5, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillStyle = color(active ? "accent-ink" : "ink");
+      let label = node.label;
+      while (label.length > 1 && ctx.measureText(label).width > NODE_WIDTH - 39) {
+        label = label.endsWith("…") ? label.slice(0, -2) + "…" : label.slice(0, -1) + "…";
+      }
+      ctx.fillText(label, node.x - NODE_WIDTH / 2 + 26, node.y, NODE_WIDTH - 35);
     }
-
-    ctx.restore();
-  }, [viewport, width, height, selectedId]);
-
-  // Re-layout whenever the source set changes. The seed is keyed on the id
-  // list so adding/removing concepts doesn't shuffle existing positions
-  // randomly between sessions.
-  useEffect(() => {
-    const seed = hashIds(concepts.map((c) => c.id));
-    const built = buildLayoutGraph(concepts, edges);
-    graphRef.current = runForceLayout(built, {
-      width,
-      height,
-      iterations: 250,
-      seed,
-    });
-    draw();
-  }, [concepts, edges, width, height, draw]);
+    ctx.globalAlpha = 1;
+  }, [byId, graph, related, selectedId, size, theme, view]);
 
   useEffect(() => {
-    draw();
-  }, [draw, theme]);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const box = canvas.getBoundingClientRect();
+      const point = { x: event.clientX - box.left, y: event.clientY - box.top };
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? box.height : 1);
+      updateView((current) => zoomAround(current, point, Math.exp(-delta * 0.0015)));
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, [updateView]);
 
-  const screenToWorld = useCallback(
-    (sx: number, sy: number): { x: number; y: number } => {
-      return {
-        x: (sx - viewport.tx) / viewport.scale,
-        y: (sy - viewport.ty) / viewport.scale,
-      };
-    },
-    [viewport],
-  );
-
-  const hitNode = useCallback(
-    (sx: number, sy: number): LayoutNode | null => {
-      const graph = graphRef.current;
-      if (!graph) return null;
-      const w = screenToWorld(sx, sy);
-      // Reverse iterate so newer/upper nodes win when overlapping.
-      for (let i = graph.nodes.length - 1; i >= 0; i -= 1) {
-        const n = graph.nodes[i];
-        if (!n) continue;
-        const dx = n.x - w.x;
-        const dy = n.y - w.y;
-        if (dx * dx + dy * dy <= NODE_RADIUS * NODE_RADIUS) return n;
-      }
-      return null;
-    },
-    [screenToWorld],
-  );
-
-  function localXY(e: React.PointerEvent<HTMLCanvasElement>): {
-    sx: number;
-    sy: number;
-  } {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
-  }
-
-  function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>): void {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const { sx, sy } = localXY(e);
-    const node = hitNode(sx, sy);
-    if (node) {
-      const w = screenToWorld(sx, sy);
-      draggingRef.current = {
-        kind: "node",
-        node,
-        offsetX: node.x - w.x,
-        offsetY: node.y - w.y,
-      };
-      node.fixed = true;
-    } else {
-      draggingRef.current = { kind: "pan", lastX: sx, lastY: sy };
-    }
-  }
-
-  function onPointerMove(e: React.PointerEvent<HTMLCanvasElement>): void {
-    const drag = draggingRef.current;
-    if (drag.kind === "none") return;
-    const { sx, sy } = localXY(e);
-    if (drag.kind === "pan") {
-      setViewport((v) => ({
-        ...v,
-        tx: v.tx + (sx - drag.lastX),
-        ty: v.ty + (sy - drag.lastY),
-      }));
-      draggingRef.current = { kind: "pan", lastX: sx, lastY: sy };
-    } else if (drag.kind === "node") {
-      const w = screenToWorld(sx, sy);
-      drag.node.x = w.x + drag.offsetX;
-      drag.node.y = w.y + drag.offsetY;
-      draw();
-    }
-  }
-
-  function onPointerUp(e: React.PointerEvent<HTMLCanvasElement>): void {
-    const drag = draggingRef.current;
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    if (drag.kind === "node") {
-      // A short tap (no movement) counts as click → select; longer drags
-      // already moved the node so we don't fire onSelect to avoid hiding the
-      // inspector while the user reorganises the layout.
-      const { sx, sy } = localXY(e);
-      const hit = hitNode(sx, sy);
-      if (hit && hit.id === drag.node.id) {
-        onSelect(drag.node.id);
-      }
-    } else if (drag.kind === "pan") {
-      // Tap on empty bg with no actual pan → deselect.
-      const { sx, sy } = localXY(e);
-      if (Math.abs(sx - drag.lastX) < 2 && Math.abs(sy - drag.lastY) < 2) {
-        onSelect(null);
-      }
-    }
-    draggingRef.current = { kind: "none" };
-  }
-
-  function onWheel(e: React.WheelEvent<HTMLCanvasElement>): void {
-    e.preventDefault();
-    const { sx, sy } = localXY(
-      e as unknown as React.PointerEvent<HTMLCanvasElement>,
-    );
-    const factor = Math.exp(-e.deltaY * 0.001);
-    const nextScale = Math.max(0.3, Math.min(3, viewport.scale * factor));
-    // Keep the zoom centred on the cursor.
-    const wx = (sx - viewport.tx) / viewport.scale;
-    const wy = (sy - viewport.ty) / viewport.scale;
-    setViewport({
-      scale: nextScale,
-      tx: sx - wx * nextScale,
-      ty: sy - wy * nextScale,
-    });
+  function zoom(factor: number) {
+    updateView((current) => zoomAround(current, { x: size.width / 2, y: size.height / 2 }, factor));
   }
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ width, height, touchAction: "none" }}
-      className="block cursor-grab"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onWheel={onWheel}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        aria-label={pick("Kavram haritası", "Concept map")}
+        tabIndex={0}
+        className="block h-full w-full touch-none cursor-grab focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent active:cursor-grabbing"
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          gesture.current = {
+            id: event.pointerId,
+            origin: { x: event.clientX, y: event.clientY },
+            viewport: view,
+            moved: false,
+          };
+        }}
+        onPointerMove={(event) => {
+          const current = gesture.current;
+          if (!current || event.pointerId !== current.id) return;
+          const x = event.clientX - current.origin.x;
+          const y = event.clientY - current.origin.y;
+          if (!current.moved && Math.hypot(x, y) < 4) return;
+          current.moved = true;
+          updateView({ ...current.viewport, x: current.viewport.x + x, y: current.viewport.y + y });
+        }}
+        onPointerUp={(event) => {
+          const current = gesture.current;
+          if (!current || event.pointerId !== current.id) return;
+          gesture.current = null;
+          if (current.moved) return;
+          const box = event.currentTarget.getBoundingClientRect();
+          const x = (event.clientX - box.left - view.x) / view.scale;
+          const y = (event.clientY - box.top - view.y) / view.scale;
+          const node = graph.nodes.findLast((node) =>
+            Math.abs(node.x - x) <= NODE_WIDTH / 2 && Math.abs(node.y - y) <= NODE_HEIGHT / 2,
+          );
+          onSelect(node?.id ?? null);
+        }}
+        onLostPointerCapture={() => { gesture.current = null; }}
+        onKeyDown={(event) => {
+          const directions: Record<string, Point> = {
+            ArrowLeft: { x: 36, y: 0 }, ArrowRight: { x: -36, y: 0 },
+            ArrowUp: { x: 0, y: 36 }, ArrowDown: { x: 0, y: -36 },
+          };
+          const delta = directions[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          updateView((current) => ({ ...current, x: current.x + delta.x, y: current.y + delta.y }));
+        }}
+      />
+      <div className="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-xl border border-rule bg-paper p-1.5 shadow-[var(--shadow-medium)]">
+        <Button size="icon-sm" variant="ghost" className="size-8 shadow-none" onClick={() => zoom(1 / 1.2)} aria-label={pick("Uzaklaştır", "Zoom out")}>
+          <Minus className="size-4" aria-hidden />
+        </Button>
+        <span className="min-w-9 text-center text-xs text-ink-3 tabular-nums">{Math.round(view.scale * 100)}%</span>
+        <Button size="icon-sm" variant="ghost" className="size-8 shadow-none" onClick={() => zoom(1.2)} aria-label={pick("Yakınlaştır", "Zoom in")}>
+          <Plus className="size-4" aria-hidden />
+        </Button>
+        <Button size="icon-sm" variant="ghost" className="size-8 shadow-none" onClick={() => updateView(fitted)} aria-label={pick("Haritayı sığdır", "Fit map")}>
+          <Maximize className="size-3.5" aria-hidden />
+        </Button>
+      </div>
+    </>
   );
-}
-
-function hashIds(ids: string[]): number {
-  let h = 2166136261;
-  const joined = ids.join("|");
-  for (let i = 0; i < joined.length; i += 1) {
-    h ^= joined.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
 }

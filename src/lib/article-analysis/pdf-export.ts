@@ -252,6 +252,12 @@ function section(title: string, inner: string): string {
 }
 
 function buildBody(record: ArticleAnalysisRecord, exportedAt: number): string {
+  const t = L[record.targetLang] ?? L.en;
+  const reason = record.fallbackReason ?? record.errorMessage;
+  const draft =
+    record.status !== "ready"
+      ? `<div class="draft">${escapeHtml(t.draftNote)}${reason ? ` (${escapeHtml(reason)})` : ""}</div>`
+      : "";
   if (record.brief) {
     const brief = record.brief;
     const cite = (block: typeof brief.thesis): string => (block.citations ?? [])
@@ -268,12 +274,12 @@ function buildBody(record: ArticleAnalysisRecord, exportedAt: number): string {
     return [
       `<h1>${escapeHtml(record.title)}</h1>`,
       `<p class="meta">${escapeHtml(brief.paperType)} · ${new Date(exportedAt).toLocaleDateString(record.targetLang)}</p>`,
+      draft,
       `<p class="lede">${escapeHtml(brief.thesis.text)}${cite(brief.thesis)}</p>`,
       rendered,
       `<p class="quote">${record.targetLang === "tr" ? "Kaynak eşleşmesi yorumu tek başına doğrulamaz." : "A source match does not by itself validate an interpretation."}</p>`,
     ].join("");
   }
-  const t = L[record.targetLang] ?? L.en;
   const p = record.payload;
   if (!p) return "";
 
@@ -285,11 +291,6 @@ function buildBody(record: ArticleAnalysisRecord, exportedAt: number): string {
     `<span><b>${t.exported}:</b> ${escapeHtml(exportedStr)}</span>` +
     `<span><b>${t.models}:</b> ${escapeHtml(record.modelSnapshot.extract)} · ${escapeHtml(record.modelSnapshot.synthesize)} · ${escapeHtml(record.modelSnapshot.critique)}</span>` +
     `</div>`;
-
-  const draft =
-    record.status === "draft"
-      ? `<div class="draft">${escapeHtml(t.draftNote)}${record.fallbackReason ? ` (${escapeHtml(record.fallbackReason)})` : ""}</div>`
-      : "";
 
   const glance = `<dl class="glance">${[
     [t.category, p.ataGlance.paperType],
@@ -468,13 +469,13 @@ async function renderHtmlToPdf(html: string, filename: string): Promise<void> {
 
 /**
  * Render a ready/draft analysis to an A4 PDF and trigger a browser download.
- * Throws if the analysis has no payload yet (still generating / errored).
+ * Throws if the analysis has no content to export.
  */
 export async function exportAnalysisAsPdf(
   record: ArticleAnalysisRecord,
   options: { theme?: PdfTheme; exportedAt?: number } = {},
 ): Promise<void> {
-  if (!record.payload) {
+  if (!record.payload && !record.brief) {
     throw new Error("analysis_not_ready");
   }
   const html = analysisToHtml(record, options);

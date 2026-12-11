@@ -126,3 +126,46 @@ export async function replaceWorkspaceGraph(
     },
   );
 }
+
+/** Add evidence from one source while preserving unrelated concepts and paths. */
+export async function mergeWorkspaceGraph(
+  workspaceId: string,
+  concepts: ConceptRecord[],
+  edges: ConceptEdgeRecord[],
+): Promise<{ concepts: ConceptRecord[]; edges: ConceptEdgeRecord[] }> {
+  return db.transaction("rw", [db.concepts, db.conceptEdges], async () => {
+    const currentConcepts = await listConceptsByWorkspace(workspaceId);
+    const byLabel = new Map(currentConcepts.map((concept) => [concept.labelNorm, concept]));
+    const incomingToStored = new Map<string, string>();
+    const mergedConcepts = concepts.map((concept) => {
+      const current = byLabel.get(concept.labelNorm);
+      const merged = current ? {
+        ...concept,
+        ...current,
+        kind: current.kind === "concept" ? concept.kind : current.kind,
+        sourceIds: [...new Set([...current.sourceIds, ...concept.sourceIds])],
+        chunkRefs: [...new Set([...current.chunkRefs, ...concept.chunkRefs])],
+        updatedAt: concept.updatedAt,
+      } : concept;
+      incomingToStored.set(concept.id, merged.id);
+      return merged;
+    });
+    const key = (edge: ConceptEdgeRecord) => JSON.stringify([edge.fromId, edge.toId, edge.kind]);
+    const currentEdges = await listEdgesByWorkspace(workspaceId);
+    const byEndpoints = new Map(currentEdges.map((edge) => [key(edge), edge]));
+    const mergedEdges = edges.flatMap((edge) => {
+      const fromId = incomingToStored.get(edge.fromId);
+      const toId = incomingToStored.get(edge.toId);
+      if (!fromId || !toId || fromId === toId) return [];
+      const mapped = { ...edge, fromId, toId };
+      const current = byEndpoints.get(key(mapped));
+      return [current ? {
+        ...current,
+        evidenceChunkIds: [...new Set([...current.evidenceChunkIds, ...mapped.evidenceChunkIds])],
+      } : mapped];
+    });
+    await db.concepts.bulkPut(mergedConcepts);
+    await db.conceptEdges.bulkPut(mergedEdges);
+    return { concepts: mergedConcepts, edges: mergedEdges };
+  });
+}

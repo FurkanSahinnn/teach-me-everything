@@ -7,16 +7,16 @@
 //     ├─ "youtube" → fetchYoutubeTranscript(videoId)
 //     ├─ "arxiv"   → fetchArxiv(arxivId)
 //     └─ "web"     → getResearchProvider(prefs).fetchContent(url)
-//   → createSource({ workspaceId, type, title, url, ingestStatus: "parsing" })
 //   → chunkPages([{ page: 1, text: markdown }])
-//   → bulkAddChunks(chunks)
-//   → setIngestStatus("ready")
+//   → persist the source and its chunks together
 
-import { bulkAddChunks } from "@/lib/db/chunks";
+import { bulkAddChunks, deleteChunksBySource } from "@/lib/db/chunks";
+import { db } from "@/lib/db/schema";
 import {
   createSource,
-  findSourceByUrl,
+  listSources,
   setIngestStatus,
+  updateSource,
 } from "@/lib/db/sources";
 import type { SourceRecord, SourceType } from "@/lib/db/types";
 import { chunkPages } from "@/lib/ingest/chunker";
@@ -24,7 +24,7 @@ import { fetchArxiv } from "./arxiv-fetch";
 import { fetchDoi } from "./doi-fetch";
 import { getResearchProvider } from "./providers/registry";
 import { ResearchError, type ResearchProviderId, type ResearchResult } from "./providers/types";
-import { classifyUrl, type ClassifiedUrl } from "./url-classifier";
+import { classifyUrl, researchUrlKey, type ClassifiedUrl } from "./url-classifier";
 import { fetchYoutubeTranscript } from "./youtube-fetch";
 
 export type ResearchIngestInput = {
@@ -55,6 +55,18 @@ export type ResearchFetchOutput = {
   sourceType: SourceType;
   displayUrl: string;
 };
+
+async function findImportedSource(workspaceId: string, urls: string[]): Promise<SourceRecord | undefined> {
+  const keys = new Set(urls.map(researchUrlKey).filter(Boolean));
+  const matches = (await listSources(workspaceId)).filter((source) =>
+    [source.url, source.meta?.importedFromUrl].some((url) => typeof url === "string" && keys.has(researchUrlKey(url))),
+  );
+  return matches.find((source) => source.ingestStatus === "ready") ?? matches[0];
+}
+
+function existingImport(source: SourceRecord): ResearchIngestOutput {
+  return { source, chunkCount: 0, byteSize: source.byteSize ?? 0 };
+}
 
 /**
  * Fetch step on its own, so re-chunking an existing URL source can re-pull the
@@ -100,6 +112,7 @@ export async function fetchResearchContent(
 export async function ingestResearchUrl(
   input: ResearchIngestInput,
 ): Promise<ResearchIngestOutput> {
+  input.signal?.throwIfAborted();
   const classified = classifyUrl(input.rawInput);
   if (classified.kind === "invalid") {
     throw new ResearchError(
@@ -109,24 +122,9 @@ export async function ingestResearchUrl(
     );
   }
 
-  // Idempotency: if the workspace already has a source pointing at this
-  // URL, short-circuit and return the existing record. Stops "Add as
-  // sources" double-clicks from creating duplicate rows. We match on the
-  // raw user input — callers like SearchSourcesModal feed the same URL
-  // string verbatim on every retry, so an exact match is enough. Edge
-  // cases (canonical-URL drift, trailing slashes) fall through to
-  // contentHash-based dedupe inside the provider layer.
-  const existing = await findSourceByUrl(input.workspaceId, input.rawInput);
-  if (existing) {
-    return {
-      source: existing,
-      // The existing record already has its chunks persisted; callers
-      // that need the count can re-query. We return 0 here rather than
-      // a stale guess so it's clear no new chunks were added.
-      chunkCount: 0,
-      byteSize: existing.byteSize ?? 0,
-    };
-  }
+  const existing = await findImportedSource(input.workspaceId, [input.rawInput]);
+  input.signal?.throwIfAborted();
+  if (existing?.ingestStatus === "ready") return existingImport(existing);
 
   // Step 1: fetch content from the right channel.
   const fetchOptions: ResearchFetchOptions = {};
@@ -138,52 +136,30 @@ export async function ingestResearchUrl(
     fetchOptions,
   );
 
-  // Idempotency, second pass: the early check matched the RAW user input, but
-  // the row we are about to create stores `url: displayUrl` (the resolved
-  // canonical). Re-adding `youtu.be/X` after `youtube.com/watch?v=X` (or a
-  // url with tracking params) would slip past the raw-input check and create
-  // a duplicate. Match on what actually gets persisted before inserting.
-  const existingCanonical = await findSourceByUrl(input.workspaceId, displayUrl);
-  if (existingCanonical) {
-    return {
-      source: existingCanonical,
-      chunkCount: 0,
-      byteSize: existingCanonical.byteSize ?? 0,
-    };
+  input.signal?.throwIfAborted();
+  const chunked = chunkPages({ pages: [{ page: 1, text: result.markdown }], format: "markdown" });
+  if (chunked.length === 0) {
+    throw new ResearchError(422, "empty_chunks", "Content extracted but produced no chunks");
   }
 
-  // Step 2: create the SourceRecord up front so the UI can show "parsing".
-  const sourceInput: Parameters<typeof createSource>[0] = {
-    workspaceId: input.workspaceId,
-    type: sourceType,
-    title: result.title,
-    url: displayUrl,
-    byteSize: result.byteSize,
-    ingestStatus: "parsing",
-    meta: {
-      ...(result.meta ?? {}),
-      researchProvider: result.providerId,
-    },
-  };
-  if (result.author !== undefined) sourceInput.author = result.author;
-  const source = await createSource(sourceInput);
-
-  // Step 3: chunk + persist. The chunker is page-oriented (built for PDFs),
-  // so we feed the whole markdown as a single "page 1". Markdown headings
-  // still get picked up by the heading-pattern detector inside chunkPages.
-  try {
-    const chunked = chunkPages({
-      pages: [{ page: 1, text: result.markdown }],
-      format: "markdown",
+  // Check canonical and input URLs inside the write transaction. Multiple
+  // import entry points can fetch the same URL at once.
+  return db.transaction("rw", [db.sources, db.chunks], async () => {
+    const previous = await findImportedSource(input.workspaceId, [input.rawInput, displayUrl]);
+    input.signal?.throwIfAborted();
+    if (previous?.ingestStatus === "ready") return existingImport(previous);
+    const content = {
+      url: displayUrl,
+      byteSize: result.byteSize,
+      meta: { ...previous?.meta, ...result.meta, researchProvider: result.providerId, importedFromUrl: input.rawInput.trim() },
+      ...(result.author !== undefined ? { author: result.author } : {}),
+    };
+    const source = previous ?? await createSource({
+      ...content, workspaceId: input.workspaceId, type: sourceType, title: result.title,
     });
-    if (chunked.length === 0) {
-      // Chunker returning nothing means the body collapsed to whitespace —
-      // treat as upstream error so the UI shows a real message.
-      throw new ResearchError(
-        422,
-        "empty_chunks",
-        "Content extracted but produced no chunks",
-      );
+    if (previous) {
+      await updateSource(source.id, { ...content, embeddingStatus: "missing" });
+      await deleteChunksBySource(source.id);
     }
     const records = chunked.map((c) => ({
       sourceId: source.id,
@@ -198,13 +174,9 @@ export async function ingestResearchUrl(
     await bulkAddChunks(records);
     await setIngestStatus(source.id, "ready");
     return {
-      source: { ...source, ingestStatus: "ready" },
+      source: { ...source, ...content, ingestStatus: "ready", errorMessage: undefined },
       chunkCount: chunked.length,
       byteSize: result.byteSize,
     };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    await setIngestStatus(source.id, "error", msg);
-    throw err;
-  }
+  });
 }

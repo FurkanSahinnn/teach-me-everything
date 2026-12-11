@@ -21,7 +21,7 @@ import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
 import { listChunksBySource } from "@/lib/db/chunks";
-import { replaceWorkspaceGraph } from "@/lib/db/concepts";
+import { mergeWorkspaceGraph, replaceWorkspaceGraph } from "@/lib/db/concepts";
 import type {
   ConceptEdgeRecord,
   ConceptRecord,
@@ -327,8 +327,8 @@ async function streamOneBatch(
 
 /**
  * Run concept extraction for a workspace (or a single source within it),
- * dedupe + merge across batches, and atomically replace the workspace's
- * graph. Throws when no chunks or no usable concepts came back.
+ * Dedupe across batches and commit the graph atomically. A single-source
+ * extraction adds its evidence to the existing workspace graph.
  */
 export async function extractConcepts(
   args: ExtractConceptsArgs,
@@ -368,23 +368,12 @@ export async function extractConcepts(
   let edges: RawEdge[] = [];
   const aggUsage: Usage = {};
   let modelId = args.modelId;
-  // Track chunkRef → (sourceId, canonical id). Two maps because the model
-  // emits both `#N` index references and (rarely) raw chunk ids; the
-  // persistence layer wants real chunk ids so the inspector's bulkGet
-  // resolves backlinks. `chunkRefToId` maps either form to the canonical id.
-  const chunkRefToSource = new Map<string, string>();
-  const chunkRefToId = new Map<string, string>();
+  const chunkSourceById = new Map<string, string>();
   for (let i = 0; i < batches.length; i += 1) {
     const b = batches[i];
     if (!b) continue;
     if (args.signal?.aborted) {
       throw new ConceptExtractError("aborted", "Extraction aborted");
-    }
-    for (const c of b.chunks) {
-      chunkRefToSource.set(`#${c.index}`, b.source.id);
-      chunkRefToSource.set(c.id, b.source.id);
-      chunkRefToId.set(`#${c.index}`, c.id);
-      chunkRefToId.set(c.id, c.id);
     }
     const out = await streamOneBatch({
       apiKey: args.apiKey,
@@ -399,8 +388,27 @@ export async function extractConcepts(
       ...(args.maxConcepts !== undefined ? { maxConcepts: args.maxConcepts } : {}),
       ...(args.signal ? { signal: args.signal } : {}),
     });
-    concepts = concepts.concat(out.concepts);
-    edges = edges.concat(out.edges);
+    // Ranges such as #0 recur in every source. Resolve them while the source
+    // and exact set of prompt chunks are still known, before deduping.
+    const refs = new Map<string, string>();
+    for (const chunk of b.chunks) {
+      refs.set(`#${chunk.index}`, chunk.id);
+      refs.set(chunk.id, chunk.id);
+      chunkSourceById.set(chunk.id, b.source.id);
+    }
+    const canonical = (values: string[]) =>
+      values.flatMap((value) => {
+        const id = refs.get(value);
+        return id ? [id] : [];
+      });
+    concepts = concepts.concat(out.concepts.map((concept) => ({
+      ...concept,
+      chunkRefs: canonical(concept.chunkRefs),
+    })));
+    edges = edges.concat(out.edges.map((edge) => ({
+      ...edge,
+      evidence: canonical(edge.evidence ?? []),
+    })));
     aggUsage.input_tokens =
       (aggUsage.input_tokens ?? 0) + (out.usage.input_tokens ?? 0);
     aggUsage.output_tokens =
@@ -470,26 +478,11 @@ export async function extractConcepts(
   const translateTo = args.translateTo ?? null;
 
   const now = Date.now();
-  // Resolve raw `#N` refs to canonical chunk ids so the inspector's bulkGet
-  // returns real ChunkRecords. Refs we can't resolve (model hallucinated a
-  // chunk index) are dropped silently — better than persisting dead links.
-  const canonicalize = (refs: string[]): string[] => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const ref of refs) {
-      const id = chunkRefToId.get(ref);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      out.push(id);
-    }
-    return out;
-  };
   const conceptRecords: ConceptRecord[] = deduped.map((c) => {
-    const canonRefs = canonicalize(c.chunkRefs);
     const sourceIds = Array.from(
       new Set(
-        canonRefs
-          .map((id) => chunkRefToSource.get(id))
+        c.chunkRefs
+          .map((id) => chunkSourceById.get(id))
           .filter((s): s is string => Boolean(s)),
       ),
     );
@@ -521,7 +514,7 @@ export async function extractConcepts(
       labelNorm: c.labelNorm,
       kind: c.kind,
       sourceIds,
-      chunkRefs: canonRefs,
+      chunkRefs: c.chunkRefs,
       ...(labelPair.en ? { labelEn: labelPair.en } : {}),
       createdAt: now,
       updatedAt: now,
@@ -540,15 +533,20 @@ export async function extractConcepts(
     fromId: e.fromId,
     toId: e.toId,
     kind: e.kind,
-    evidenceChunkIds: canonicalize(e.evidenceChunkIds),
+    evidenceChunkIds: e.evidenceChunkIds,
     createdAt: now,
   }));
 
-  await replaceWorkspaceGraph(args.workspaceId, conceptRecords, edgeRecords);
+  if (args.signal?.aborted) {
+    throw new ConceptExtractError("aborted", "Extraction aborted");
+  }
+  const persisted = args.sourceId
+    ? await mergeWorkspaceGraph(args.workspaceId, conceptRecords, edgeRecords)
+    : { concepts: conceptRecords, edges: edgeRecords };
+  if (!args.sourceId) await replaceWorkspaceGraph(args.workspaceId, conceptRecords, edgeRecords);
 
   return {
-    concepts: conceptRecords,
-    edges: edgeRecords,
+    ...persisted,
     usage: aggUsage,
     estimatedCostUsd: estimateConceptExtractCost(modelId, aggUsage),
     model: modelId,

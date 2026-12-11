@@ -14,8 +14,7 @@ import { parsePdf, type ParseHandle, type ParsePhase } from "@/lib/ingest/pdf";
 // reads chunks via listChunksBySource (not RAG/topKChunks), so vectors aren't
 // needed to analyze. The source is left embeddingStatus:"missing" so the user
 // can still embed it later (Settings → Embedding) to enable reader/chat RAG.
-// Constraining the entry point to a user-dropped PDF avoids the "analyze a
-// non-article source" footgun of picking from the mixed Sources list.
+// The modal handles already processed papers through its saved-source picker.
 
 export type IngestPdfProgress = {
   phase: ParsePhase;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addSubnodes,
   countRoadmapProgress,
@@ -129,6 +129,46 @@ describe("roadmaps repo — header CRUD", () => {
 });
 
 describe("roadmaps repo — graph body", () => {
+  it("rolls back a newly created roadmap when saving its initial graph fails", async () => {
+    const ws = await seedWorkspace();
+    const saveNodes = vi.spyOn(db.roadmapNodes, "bulkAdd").mockRejectedValueOnce(new Error("Write failed"));
+    try {
+      await expect(createRoadmap({
+        workspaceId: ws.id,
+        title: "T",
+        topic: "T",
+        timeframe: "weekly",
+        level: "intermediate",
+        usedSources: false,
+        model: "m",
+      }, {
+        nodes: [{ tempId: "n1", parentId: null, depth: 0, title: "n1", description: "" }],
+        edges: [],
+      })).rejects.toThrow("Write failed");
+      expect(await listRoadmapsByWorkspace(ws.id)).toEqual([]);
+    } finally {
+      saveNodes.mockRestore();
+    }
+  });
+
+  it("rejects an expansion whose parent was deleted during generation", async () => {
+    const ws = await seedWorkspace();
+    const roadmap = await createRoadmap({
+      workspaceId: ws.id,
+      title: "T",
+      topic: "T",
+      timeframe: "weekly",
+      level: "intermediate",
+      usedSources: false,
+      model: "m",
+    });
+    await expect(addSubnodes(roadmap.id, "deleted", 1, [
+      { tempId: "c1", parentId: "deleted", depth: 1, title: "c1", description: "" },
+    ], [])).rejects.toThrow("parent step is unavailable");
+    expect(await listRoadmapNodes(roadmap.id)).toEqual([]);
+    expect(await listRoadmapEdges(roadmap.id)).toEqual([]);
+  });
+
   it("replaceRoadmapGraph wipes any existing graph and re-seeds", async () => {
     const ws = await seedWorkspace();
     const rmp = await createRoadmap({

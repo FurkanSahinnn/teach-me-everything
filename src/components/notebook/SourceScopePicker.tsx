@@ -3,7 +3,7 @@
 /**
  * Workspace Chat — source-scope picker.
  *
- * A chip-styled dropdown that sits next to the "Sources" context chip and lets
+ * A disclosure under the "Sources" toggle that lets
  * the user narrow cross-source retrieval to a SUBSET of the workspace's sources
  * instead of always searching all of them.
  *
@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
 
@@ -71,6 +71,8 @@ export function SourceScopePicker({
   const pick = useLocalePick();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
 
   // Collapse the popover if the turn starts while it's open.
   if (disabled && open) setOpen(false);
@@ -84,17 +86,9 @@ export function SourceScopePicker({
       }
       setOpen(false);
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    }
     document.addEventListener("mousedown", onDocPointer);
-    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDocPointer);
-      document.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
 
@@ -132,27 +126,38 @@ export function SourceScopePicker({
     : t("source_scope_count", { selected: selectedCount, total: sources.length });
 
   return (
-    <div ref={rootRef} className="relative">
+    <div
+      ref={rootRef}
+      className="mt-0.5 ml-5 border-l border-rule pl-2"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.stopPropagation();
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
         aria-label={t("source_scope_trigger_aria")}
         title={t("source_scope_hint")}
         data-testid="workspace-source-scope-trigger"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-[0.06em] transition-colors",
+          "flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
           isAll
-            ? "border-rule text-ink-4 hover:border-ink-3 hover:text-ink-3"
-            : "border-accent bg-accent-wash text-accent-ink",
-          open && "border-ink-3 text-ink-3",
-          "disabled:cursor-not-allowed disabled:opacity-50",
+            ? "text-ink-3 hover:bg-paper-2 hover:text-ink"
+            : "font-semibold text-accent-ink hover:bg-accent-wash",
+          "disabled:cursor-not-allowed disabled:opacity-60",
         )}
       >
         <ListFilter className="h-3 w-3" aria-hidden />
-        <span>{triggerLabel}</span>
+        <span className="flex-1">{triggerLabel}</span>
         <ChevronDown
           className={cn("h-3 w-3 transition-transform", open && "rotate-180")}
           aria-hidden
@@ -161,23 +166,28 @@ export function SourceScopePicker({
 
       {open ? (
         <div
+          id={listId}
           role="listbox"
           aria-multiselectable
           aria-label={t("source_scope_title")}
           data-testid="workspace-source-scope-menu"
-          className="absolute left-0 top-[calc(100%+6px)] z-[120] w-[280px] max-w-[80vw] rounded-[10px] border border-rule bg-paper p-1.5 shadow-[var(--shadow-medium)]"
+          className="my-1 rounded-lg border border-rule bg-paper-2 p-1"
+          onKeyDown={(e) => {
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+            const options = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+            const index = options.indexOf(e.target as HTMLButtonElement);
+            const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[e.key] ?? 0;
+            e.preventDefault();
+            options[Math.min(Math.max(0, next), options.length - 1)]?.focus();
+          }}
         >
-          <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-ink-4">
-            {t("source_scope_title")}
-          </div>
-
           <button
             type="button"
             role="option"
             aria-selected={isAll}
             onClick={() => onChange([])}
             className={cn(
-              "flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-paper-2",
+              "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-paper-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
               isAll ? "text-accent-ink" : "text-ink",
             )}
           >
@@ -194,7 +204,7 @@ export function SourceScopePicker({
 
           <div className="my-1 h-px bg-rule" />
 
-          <div className="max-h-[260px] space-y-0.5 overflow-y-auto">
+          <div className="max-h-44 space-y-0.5 overflow-y-auto">
             {sources.map((s) => {
               const Icon = iconFor(s.type);
               const checked = isAll || selectedSet.has(s.id);
@@ -208,7 +218,7 @@ export function SourceScopePicker({
                   onClick={() => toggle(s.id)}
                   title={title}
                   data-testid="workspace-source-scope-option"
-                  className="flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12.5px] text-ink transition-colors hover:bg-paper-2"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] text-ink transition-colors hover:bg-paper-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
                 >
                   <span
                     className={cn(

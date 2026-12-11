@@ -1,18 +1,15 @@
 "use client";
 
 import { Check, Loader2, Sparkles, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { ContentLangMode } from "@/lib/ai/content-language";
 import type { FlashcardGenCard } from "@/lib/ai/prompts/flashcard-gen";
-import {
-  createDeck,
-  createFlashcard,
-  listDecksByWorkspace,
-} from "@/lib/db/flashcards";
+import { saveGeneratedFlashcards, type FlashcardInput } from "@/lib/db/flashcards";
+import { useDecks } from "@/lib/db/hooks";
 
 type Provenance = {
   kind: "chat" | "batch";
@@ -44,7 +41,7 @@ type Editable = FlashcardGenCard & { id: string; selected: boolean };
 
 const DEFAULT_DECK_NAME_TR = "AI önerileri";
 const DEFAULT_DECK_NAME_EN = "AI suggestions";
-const DEFAULT_DECK_COLOR = "#B8601C"; // amber-ish, distinct from manual decks
+const DEFAULT_DECK_COLOR = "var(--color-accent)";
 
 export function FlashcardProposalModal({
   open,
@@ -59,7 +56,10 @@ export function FlashcardProposalModal({
 }: FlashcardProposalModalProps) {
   const pick = useLocalePick();
   const { toast } = useToast();
+  const decks = useDecks(workspaceId);
+  const targetId = useId();
   const [editable, setEditable] = useState<Editable[]>([]);
+  const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
 
   // Reset draft state every time the modal opens with a new proposal set.
@@ -70,10 +70,14 @@ export function FlashcardProposalModal({
       id: `proposal-${i}`,
       selected: true,
     }));
-    queueMicrotask(() => setEditable(nextEditable));
+    queueMicrotask(() => {
+      setEditable(nextEditable);
+      setTarget("");
+    });
   }, [open, cards]);
 
-  const selectedCount = editable.filter((e) => e.selected).length;
+  const selectedCards = editable.filter((card) => card.selected && card.question.trim() && card.answer.trim());
+  const selectedCount = selectedCards.length;
 
   const updateCard = (id: string, patch: Partial<Editable>): void => {
     setEditable((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
@@ -88,35 +92,14 @@ export function FlashcardProposalModal({
     setSaving(true);
     try {
       const isBilingual = langMode === "both";
-      const decks = await listDecksByWorkspace(workspaceId);
-      let targetDeckId = decks[0]?.id;
-      if (!targetDeckId) {
-        const deck = await createDeck({
-          workspaceId,
-          name: DEFAULT_DECK_NAME_TR,
-          nameEn: DEFAULT_DECK_NAME_EN,
-          color: DEFAULT_DECK_COLOR,
-          // Record the deck as bilingual so the cards view surfaces the local
-          // TR/EN view toggle. Cards also carry their own langMode below.
-          ...(langMode ? { langMode } : {}),
-        });
-        targetDeckId = deck.id;
-      }
       const generatedAt = Date.now();
-      let saved = 0;
-      for (const card of editable) {
-        if (!card.selected) continue;
-        const question = card.question.trim();
-        const answer = card.answer.trim();
-        if (!question || !answer) continue;
+      const payload = selectedCards.map((card): Omit<FlashcardInput, "workspaceId" | "deckId"> => {
         const questionEn = card.questionEn?.trim();
         const answerEn = card.answerEn?.trim();
-        await createFlashcard({
-          workspaceId,
-          deckId: targetDeckId,
+        return {
           ...(sourceId ? { sourceId } : {}),
-          question,
-          answer,
+          question: card.question.trim(),
+          answer: card.answer.trim(),
           ...(isBilingual && questionEn ? { questionEn } : {}),
           ...(isBilingual && answerEn ? { answerEn } : {}),
           ...(langMode ? { langMode } : {}),
@@ -131,9 +114,15 @@ export function FlashcardProposalModal({
             model: provenance.model,
             generatedAt,
           },
-        });
-        saved += 1;
-      }
+        };
+      });
+      const saved = await saveGeneratedFlashcards({
+        workspaceId,
+        name: DEFAULT_DECK_NAME_TR,
+        nameEn: DEFAULT_DECK_NAME_EN,
+        color: DEFAULT_DECK_COLOR,
+        ...(langMode ? { langMode } : {}),
+      }, target || undefined, payload);
       toast({
         variant: "success",
         title: pick(
@@ -163,7 +152,9 @@ export function FlashcardProposalModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={saving ? () => {} : onClose}
+      closeOnEsc={!saving}
+      closeOnBackdrop={!saving}
       size="full"
       title={
         <div className="flex items-center gap-2">
@@ -204,6 +195,19 @@ export function FlashcardProposalModal({
         </div>
       }
     >
+      {editable.length > 0 ? (
+        <div className="mb-4 rounded-xl border border-rule bg-paper-2 p-3">
+          <label htmlFor={targetId} className="mb-2 block text-sm font-semibold text-ink">{pick("Hedef deste", "Destination deck")}</label>
+          <select id={targetId} value={target} onChange={(event) => setTarget(event.target.value)} disabled={saving}
+            className="min-h-10 w-full rounded-lg border border-rule-strong bg-paper px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <option value="">{pick(DEFAULT_DECK_NAME_TR, DEFAULT_DECK_NAME_EN)}</option>
+            {decks?.filter((deck) => deck.name !== DEFAULT_DECK_NAME_TR || deck.nameEn !== DEFAULT_DECK_NAME_EN).map((deck) => (
+              <option key={deck.id} value={deck.id}>{pick(deck.name, deck.nameEn ?? deck.name)}</option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       {editable.length === 0 ? (
         <div className="grid place-items-center py-12 text-center text-[13px] text-ink-3">
           {pick("Hiç kart üretilmedi.", "No cards generated.")}

@@ -69,10 +69,7 @@ type ChatBubbleProps = {
    *  through `onJumpCitation`; the host inspects the chunk's source and
    *  routes to `/notes` when appropriate. */
   noteSourceIds?: ReadonlySet<string>;
-  /** Roomy layout for full-width hosts (workspace chat). The reader chat
-   *  lives in a narrow, resizable side-panel and keeps the compact 300px
-   *  measure (the default); the full-page workspace chat opts into a wider
-   *  bubble so it doesn't sprawl as a thin left column on a wide screen. */
+  /** Use the workspace transcript layout within a centered reading column. */
   wide?: boolean;
 };
 
@@ -162,6 +159,7 @@ function ChatBubbleImpl({
   const [menuOpen, setMenuOpen] = useState(false);
   const [webCitationsOpen, setWebCitationsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const webCitations: WebCitation[] = useMemo(
     () => message.webCitations ?? [],
     [message.webCitations],
@@ -280,12 +278,12 @@ function ChatBubbleImpl({
         );
       },
       pre: ({ children }) => (
-        <pre className="my-2 overflow-x-auto rounded-[4px] border border-rule bg-paper">
+        <pre tabIndex={wide ? 0 : undefined} className="my-2 overflow-x-auto rounded-[4px] border border-rule bg-paper focus-visible:outline-2 focus-visible:outline-accent">
           {children}
         </pre>
       ),
       table: ({ children }) => (
-        <div className="my-2 overflow-x-auto rounded border border-rule">
+        <div tabIndex={wide ? 0 : undefined} className="my-2 overflow-x-auto rounded border border-rule focus-visible:outline-2 focus-visible:outline-accent">
           <table className="min-w-full border-collapse text-left text-[12px]">
             {children}
           </table>
@@ -302,7 +300,7 @@ function ChatBubbleImpl({
         </td>
       ),
     };
-  }, [chunks, onJumpCitation, noteSourceIds]);
+  }, [chunks, onJumpCitation, noteSourceIds, wide]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -383,34 +381,54 @@ function ChatBubbleImpl({
     return `${presetLabel} · ${opt.modelId}`;
   })();
 
-  // `wide` bubbles cap below full width so an assistant turn (left-aligned)
-  // leaves a clear gutter on the right and a user turn (right-aligned) leaves
-  // one on the left — a visible horizontal lane between the two senders.
-  const bubbleMaxWidth = wide ? "max-w-[68%]" : "max-w-[300px]";
+  const bubbleMaxWidth = !wide
+    ? "max-w-[300px]"
+    : isUser
+      ? "max-w-[92%] @lg:max-w-[78%]"
+      : "w-full";
 
   return (
-    <div className={cn("group flex flex-col gap-2", isUser && "items-end")}>
-      <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-4">
-        <span>{speakerLabel}</span>
-        <span>·</span>
-        <span>{time}</span>
+    <div className={cn(
+      "group relative flex min-w-0 flex-col gap-2",
+      wide && !isUser && "@lg:pl-11",
+      isUser && "items-end",
+    )}>
+      <div className={cn(
+        "flex min-w-0 max-w-full items-center gap-2",
+        wide
+          ? cn("min-h-8 pr-10 text-xs text-ink-3", !isUser && "@lg:-ml-11")
+          : "font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-4",
+      )}>
+        {wide && !isUser ? (
+          <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-accent-soft bg-accent-wash text-accent-ink @lg:mr-1">
+            <Sparkles className="size-4" aria-hidden />
+          </span>
+        ) : null}
+        <span title={wide ? speakerLabel : undefined} className={wide ? "truncate font-semibold text-ink-2" : undefined}>
+          {speakerLabel}
+        </span>
+        <span aria-hidden>·</span>
+        <span className={wide ? "shrink-0 tabular-nums" : undefined}>{time}</span>
       </div>
       <div
-        className={cn("relative flex", bubbleMaxWidth, isUser && "justify-end")}
+        className={cn("flex min-w-0", bubbleMaxWidth, !wide && "relative", isUser && "justify-end")}
       >
         <div
           className={cn(
-            "rounded-lg px-3.5 py-2.5 text-[13.5px] leading-[1.6]",
+            wide
+              ? "min-w-0 [overflow-wrap:anywhere] text-[15px] leading-[1.75]"
+              : "rounded-lg px-3.5 py-2.5 text-[13.5px] leading-[1.6]",
             // User text is plain (no markdown) so we honour explicit line
             // breaks; assistant content goes through ReactMarkdown which
             // handles whitespace its own way.
             isUser ? "whitespace-pre-wrap" : "",
             isUser
               ? "border border-accent-soft/40 bg-accent-wash text-ink"
-              : "bg-paper-2 text-ink",
+              : wide ? "text-ink" : "bg-paper-2 text-ink",
+            wide && isUser && "rounded-2xl rounded-tr-sm border-accent-soft bg-accent-wash px-4 py-2.5",
             isStreaming &&
               !isUser &&
-              "after:ml-0.5 after:inline-block after:h-3 after:w-1.5 after:animate-pulse after:bg-ink-4 after:align-middle",
+              "after:ml-0.5 after:inline-block after:h-3 after:w-1.5 after:bg-ink-4 after:align-middle motion-safe:after:animate-pulse",
           )}
         >
           {isUser ? (
@@ -446,17 +464,24 @@ function ChatBubbleImpl({
         </div>
         <div
           ref={menuRef}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && menuOpen) {
+              setMenuOpen(false);
+              menuButtonRef.current?.focus();
+            }
+          }}
           className={cn(
-            "absolute -top-1.5 flex items-center transition-opacity",
-            isUser
-              ? "left-1.5 -translate-x-full"
-              : "right-1.5 translate-x-full",
-            menuOpen
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+            "absolute flex items-center transition-opacity",
+            wide
+              ? "top-0 right-0"
+              : cn("-top-1.5", isUser ? "left-1.5 -translate-x-full" : "right-1.5 translate-x-full"),
+            !menuOpen && (wide
+              ? "@lg:opacity-65 group-hover:opacity-100 focus-within:opacity-100"
+              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"),
           )}
         >
           <button
+            ref={menuButtonRef}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
@@ -464,16 +489,19 @@ function ChatBubbleImpl({
             }}
             aria-label={pick("Mesaj menüsü", "Message menu")}
             aria-expanded={menuOpen}
-            className="grid h-6 w-6 place-items-center rounded border border-rule bg-paper text-ink-3 hover:text-ink hover:bg-paper-2"
+            className={cn(
+              "grid place-items-center text-ink-3 hover:bg-paper-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent",
+              wide ? "size-8 rounded-lg" : "size-6 rounded border border-rule bg-paper",
+            )}
           >
-            <MoreHorizontal className="h-3 w-3" aria-hidden />
+            <MoreHorizontal className={wide ? "size-4" : "size-3"} aria-hidden />
           </button>
           {menuOpen ? (
             <div
               role="menu"
               className={cn(
                 "absolute top-full z-20 mt-1 w-[180px] overflow-hidden rounded-[8px] border border-rule bg-paper py-1 text-[12.5px] shadow-[var(--shadow-medium)]",
-                isUser ? "left-0" : "right-0",
+                isUser && !wide ? "left-0" : "right-0",
               )}
             >
               <button
@@ -568,7 +596,7 @@ function ChatBubbleImpl({
         </div>
       ) : null}
       {showMeta ? (
-        <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-4">
+        <div className={wide ? "mt-1 text-[11px] tabular-nums text-ink-3" : "font-mono text-[10px] uppercase tracking-[0.08em] text-ink-4"}>
           {message.tokensIn ?? 0}↓ · {message.tokensOut ?? 0}↑{" · "}
           {pick("önbellek", "cache")}:{" "}
           {cacheHit ? pick("isabet", "hit") : pick("kaçık", "miss")}
@@ -593,6 +621,7 @@ function chatBubbleEqual(
   if (prev.isStreaming !== next.isStreaming) return false;
   if (prev.chunks !== next.chunks) return false;
   if (prev.noteSourceIds !== next.noteSourceIds) return false;
+  if (prev.wide !== next.wide) return false;
   const a = prev.message;
   const b = next.message;
   if (a === b) return true;
@@ -651,7 +680,7 @@ function ToolActionBubble({
     <div
       className={cn(
         "flex flex-col gap-1",
-        wide ? "max-w-[68%]" : "max-w-[300px]",
+        wide ? "w-fit max-w-full @lg:ml-11" : "max-w-[300px]",
       )}
     >
       <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-4">

@@ -76,6 +76,13 @@ describe("buildLayoutGraph", () => {
 });
 
 describe("runForceLayout", () => {
+  it("keeps two connected tile labels from overlapping even with a short edge", () => {
+    const graph = buildLayoutGraph([concept("a"), concept("b")], [edge("a", "b")]);
+    const tile = { width: 170, height: 48 };
+    runForceLayout(graph, { width: 500, height: 400, charge: 0, linkDistance: 1, nodeSize: tile });
+    const [a, b] = graph.nodes;
+    expect(Math.abs(a!.x - b!.x) >= tile.width || Math.abs(a!.y - b!.y) >= tile.height).toBe(true);
+  });
   it("converges to finite, bounded positions for a small graph", () => {
     const concepts = [concept("a"), concept("b"), concept("c")];
     const edges = [edge("a", "b"), edge("b", "c")];

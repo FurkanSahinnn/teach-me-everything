@@ -1,5 +1,6 @@
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
+import { MAX_ROADMAP_DEPTH } from "@/lib/roadmap/types";
 import type {
   RoadmapEdgeRecord,
   RoadmapLangMode,
@@ -32,6 +33,7 @@ export type CreateRoadmapInput = {
 
 export async function createRoadmap(
   input: CreateRoadmapInput,
+  graph?: { nodes: RoadmapNodeInput[]; edges: RoadmapEdgeInput[] },
 ): Promise<RoadmapRecord> {
   const now = Date.now();
   const record: RoadmapRecord = {
@@ -49,7 +51,14 @@ export async function createRoadmap(
     createdAt: now,
     updatedAt: now,
   };
-  await db.roadmaps.add(record);
+  if (graph) {
+    await db.transaction("rw", [db.roadmaps, db.roadmapNodes, db.roadmapEdges], async () => {
+      await db.roadmaps.add(record);
+      await replaceRoadmapGraph(record.id, graph.nodes, graph.edges);
+    });
+  } else {
+    await db.roadmaps.add(record);
+  }
   return record;
 }
 
@@ -271,6 +280,10 @@ export async function addSubnodes(
     "rw",
     [db.roadmaps, db.roadmapNodes, db.roadmapEdges],
     async () => {
+      const parent = await db.roadmapNodes.get(parentId);
+      if (!parent || parent.roadmapId !== roadmapId || parent.depth + 1 !== childDepth || childDepth > MAX_ROADMAP_DEPTH) {
+        throw new Error("The parent step is unavailable.");
+      }
       if (childRecords.length > 0) await db.roadmapNodes.bulkAdd(childRecords);
       if (edgeRecords.length > 0) await db.roadmapEdges.bulkAdd(edgeRecords);
       await db.roadmaps.update(roadmapId, { updatedAt: now });

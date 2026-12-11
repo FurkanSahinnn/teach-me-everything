@@ -1,245 +1,148 @@
 "use client";
 
-import {
-  ChevronLeft,
-  FileDown,
-  Loader2,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { ArrowUpRight, ChevronLeft, FileDown, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useRouteParams } from "@/lib/utils/route-params";
-import { AppShell } from "@/components/shell/AppShell";
 import { AnalysisDetailView } from "@/components/article-analysis/AnalysisDetailView";
-import { ArticleBriefView } from "@/components/article-analysis/ArticleBriefView";
 import { AnalysisGenerateModal } from "@/components/article-analysis/AnalysisGenerateModal";
+import { AnalysisStatusBadge } from "@/components/article-analysis/AnalysisStatusBadge";
+import { ArticleBriefView } from "@/components/article-analysis/ArticleBriefView";
+import { AppShell } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui/Button";
-import { Chip } from "@/components/ui/Chip";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { deleteAnalysis } from "@/lib/db/article-analyses";
-import {
-  useArticleAnalysis,
-  useWorkspace,
-} from "@/lib/db/hooks";
 import { exportAnalysisAsPdf } from "@/lib/article-analysis/pdf-export";
+import { deleteAnalysis } from "@/lib/db/article-analyses";
+import { useArticleAnalysis, useSource, useWorkspace } from "@/lib/db/hooks";
+import { useRouteParams } from "@/lib/utils/route-params";
 
 export default function AnalysisDetailPage() {
-  const params = useRouteParams();
+  const { id, analysisId: routeAnalysisId } = useRouteParams<{ id: string; analysisId: string }>();
+  const workspaceId = id === "_" ? undefined : id;
+  const analysisId = routeAnalysisId === "_" ? undefined : routeAnalysisId;
   const router = useRouter();
   const pick = useLocalePick();
   const { toast } = useToast();
-
-  const idParam = typeof params?.id === "string" ? params.id : "";
-  const analysisIdParam =
-    typeof params?.analysisId === "string" ? params.analysisId : "";
-  const workspaceId = idParam === "_" ? undefined : idParam;
-  const analysisId = analysisIdParam === "_" ? undefined : analysisIdParam;
-
   const workspace = useWorkspace(workspaceId);
-  const analysis = useArticleAnalysis(analysisId);
-
+  const record = useArticleAnalysis(analysisId);
+  const analysis = record?.workspaceId === workspaceId ? record : null;
+  const source = useSource(analysis?.sourceId);
   const [regenOpen, setRegenOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const listHref = workspaceId ? `/w/${workspaceId}/analysis` : "/workspaces";
+  const title = pick("Makale analizi", "Article analysis");
+  const hasContent = Boolean(analysis?.brief || analysis?.payload);
+  const sourceInWorkspace = source && source.workspaceId === workspaceId ? source : null;
 
-  async function handleExportPdf(): Promise<void> {
-    if (!analysis?.payload || exporting) return;
+  async function handleExport(): Promise<void> {
+    if (!analysis || !hasContent || exporting) return;
     setExporting(true);
     try {
-      // Always export with the light/print palette (dark text on white) — the
-      // dark UI theme's cream text is unreadable once the print background is
-      // stripped to white.
       await exportAnalysisAsPdf(analysis, { exportedAt: Date.now() });
     } catch (err) {
-      console.error("[article-analysis] PDF export failed", err);
       toast({
         variant: "warn",
         title: pick("PDF oluşturulamadı", "Could not create PDF"),
-        ...(err instanceof Error && err.message
-          ? { description: err.message }
-          : {}),
+        ...(err instanceof Error && err.message ? { description: err.message } : {}),
       });
     } finally {
       setExporting(false);
     }
   }
 
-  const listHref = workspaceId ? `/w/${workspaceId}/analysis` : "/";
-
   return (
-    <AppShell
-      workspaceId={workspaceId}
-      title={analysis?.title ?? pick("Analiz", "Analysis")}
-      breadcrumb={
-        workspace && analysis
-          ? [
-              pick(workspace.name, workspace.nameEn ?? workspace.name),
-              pick("Analiz", "Analysis"),
-              analysis.title,
-            ]
-          : undefined
-      }
-    >
-      <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-4 py-6 sm:px-6">
-        <header className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2 min-w-0">
-            <Link
-              href={listHref}
-              className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-[8px] text-ink-3 hover:bg-paper-3 hover:text-ink"
-              aria-label={pick("Analiz listesi", "Analysis list")}
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden />
-            </Link>
-            <div className="min-w-0">
-              <h1 className="truncate font-serif text-[22px] font-medium text-ink">
-                {analysis?.title ?? "…"}
-              </h1>
-              {analysis ? (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-4">
-                  <Chip variant="muted" className="uppercase">
-                    {analysis.targetLang}
-                  </Chip>
+    <AppShell workspaceId={workspaceId} title={analysis?.title ?? title}
+      breadcrumb={workspace && analysis ? [pick(workspace.name, workspace.nameEn ?? workspace.name), title, analysis.title] : [title]}>
+      <div className="@container mx-auto w-full max-w-[1280px] px-4 py-5 sm:px-6 lg:px-9 lg:py-7">
+        <Link href={listHref} className="mb-3 inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-medium text-ink-3 hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          <ChevronLeft className="size-4" aria-hidden />{pick("Tüm analizler", "All analyses")}
+        </Link>
+        {record === undefined || workspace === undefined ? <Skeleton height={185} /> : !analysis || !workspace ? (
+          <h1 className="rounded-2xl border border-rule bg-paper-2 p-5 text-xl text-ink">{pick("Analiz bulunamadı.", "Analysis not found.")}</h1>
+        ) : (
+          <>
+            <header className="mb-5 flex flex-col gap-4 rounded-3xl border border-accent-soft bg-paper-2 bg-[radial-gradient(ellipse_at_top_right,var(--color-accent-wash),transparent_74%)] p-4 sm:p-6 @3xl:flex-row @3xl:items-end @3xl:justify-between">
+              <div className="min-w-0">
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+                  <AnalysisStatusBadge status={analysis.status} />
+                  <span>{analysis.targetLang === "tr" ? pick("Türkçe", "Turkish") : pick("İngilizce", "English")}</span>
                   {analysis.usage.costUsd && analysis.usage.costUsd > 0 ? (
-                    <span className="font-mono tabular-nums">
-                      ~${analysis.usage.costUsd.toFixed(3)}
-                    </span>
+                    <span className="tabular-nums">{pick("Yaklaşık maliyet", "Estimated cost")} <span className="font-medium text-ink">~{analysis.usage.costUsd.toFixed(3)} USD</span></span>
                   ) : null}
                 </div>
-              ) : null}
-            </div>
-          </div>
-          {analysis ? (
-            <div className="flex shrink-0 items-center gap-2">
-              {analysis.payload ? (
-                <Button
-                  variant="default"
-                  size="sm"
-                  onClick={handleExportPdf}
-                  disabled={exporting}
-                >
-                  {exporting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                  ) : (
-                    <FileDown className="h-3.5 w-3.5" aria-hidden />
-                  )}
-                  {pick("PDF", "PDF")}
+                <h1 className="font-serif text-[clamp(1.75rem,4vw,2.8rem)] leading-[1.13] tracking-tight text-ink [overflow-wrap:anywhere]">{analysis.title}</h1>
+                {sourceInWorkspace ? (
+                  <Link href={`/w/${workspaceId}/read/${sourceInWorkspace.id}`}
+                    className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded font-medium text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                    {pick("Makaleyi aç", "Open source")}<ArrowUpRight className="size-4" aria-hidden />
+                  </Link>
+                ) : source === null ? (
+                  <p className="mt-2 text-xs text-ink-3">{pick("Kaynak çalışma alanında bulunamadı.", "The source is no longer in this workspace.")}</p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2 @3xl:max-w-[42%] @3xl:justify-end">
+                {hasContent && analysis.status !== "generating" ? (
+                  <Button variant="ghost" size="sm" className="border-accent-soft bg-accent-wash text-accent-ink shadow-none" onClick={handleExport} disabled={exporting}>
+                    {exporting ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <FileDown className="size-4" aria-hidden />}
+                    {pick("PDF olarak dışa aktar", "Export PDF")}
+                  </Button>
+                ) : null}
+                {analysis.status !== "generating" && sourceInWorkspace?.ingestStatus === "ready" ? (
+                  <Button variant="ghost" size="sm" className="shadow-none" onClick={() => setRegenOpen(true)}>
+                    <RefreshCw className="size-4" aria-hidden />{analysis.status === "error" ? pick("Yeniden dene", "Try again") : pick("Yeniden üret", "Regenerate")}
+                  </Button>
+                ) : null}
+                <Button variant="ghost" size="icon-sm" className="shadow-none hover:text-err" aria-label={pick("Analizi sil", "Delete analysis")} onClick={() => setConfirmOpen(true)}>
+                  <Trash2 className="size-4" aria-hidden />
                 </Button>
-              ) : null}
-              <Button
-                variant="default"
-                size="sm"
-                onClick={() => setRegenOpen(true)}
-                disabled={analysis.status === "generating"}
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-                {pick("Yeniden üret", "Regenerate")}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmOpen(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                {pick("Sil", "Delete")}
-              </Button>
-            </div>
-          ) : null}
-        </header>
-
-        {analysis === null ? (
-          <p className="text-[13px] text-ink-3">
-            {pick("Analiz bulunamadı.", "Analysis not found.")}
-          </p>
-        ) : analysis === undefined ? (
-          <p className="text-[13px] text-ink-4">{pick("Yükleniyor…", "Loading…")}</p>
-        ) : analysis.status === "generating" ? (
-          <div className="space-y-5">
-          <div className="flex items-center gap-2.5 rounded-[10px] border border-accent-soft bg-accent-wash px-4 py-3 text-[13px] text-accent-ink">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            {pick(
-              "Analiz üretiliyor — birkaç dakika sürebilir.",
-              "Analysis in progress — this can take a few minutes.",
-            )}
-          </div>
-            {analysis.brief ? <ArticleBriefView analysis={analysis} /> : <div className="mx-auto max-w-[860px] space-y-4 rounded-[18px] border border-rule-soft bg-paper p-10" aria-hidden>
-              <div className="h-3 w-28 animate-pulse rounded bg-paper-3" />
-              <div className="h-7 w-4/5 animate-pulse rounded bg-paper-3" />
-              <div className="h-5 w-2/3 animate-pulse rounded bg-paper-3" />
-            </div>}
-          </div>
-        ) : analysis.status === "error" ? (
-          <div className="rounded-[10px] border border-err/30 bg-err/10 px-4 py-3 text-[13px] text-err">
-            <div className="font-medium">
-              {pick("Analiz başarısız oldu", "Analysis failed")}
-            </div>
-            {analysis.errorMessage ? (
-              <p className="mt-0.5 text-ink-2">{analysis.errorMessage}</p>
+              </div>
+            </header>
+            {analysis.status === "generating" ? (
+              <p role="status" className="mb-4 flex items-center gap-2 rounded-xl border border-accent-soft bg-accent-wash px-4 py-3 text-sm text-accent-ink">
+                <Loader2 className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
+                {pick("Analiz hazırlanıyor. Tamamlanan bölümler kaydedildikçe burada görünür.", "Analysis in progress. Completed sections appear here as they’re saved.")}
+              </p>
+            ) : analysis.status === "error" ? (
+              <div className="mb-4 rounded-xl border border-err/35 bg-err/10 px-4 py-3 text-sm text-ink [overflow-wrap:anywhere]" role="status">
+                <p className="font-semibold">{pick("Analiz tamamlanamadı.", "Analysis could not be completed.")}</p>
+                {analysis.errorMessage ? <p className="mt-1">{analysis.errorMessage}</p> : null}
+              </div>
             ) : null}
-            <Button
-              variant="default"
-              size="sm"
-              className="mt-3"
-              onClick={() => setRegenOpen(true)}
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-              {pick("Yeniden dene", "Try again")}
-            </Button>
-          </div>
-        ) : (
-          analysis.brief ? <ArticleBriefView analysis={analysis} /> : <AnalysisDetailView analysis={analysis} />
+            {analysis.brief ? <ArticleBriefView key={analysis.id} analysis={analysis} /> : hasContent ? (
+              <AnalysisDetailView analysis={analysis} />
+            ) : analysis.status === "generating" ? <Skeleton height={200} /> : analysis.status !== "error" ? (
+              <p className="rounded-xl border border-rule bg-paper-2 p-4 text-sm text-ink-3">{pick("Bu analizde henüz içerik yok.", "This analysis has no content yet.")}</p>
+            ) : null}
+          </>
         )}
       </div>
 
-      {workspaceId && analysis ? (
-        <AnalysisGenerateModal
-          open={regenOpen}
-          onClose={() => setRegenOpen(false)}
-          workspaceId={workspaceId}
-          sourceId={analysis.sourceId}
+      {analysis && sourceInWorkspace && workspaceId ? (
+        <AnalysisGenerateModal open={regenOpen} onClose={() => setRegenOpen(false)} workspaceId={workspaceId}
+          sourceId={sourceInWorkspace.id} initialLanguage={analysis.targetLang}
           onGenerated={(newId) => {
             setRegenOpen(false);
             router.push(`/w/${workspaceId}/analysis/${newId}`);
-          }}
-        />
+          }} />
       ) : null}
-
       {analysis ? (
-        <ConfirmDeleteModal
-          open={confirmOpen}
-          onClose={() => setConfirmOpen(false)}
+        <ConfirmDeleteModal open={confirmOpen} onClose={() => setConfirmOpen(false)}
           title={pick("Analizi sil", "Delete analysis")}
-          description={pick(
-            `"${analysis.title}" analizi kalıcı olarak silinecek. Bu işlem geri alınamaz.`,
-            `The analysis of "${analysis.title}" will be permanently removed. This cannot be undone.`,
-          )}
+          description={pick(`“${analysis.title}” analizi ve asistan geçmişi kalıcı olarak silinecek.`, `The analysis and assistant history for “${analysis.title}” will be permanently deleted.`)}
           confirmText={analysis.title}
-          confirmInputLabel={
-            <>
-              {pick(
-                "Onaylamak için kaynak adını yaz: ",
-                "To confirm, type the source name: ",
-              )}
-              <code className="font-mono text-[12.5px] text-err">
-                {analysis.title}
-              </code>
-            </>
-          }
+          confirmInputLabel={<>{pick("Onaylamak için analiz adını yaz. ", "Type the analysis title to confirm. ")}<strong>{analysis.title}</strong></>}
           confirmButtonLabel={pick("Kalıcı olarak sil", "Delete permanently")}
           cancelButtonLabel={pick("İptal", "Cancel")}
           onConfirm={async () => {
             await deleteAnalysis(analysis.id);
-            toast({
-              variant: "info",
-              title: pick("Analiz silindi", "Analysis deleted"),
-            });
+            toast({ variant: "info", title: pick("Analiz silindi", "Analysis deleted") });
             setConfirmOpen(false);
             router.push(listHref);
-          }}
-        />
+          }} />
       ) : null}
     </AppShell>
   );

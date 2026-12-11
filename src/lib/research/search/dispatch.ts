@@ -94,6 +94,7 @@ export async function searchWithFallback(
   let attemptCounter = 0;
 
   for (const entry of input.providers) {
+    input.signal?.throwIfAborted();
     if (!entry.enabled) {
       attempted.push({ id: entry.id, status: "skipped-disabled" });
       continue;
@@ -119,6 +120,7 @@ export async function searchWithFallback(
     let authKind: SearchAuthKind = "api-key";
     let resolutionError: string | null = null;
     for (const option of credentialOptions) {
+      input.signal?.throwIfAborted();
       try {
         const key = await getApiKey(option.keyProvider);
         if (key) {
@@ -131,6 +133,7 @@ export async function searchWithFallback(
         break;
       }
     }
+    input.signal?.throwIfAborted();
     if (resolutionError !== null) {
       attempted.push({
         id: entry.id,
@@ -161,6 +164,7 @@ export async function searchWithFallback(
         attemptIndex: attemptCounter,
       });
       const results = await provider.search(searchOpts);
+      input.signal?.throwIfAborted();
       if (results.length === 0) {
         attempted.push({ id: entry.id, status: "skipped-empty" });
         continue;
@@ -168,6 +172,7 @@ export async function searchWithFallback(
       attempted.push({ id: entry.id, status: "ok" });
       return { providerId: provider.id, results, attempted };
     } catch (err) {
+      input.signal?.throwIfAborted();
       attempted.push({
         id: entry.id,
         status: "error",
@@ -177,6 +182,7 @@ export async function searchWithFallback(
     }
   }
 
+  input.signal?.throwIfAborted();
   throw new SearchDispatchError(
     "All configured search providers failed or are unavailable.",
     attempted,

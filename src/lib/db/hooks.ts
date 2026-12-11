@@ -315,7 +315,6 @@ export function usePodcastsByWorkspace(workspaceId: string | undefined) {
         ? listPodcastsByWorkspace(workspaceId)
         : Promise.resolve([]),
     [workspaceId],
-    [],
   );
 }
 

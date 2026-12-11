@@ -56,6 +56,28 @@ beforeEach(() => {
 });
 
 describe("searchWithFallback", () => {
+  it("does not start a fallback request after a search is cancelled", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Cancelled", "AbortError");
+    getApiKeyMock.mockResolvedValue("key");
+    getSearchProviderMock.mockImplementation((id: string) => makeProvider({
+      id,
+      result: async () => {
+        if (id === "brave") {
+          controller.abort(reason);
+          throw reason;
+        }
+        return [{ url: "https://example.org", title: "Fallback result", description: "" }];
+      },
+    }));
+
+    await expect(searchWithFallback({
+      query: "example",
+      providers: [{ id: "brave", enabled: true }, { id: "exa-search", enabled: true }],
+      signal: controller.signal,
+    })).rejects.toBe(reason);
+    expect(getSearchProviderMock).toHaveBeenCalledTimes(1);
+  });
   it("returns the first provider's results when it succeeds", async () => {
     const providers: SearchProviderEntry[] = [
       { id: "brave", enabled: true },

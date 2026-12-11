@@ -109,14 +109,16 @@ export function applyOpenEval(
 }
 
 /**
- * Find the next item the user hasn't answered yet, walking forward from
- * `fromIndex`. Returns the index, or null when every item has an answer.
+ * Find the next item without a verdict, including a written answer saved
+ * before evaluation completed.
  */
 export function nextItem(
   state: Pick<SessionState, "items" | "answers">,
   fromIndex: number,
 ): number | null {
-  const answered = new Set(state.answers.map((a) => a.itemIndex));
+  const answered = new Set(
+    state.answers.filter((answer) => answer.correct !== null).map((answer) => answer.itemIndex),
+  );
   for (let i = fromIndex; i < state.items.length; i += 1) {
     if (!answered.has(i)) return i;
   }

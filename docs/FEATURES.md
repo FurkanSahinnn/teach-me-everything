@@ -15,7 +15,7 @@ Bileşen yolları `src/components/<alan>/` altındadır, repo'lar `src/lib/db/` 
 | `/w/[id]/read/[sourceId]` | `src/app/w/[id]/read/[sourceId]/page.tsx` |
 | `/w/[id]/chat`, `notes`, `cards`, `quiz`, `map`, `research` | `src/app/w/[id]/<ad>/page.tsx` |
 | `/w/[id]/study/[lessonId]`, `/w/[id]/study/journal` | `src/app/w/[id]/study/...` |
-| `/w/[id]/audio/[podcastId]` | `src/app/w/[id]/audio/[podcastId]/page.tsx` |
+| `/w/[id]/audio`, `/w/[id]/audio/[podcastId]` | Ses özeti arşivi ve podcast oynatıcı |
 | `/w/[id]/roadmap`, `/w/[id]/roadmap/[roadmapId]` | `src/app/w/[id]/roadmap/...` |
 | `/w/[id]/analysis`, `/w/[id]/analysis/[analysisId]` | `src/app/w/[id]/analysis/...` |
 
@@ -102,7 +102,7 @@ Konsept grafı: `MindMapCanvas`, `ConceptInspector`. Okur: `concepts`, `conceptE
 
 ## Araştırma (`/w/[id]/research`)
 
-Web araması yapar, sonuçları listeler, seçilenleri kaynak olarak içe aktarır (`lib/research/ingest`) ve karşılaştırma matrisi ile içgörü sentezi üretir (`lib/research/synthesis`). Arama sağlayıcıları `lib/research/search/`, içe aktarma sağlayıcıları `lib/research/providers/`. Binding'ler: `chat` (sentez), `researchProvider`. Tablolar: `sources`, `chunks`.
+Web araması sonuçları başlık, URL ve özet üzerinden filtrelenir. Seçim filtre değişince korunur. Kaynaklar tek tek veya toplu eklenebilir ve daha önce eklenen sonuçlar doğrudan okuyucuda açılır. `lib/research/ingest` kaynak ve parçalarını tek işlemde kaydeder. Karşılaştırma, arama sonuçlarının başlık ve özetlerine dayanır. Üretimde kullanılan sonuçlara bağlı kalır ve not olarak kaydedilebilir. Arama sağlayıcıları `lib/research/search/`, içerik sağlayıcıları `lib/research/providers/` altında. Model ayarları karşılaştırma için `chat`, içerik çıkarımı için `researchProvider`.
 
 ## Çalışma / Study
 
@@ -110,21 +110,21 @@ Web araması yapar, sonuçları listeler, seçilenleri kaynak olarak içe aktar�
 - `/w/[id]/study/journal`: çalışma günlüğü; giriş listesi, silme, dışa aktarma. Girişler okuyucudaki `SaveJournalEntryModal` ile kaydedilir (`study-journal-generation`, `quick`). Tablolar: `studyJournalEntries`, `lessonNotes`.
 - Eksik: `GenerateCurriculumModal` (`study/`) ve `curriculum-generation` kodda var ama hiçbir sayfa modalı bağlamıyor; müfredat oluşturmak için UI giriş noktası yok.
 
-## Sesli özet (`/w/[id]/audio/[podcastId]`)
+## Ses özeti (`/w/[id]/audio`)
 
-İki sunuculu podcast oynatıcı ve sentez. Betik özet sayfasındaki `GenerateScriptModal` ile üretilir (`podcast-generation`, `chat`) ve bu rotaya yönlendirir. Sentez `lib/podcast/synthesize`; adaptörler `lib/podcast/adapters/` (Piper, Web Speech, deneysel yerel). `CompatibilityChip`, `InstallModelModal`. Tablolar: `podcasts`, `podcastBlobs`. Bu rotanın indeks sayfası yok; kenar çubuğundaki "Ses Özeti" öğesi `/w/{id}/audio` adresine bağlıdır ve karşılığında bir `page.tsx` bulunmaz.
+Çalışma alanının kayıtlı podcast’lerini listeler. Ses özeti veya çalışma alanı ana sayfasındaki `GenerateScriptModal`, iki sunuculu bir betik üretir (`podcast-generation`, `chat`) ve `/w/[id]/audio/[podcastId]` oynatıcısına yönlendirir. Sentez `lib/podcast/synthesize`; adaptörler `lib/podcast/adapters/` (Piper, Web Speech, deneysel yerel). `CompatibilityChip`, `InstallModelModal`. Tablolar: `podcasts`, `podcastBlobs`.
 
 ## Yol haritası (`/w/[id]/roadmap`, `/roadmap/[roadmapId]`)
 
-- Liste: `RoadmapCard`, `RoadmapEmptyState`, `RoadmapWizardModal` (seviye/hedef; `runRoadmapGen`, `roadmapGen`).
-- Detay: `RoadmapCanvas` (ön koşul DAG, `lib/roadmap/layout`), `NodeInspector` (ilerleme, alt görev üretimi `summary`, kart üretimi `flashcardGen`; `lib/roadmap/lesson-gen`). Tablolar: `roadmaps`, `roadmapNodes`, `roadmapEdges`.
+- Liste ve oluşturma sihirbazı `RoadmapCard` ve `RoadmapWizardModal` bileşenlerini kullanır. İlk adımlar ve yol haritası birlikte kaydedilir.
+- Detay sayfasında önkoşullara göre sıradaki adım önerilir. Adım listesi ile `RoadmapCanvas` grafiği aynı ilerlemeyi gösterir. `NodeInspector` bağlı notu veya kart destesini doğrudan açar. Alt adımlar yol haritasının modeliyle, ders `summary` ve kartlar `flashcardGen` modeliyle üretilir.
 
 ## Makale analizi (`/w/[id]/analysis`, `/analysis/[analysisId]`)
 
-Tüm belgeyi çok aşamalı işler: Map, Reduce, uzmanlar, Synthesize. Elle yazılmış boru hattı: `lib/ai/article-analysis.ts`, `stage-runner.ts`, `runners/article-analysis-runner.ts`. Bozuk aşama taslak olarak işaretlenir; alıntılar `lib/article-analysis/citation-verify` ile kodda doğrulanır.
+Kayıtlı PDF, arXiv veya DOCX kaynağından ya da yeni PDF yükleyerek analiz başlatılır. Kısa makaleler doğrudan yazım modeliyle işlenir. Uzun makalelerde bölüm özetleri önce çıkarılır. Yazım kesilirse kaydedilmiş bölümler taslak olarak saklanır. Alıntı eşleşmeleri `lib/article-analysis/citation-verify` ile denetlenir.
 
-- Liste: `AnalysisCard`, `AnalysisEmptyState`, `AnalysisGenerateModal` (kaynak veya yükleme, aşama ilerlemesi, maliyet tahmini).
-- Detay: `AnalysisDetailView`, `ConfirmDeleteModal` ile silme, PDF dışa aktarma (`lib/article-analysis/pdf-export`).
+- Liste: `AnalysisCard`, durum ve başlık filtresi, `AnalysisGenerateModal` (kaynak seçimi/PDF yükleme, ilerleme ve maliyet tahmini).
+- Detay: `ArticleBriefView` bölüm gezintisi, kaynak pasajlarına doğrudan geçiş ve analize özgü okuma asistanı sunar. Önceki biçim `AnalysisDetailView` ile okunur. Kaydedilmiş taslaklar PDF’ye aktarılabilir (`lib/article-analysis/pdf-export`).
 - Binding'ler: `analysisExtract` (Map), `analysisSynthesize` (Reduce + final), `analysisCritique` (eleştirmen). Tablo: `articleAnalyses`.
 - Yalnızca arka uç: `lib/ai/cross-analysis.ts`, `lib/db/cross-analyses.ts` (`crossAnalyses` tablosu, yedeğe dahil). `src/app` ve `src/components` içinde UI referansı yok.
 
