@@ -77,7 +77,7 @@ export function ChatModelRow({
           options={options}
           onChange={onChange}
           isProviderReady={isProviderReady}
-          onAddKey={() => router.push("/settings/providers")}
+          onAddKey={(preset) => router.push(`/settings/providers?provider=${encodeURIComponent(preset)}`)}
         />
       }
     />
@@ -185,7 +185,6 @@ export function QuickStartRow({
         }
       }
       onApplied?.(preset.defaultBindings);
-      await keys.saveAll();
       const updatedEmbed = Boolean(preset.defaultBindings.embedPresetId);
       toast({
         variant: "success",
@@ -219,8 +218,8 @@ export function QuickStartRow({
       </div>
       <p className="mt-1.5 max-w-[60ch] text-[13px] text-ink-3">
         {pick(
-          "Tek tıkla bir sağlayıcı seç — aşağıdaki görev modelleri otomatik güncellenir.",
-          "Pick one provider — the task models below get updated automatically.",
+          "Uygula düğmesi görev modellerini seçtiğin sağlayıcının önerileriyle değiştirir.",
+          "Apply replaces task models with the recommended choices for this provider.",
         )}
       </p>
       <div className="mt-4">

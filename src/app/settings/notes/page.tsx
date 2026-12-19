@@ -14,7 +14,7 @@ export default function NotesSettingsPage() {
     <SettingsPage
       title={t("nav.notes")}
       description={pick(
-        "Not editörü, not kasası klasörü ve günlük not şablonu.",
+        "Yazı alanını düzenle, notlarının saklanacağı klasörü ve günlük not şablonunu seç.",
         "The note editor, notes vault folder and the daily note template.",
       )}
     >

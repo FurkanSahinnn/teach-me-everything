@@ -6,7 +6,9 @@ import {
   useEffect,
   useState,
 } from "react";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { QuickNote } from "@/components/shell/QuickNote";
 import { Topbar } from "@/components/shell/Topbar";
 import { BottomBar } from "@/components/shell/BottomBar";
 import { MobileDrawer } from "@/components/shell/MobileDrawer";
@@ -18,12 +20,13 @@ type AppShellProps = {
   breadcrumb?: string[] | undefined;
   topbarActions?: ReactNode | undefined;
   hideBottomBar?: boolean;
+  sidebar?: (onNavigate: () => void) => ReactNode;
   children: ReactNode;
 };
 
 const SIDEBAR_MIN = 72;
 const SIDEBAR_MAX = 320;
-const SIDEBAR_COLLAPSE_AT = 120;
+const SIDEBAR_COLLAPSE_AT = 172;
 const SIDEBAR_DEFAULT = 260;
 
 function clamp(value: number, min: number, max: number): number {
@@ -36,20 +39,20 @@ export function AppShell({
   breadcrumb,
   topbarActions,
   hideBottomBar = false,
+  sidebar,
   children,
 }: AppShellProps) {
+  const pick = useLocalePick();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    if (typeof window === "undefined") return SIDEBAR_DEFAULT;
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+  useEffect(() => {
     const stored = Number(window.localStorage.getItem("tme:sidebar-width"));
-    if (Number.isFinite(stored) && stored > 0) {
-      return clamp(stored, SIDEBAR_MIN, SIDEBAR_MAX);
-    }
-    return window.localStorage.getItem("tme:sidebar-collapsed") === "1"
-      ? SIDEBAR_MIN
-      : SIDEBAR_DEFAULT;
-  });
+    const initial = stored > 0 ? clamp(stored, SIDEBAR_MIN, SIDEBAR_MAX)
+      : window.localStorage.getItem("tme:sidebar-collapsed") === "1" ? SIDEBAR_MIN : SIDEBAR_DEFAULT;
+    queueMicrotask(() => setSidebarWidth(initial));
+  }, []);
   const sidebarCollapsed = sidebarWidth < SIDEBAR_COLLAPSE_AT;
 
   function setPersistedSidebarWidth(next: number): void {
@@ -92,6 +95,7 @@ export function AppShell({
   // tiny bridge so the sidebar width state stays encapsulated in
   // AppShell while the menu can still drive it.
   useEffect(() => {
+    if (sidebar) return;
     const onToggle = (): void => {
       setPersistedSidebarWidth(
         sidebarCollapsed ? SIDEBAR_DEFAULT : SIDEBAR_MIN,
@@ -99,48 +103,63 @@ export function AppShell({
     };
     window.addEventListener(SIDEBAR_TOGGLE_EVENT, onToggle);
     return () => window.removeEventListener(SIDEBAR_TOGGLE_EVENT, onToggle);
-  }, [sidebarCollapsed]);
+  }, [sidebarCollapsed, sidebar]);
 
   return (
     <div
       className={[
         "flex min-h-[100dvh] flex-col bg-paper",
-        "md:grid md:h-[100dvh] md:grid-rows-[56px_1fr]",
+        "md:grid md:h-[100dvh] md:grid-rows-[56px_minmax(0,1fr)]",
         "md:[grid-template-areas:'side_top''side_main']",
       ].join(" ")}
       style={{
-        gridTemplateColumns: `${sidebarWidth}px minmax(0,1fr)`,
+        gridTemplateColumns: `${sidebar ? SIDEBAR_DEFAULT : sidebarWidth}px minmax(0,1fr)`,
       }}
     >
-      <aside className="relative hidden md:block md:[grid-area:side]">
-        <Sidebar
-          workspaceId={workspaceId}
-          collapsed={sidebarCollapsed}
-          onCollapsedChange={toggleSidebar}
-        />
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          title="Drag to resize sidebar"
-          className="absolute right-[-3px] top-0 z-20 h-full w-1.5 cursor-col-resize bg-transparent transition-colors hover:bg-accent/50"
-          onMouseDown={startSidebarResize}
-        />
+      <aside className="relative hidden min-h-0 md:block md:[grid-area:side]">
+        {sidebar ? sidebar(() => {}) : (
+          <>
+            <Sidebar
+              workspaceId={workspaceId}
+              collapsed={sidebarCollapsed}
+              onCollapsedChange={toggleSidebar}
+            />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              title={pick("Kenar çubuğunu boyutlandır", "Resize sidebar")}
+              aria-label={pick("Kenar çubuğu genişliği", "Sidebar width")}
+              tabIndex={0}
+              aria-valuenow={sidebarWidth}
+              aria-valuemin={SIDEBAR_MIN}
+              aria-valuemax={SIDEBAR_MAX}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") toggleSidebar();
+                if (event.key === "ArrowRight") setPersistedSidebarWidth(sidebarWidth + 16);
+                if (event.key === "ArrowLeft") setPersistedSidebarWidth(sidebarWidth - 16);
+              }}
+              className="absolute right-[-3px] top-0 z-20 h-full w-1.5 cursor-col-resize bg-transparent transition-colors hover:bg-accent/50"
+              onMouseDown={startSidebarResize}
+            />
+          </>
+        )}
       </aside>
 
       <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <Sidebar
+        {sidebar ? sidebar(() => setDrawerOpen(false)) : <Sidebar
           workspaceId={workspaceId}
           collapsed={false}
           onNavigate={() => setDrawerOpen(false)}
-        />
+        />}
       </MobileDrawer>
 
-      <div className="md:[grid-area:top]">
+      <div className="sticky top-0 z-30 min-w-0 md:static md:[grid-area:top]">
         <Topbar
           title={title}
           breadcrumb={breadcrumb}
           actions={topbarActions}
           onMenuClick={() => setDrawerOpen(true)}
+          onQuickNote={() => setNoteOpen(true)}
           searchOpen={searchOpen}
           onSearchOpenChange={setSearchOpen}
         />
@@ -148,7 +167,7 @@ export function AppShell({
 
       <main
         className={[
-          "flex-1 overflow-auto",
+          "min-w-0 flex-1 overflow-auto",
           hideBottomBar ? "" : "pb-[80px] md:pb-0",
           "md:[grid-area:main]",
         ].join(" ")}
@@ -156,9 +175,12 @@ export function AppShell({
         {children}
       </main>
 
+      {noteOpen && <QuickNote workspaceId={workspaceId} onClose={() => setNoteOpen(false)} />}
+
       {!hideBottomBar ? (
         <BottomBar
           workspaceId={workspaceId}
+          onAddClick={() => setNoteOpen(true)}
           onSearchClick={() => setSearchOpen(true)}
         />
       ) : null}

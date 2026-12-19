@@ -100,6 +100,7 @@ export function QuotaSection() {
           <div
             className="relative h-2 w-full overflow-hidden rounded-full bg-paper-3"
             role="progressbar"
+            aria-label={t("title")}
             aria-valuenow={Math.round(ratio * 100)}
             aria-valuemin={0}
             aria-valuemax={100}
@@ -127,7 +128,7 @@ export function QuotaSection() {
           ) : null}
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <div className="text-[12px] text-ink-3">{t("prune_hint")}</div>
           <Button
             variant={level === "critical" ? "accent" : "default"}

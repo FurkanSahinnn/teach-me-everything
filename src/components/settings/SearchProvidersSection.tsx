@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 5.5.G — Settings → Models tab: ordered priority chain for the
+// Phase 5.5.G — Settings → Research tab: ordered priority chain for the
 // "Konu ara" modal's search backend.
 //
 // The user drags rows to reorder; toggle disables individual entries
@@ -13,20 +13,20 @@
 
 import {
   ChevronDown,
+  ChevronUp,
   Globe2,
   GripVertical,
   Plus,
   Search,
   Sparkles,
   X as XIcon,
-} from "lucide-react";
-import { useTranslations } from "next-intl";
+} from "@/components/icons";
+import type { ApiKeyManager } from "./ApiKeyRow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Switch } from "@/components/ui/Switch";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { hasApiKey } from "@/lib/db/api-keys-repo";
 import { getSearchProvider } from "@/lib/research/search/registry";
 import {
   ALL_SEARCH_PROVIDER_IDS,
@@ -86,48 +86,6 @@ const META_BY_ID = new Map<string, ProviderMeta>(
   ALL_META.map((m) => [m.id, m]),
 );
 
-// A provider counts as "has key" when ANY of its credential slots has a
-// stored key. For Anthropic specifically that means EITHER the plain API key
-// row OR the Claude Code OAuth row satisfies — both authenticate the same
-// upstream API. Pure search providers (Brave/Exa/Tavily) have a single slot
-// so the early-exit is equivalent to the legacy `hasApiKey` check.
-async function probeAnyCredentialPresent(id: string): Promise<boolean> {
-  const options = getKeyProvidersForSearch(id);
-  for (const opt of options) {
-    if (await hasApiKey(opt.keyProvider)) return true;
-  }
-  return false;
-}
-
-function useApiKeyPresence(): Map<string, boolean> {
-  // One probe per provider id. We rerun on every render because adding a key
-  // in the API Keys tab does not currently fire a Dexie subscription
-  // detectable from here; the lightweight polling on focus keeps the UI
-  // fresh without a global observer.
-  const [presence, setPresence] = useState<Map<string, boolean>>(new Map());
-  useEffect(() => {
-    let cancelled = false;
-    async function refresh(): Promise<void> {
-      const next = new Map<string, boolean>();
-      for (const id of ALL_SEARCH_PROVIDER_IDS) {
-        const present = await probeAnyCredentialPresent(id);
-        next.set(id, present);
-      }
-      if (!cancelled) setPresence(next);
-    }
-    void refresh();
-    const handler = (): void => {
-      void refresh();
-    };
-    window.addEventListener("focus", handler);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", handler);
-    };
-  }, []);
-  return presence;
-}
-
 /**
  * Inline model picker for the OpenRouter `:online` search row. Renders a
  * preset `<select>` plus a "Custom..." escape hatch that swaps in a free-text
@@ -157,8 +115,8 @@ function OpenRouterModelPicker({ currentId }: { currentId: string }) {
   }
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 pl-10 text-[11.5px] text-ink-3">
-      <span className="font-mono uppercase tracking-[0.06em] text-ink-4">
+    <div className="mt-2 flex flex-wrap items-center gap-2 sm:pl-10 text-[11.5px] text-ink-3">
+      <span className="font-mono uppercase tracking-[0.06em] text-ink-3">
         {pick("model", "model")}
       </span>
       {mode === "preset" ? (
@@ -176,7 +134,7 @@ function OpenRouterModelPicker({ currentId }: { currentId: string }) {
             "OpenRouter modeli",
             "OpenRouter model",
           )}
-          className="min-w-[220px] rounded-[6px] border border-rule bg-paper px-2 py-1 font-mono text-[11.5px] text-ink outline-none transition-colors focus:border-accent"
+          className="min-w-0 max-w-full flex-1 rounded-[6px] border border-rule bg-paper px-2 py-1 font-mono text-[11.5px] text-ink outline-none transition-colors focus:border-accent"
         >
           {OPENROUTER_MODEL_PRESETS.map((p) => (
             <option key={p.id} value={p.id}>
@@ -217,7 +175,7 @@ function OpenRouterModelPicker({ currentId }: { currentId: string }) {
               "Özel OpenRouter model slug'ı",
               "Custom OpenRouter model slug",
             )}
-            className="min-w-[220px] rounded-[6px] border border-rule bg-paper px-2 py-1 font-mono text-[11.5px] text-ink outline-none transition-colors focus:border-accent"
+            className="min-w-0 max-w-full flex-1 rounded-[6px] border border-rule bg-paper px-2 py-1 font-mono text-[11.5px] text-ink outline-none transition-colors focus:border-accent"
           />
           <button
             type="button"
@@ -238,16 +196,16 @@ function OpenRouterModelPicker({ currentId }: { currentId: string }) {
   );
 }
 
-export function SearchProvidersSection() {
+export function SearchProvidersSection({ keys }: { keys: ApiKeyManager }) {
   const pick = useLocalePick();
-  const tWebSearch = useTranslations("web_search");
-  void tWebSearch;
   const providers = usePrefs((s) => s.searchProviders);
   const addSearchProvider = usePrefs((s) => s.addSearchProvider);
   const removeSearchProvider = usePrefs((s) => s.removeSearchProvider);
   const setSearchProviderEnabled = usePrefs((s) => s.setSearchProviderEnabled);
   const reorderSearchProvider = usePrefs((s) => s.reorderSearchProvider);
-  const presence = useApiKeyPresence();
+  function hasCredential(id: string) {
+    return keys.storedLoaded && getKeyProvidersForSearch(id).some(({ keyProvider }) => keys.isStored(keyProvider));
+  }
 
   const [addOpen, setAddOpen] = useState(false);
   /**
@@ -316,16 +274,16 @@ export function SearchProvidersSection() {
       <div className="mb-4 flex items-start gap-3">
         <Search className="mt-1 h-5 w-5 text-accent" aria-hidden />
         <div>
-          <h3 className="font-serif text-[17px] font-medium leading-tight text-ink">
-            {pick("Arama sağlayıcı zinciri", "Search provider chain")}
+          <h3 className="text-[17px] font-semibold leading-tight text-ink">
+            {pick("Kaynak arama sırası", "Search priority")}
           </h3>
           <p className="mt-1 max-w-[62ch] text-[13px] leading-6 text-ink-3">
             {pick(
-              `"Konu ara → Kaynak ekle" modalı bu sırayı tarayarak çalışır. İlk başarılı sağlayıcı sonuçları döner; diğerleri fallback olarak kalır. Bir LLM seçersen modal sohbet API'sinin web search özelliğini kullanır — Brave/Exa/Tavily gibi pure search'lerden genelde daha kapsamlı sonuçlar verir.`,
-              `The "Search topic → Add as sources" modal walks this chain top-down. The first successful provider returns results; the rest stay as fallbacks. Picking an LLM lets the modal use the chat API's native web search — usually more comprehensive than pure search engines like Brave/Exa/Tavily.`,
+              "Konu ararken etkin servisler sırayla denenir. İlk başarılı sonuç gösterilir. Sırayı sürükleyerek veya oklarla değiştirebilirsin.",
+              "Topic search tries enabled services in order and shows the first successful result. Drag or use the arrows to change priority.",
             )}
           </p>
-          <p className="mt-1 font-mono text-[11px] text-ink-4">
+          <p className="mt-1 font-mono text-[11px] text-ink-3">
             {pick(
               "Değişiklikler otomatik kaydedilir.",
               "Changes are saved automatically.",
@@ -345,7 +303,7 @@ export function SearchProvidersSection() {
         ) : (
           providers.map((entry, index) => {
             const meta = META_BY_ID.get(entry.id);
-            const hasKey = presence.get(entry.id) ?? null;
+            const hasKey = hasCredential(entry.id);
             const isHover = dragHoverIndex === index;
             return (
               <div
@@ -361,14 +319,14 @@ export function SearchProvidersSection() {
                   isHover ? "border-accent" : "border-rule"
                 }`}
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1 sm:gap-3">
                 <GripVertical
-                  className="h-4 w-4 shrink-0 cursor-grab text-ink-3"
+                  className="hidden h-4 w-4 shrink-0 cursor-grab text-ink-3 sm:block"
                   aria-hidden
                 />
                 <span
                   aria-hidden
-                  className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-rule-soft bg-paper text-accent"
+                  className="hidden h-7 w-7 shrink-0 sm:grid place-items-center rounded-full border border-rule-soft bg-paper text-accent"
                   title={
                     meta?.kind === "chat"
                       ? pick("LLM sohbeti", "Chat LLM")
@@ -383,7 +341,7 @@ export function SearchProvidersSection() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="truncate font-medium text-ink">
+                    <span className="min-w-0 break-words font-medium text-ink">
                       {meta?.label ?? entry.id}
                     </span>
                     <span className="rounded-[4px] border border-rule-soft px-1 py-px font-mono text-[10px] uppercase tracking-[0.06em] text-ink-3">
@@ -397,12 +355,24 @@ export function SearchProvidersSection() {
                       </span>
                     ) : null}
                     {meta?.freeTierNote ? <span>{meta.freeTierNote}</span> : null}
-                    {hasKey === false ? (
-                      <span className="rounded-[4px] bg-warn/10 px-1 py-px text-warn">
+                    {keys.storedLoaded && !hasKey ? (
+                      <span className="rounded-[4px] bg-warn/10 px-1 py-px text-ink-2">
                         {pick("anahtar yok", "no key")}
                       </span>
                     ) : null}
                   </div>
+                </div>
+                <div className="grid">
+                  <Button size="icon-sm" variant="ghost" disabled={index === 0}
+                    aria-label={pick("Yukarı taşı", "Move up") + " · " + (meta?.label ?? entry.id)}
+                    onClick={() => reorderSearchProvider(entry.id, index - 1)}>
+                    <ChevronUp className="size-4" aria-hidden />
+                  </Button>
+                  <Button size="icon-sm" variant="ghost" disabled={index === providers.length - 1}
+                    aria-label={pick("Aşağı taşı", "Move down") + " · " + (meta?.label ?? entry.id)}
+                    onClick={() => reorderSearchProvider(entry.id, index + 1)}>
+                    <ChevronDown className="size-4" aria-hidden />
+                  </Button>
                 </div>
                 <Switch
                   // Key-less providers (`hasKey === false`) would fail at
@@ -415,19 +385,12 @@ export function SearchProvidersSection() {
                   onCheckedChange={(next) =>
                     setSearchProviderEnabled(entry.id, next)
                   }
-                  ariaLabel={
-                    hasKey === false
-                      ? pick(
-                          "Anahtar yok — bu sağlayıcı kullanılamaz",
-                          "No key — this provider can't be used",
-                        )
-                      : pick("Aktif", "Enabled")
-                  }
+                  ariaLabel={(meta?.label ?? entry.id) + " · " + (hasKey ? pick("Etkin", "Enabled") : pick("Anahtar gerekli", "Requires a key"))}
                 />
                 <button
                   type="button"
                   onClick={() => removeSearchProvider(entry.id)}
-                  aria-label={pick("Sil", "Remove")}
+                  aria-label={pick("Kaldır", "Remove") + " · " + (meta?.label ?? entry.id)}
                   className="grid h-7 w-7 place-items-center rounded-[6px] text-ink-3 transition-colors hover:bg-paper-3 hover:text-ink"
                 >
                   <XIcon className="h-4 w-4" aria-hidden />
@@ -445,11 +408,12 @@ export function SearchProvidersSection() {
       </div>
 
       {candidates.length > 0 ? (
-        <div ref={addWrapperRef} className="relative mt-3 inline-block">
+        <div ref={addWrapperRef} onKeyDown={(event) => { if (event.key === "Escape") setAddOpen(false); }} className="relative mt-3 inline-block">
           <Button
             size="sm"
             variant="ghost"
             onClick={() => setAddOpen((v) => !v)}
+            aria-expanded={addOpen}
             data-testid="search-providers-add"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden />
@@ -459,10 +423,10 @@ export function SearchProvidersSection() {
           {addOpen ? (
             // Bumped above the page's sticky save bar (`z-10`) — transient
             // popovers always win over page-level chrome.
-            <div className="absolute left-0 top-full z-30 mt-1 w-[300px] overflow-hidden rounded-[8px] border border-rule bg-paper shadow-[var(--shadow-deep)]">
+            <div className="absolute left-0 top-full z-30 mt-1 w-[min(300px,75vw)] overflow-hidden rounded-[8px] border border-rule bg-paper shadow-[var(--shadow-deep)]">
               <ul className="max-h-[320px] overflow-y-auto py-1">
                 {candidates.map((m) => {
-                  const hasKey = presence.get(m.id) ?? null;
+                  const hasKey = hasCredential(m.id);
                   return (
                     <li key={m.id}>
                       <button
@@ -479,8 +443,8 @@ export function SearchProvidersSection() {
                           <Globe2 className="h-3.5 w-3.5 text-accent" aria-hidden />
                         )}
                         <span className="flex-1 truncate">{m.label}</span>
-                        {hasKey === false ? (
-                          <span className="rounded-[4px] bg-warn/10 px-1 py-px text-[10px] text-warn">
+                        {keys.storedLoaded && !hasKey ? (
+                          <span className="rounded-[4px] bg-warn/10 px-1 py-px text-[10px] text-ink-2">
                             {pick("anahtar yok", "no key")}
                           </span>
                         ) : null}

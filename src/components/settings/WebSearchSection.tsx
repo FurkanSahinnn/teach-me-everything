@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 5.5.C.A — Settings → Models tab: user-tunable defaults for the chat
+// Phase 5.5.C.A — Settings → Research tab: user-tunable defaults for the chat
 // reader's native web-search feature. Writes through to `usePrefs.webSearchPrefs`
 // via the clamping setter, so a hand-edited textarea entry can't push the
 // state past the published range (slider can't break the chat handler).
@@ -12,9 +12,9 @@
 // stored here apply across providers; each adapter passes only the supported
 // subset to the upstream tool block.
 
-import { Globe2 } from "lucide-react";
+import { Globe2 } from "@/components/icons";
 import { useTranslations } from "next-intl";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Switch } from "@/components/ui/Switch";
@@ -49,6 +49,9 @@ function formatDomainCsv(list: string[]): string {
 
 export function WebSearchSection(): React.ReactElement {
   const t = useTranslations("web_search");
+  // Preserve trailing separators while typing the next domain.
+  const [allowedDraft, setAllowedDraft] = useState<string | null>(null);
+  const [blockedDraft, setBlockedDraft] = useState<string | null>(null);
   const prefs = usePrefs((s) => s.webSearchPrefs);
   const setPrefs = usePrefs((s) => s.setWebSearchPrefs);
 
@@ -167,7 +170,7 @@ export function WebSearchSection(): React.ReactElement {
             </p>
           </div>
 
-          <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <div className="mt-5 grid gap-4 @2xl/settings:grid-cols-2">
             <div>
               <label
                 className="block text-[13.5px] font-medium text-ink"
@@ -177,13 +180,16 @@ export function WebSearchSection(): React.ReactElement {
               </label>
               <textarea
                 id="ws-allowed"
-                value={formatDomainCsv(prefs.allowedDomains)}
-                onChange={(e) =>
-                  setPrefs({ allowedDomains: parseDomainCsv(e.currentTarget.value) })
-                }
+                spellCheck={false}
+                value={allowedDraft ?? formatDomainCsv(prefs.allowedDomains)}
+                onBlur={() => setAllowedDraft(null)}
+                onChange={(e) => {
+                  setAllowedDraft(e.currentTarget.value);
+                  setPrefs({ allowedDomains: parseDomainCsv(e.currentTarget.value) });
+                }}
                 placeholder={t("allowed_placeholder")}
                 rows={2}
-                className="mt-2 w-full resize-none rounded-[6px] border border-rule bg-paper px-2.5 py-1.5 font-mono text-[12.5px] text-ink placeholder:text-ink-4 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30"
+                className="mt-2 w-full resize-none rounded-[6px] border border-rule bg-paper px-2.5 py-1.5 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30"
               />
               <p className="mt-1 text-[12px] leading-5 text-ink-3">
                 {t("allowed_hint")}
@@ -198,13 +204,16 @@ export function WebSearchSection(): React.ReactElement {
               </label>
               <textarea
                 id="ws-blocked"
-                value={formatDomainCsv(prefs.blockedDomains)}
-                onChange={(e) =>
-                  setPrefs({ blockedDomains: parseDomainCsv(e.currentTarget.value) })
-                }
+                spellCheck={false}
+                value={blockedDraft ?? formatDomainCsv(prefs.blockedDomains)}
+                onBlur={() => setBlockedDraft(null)}
+                onChange={(e) => {
+                  setBlockedDraft(e.currentTarget.value);
+                  setPrefs({ blockedDomains: parseDomainCsv(e.currentTarget.value) });
+                }}
                 placeholder={t("blocked_placeholder")}
                 rows={2}
-                className="mt-2 w-full resize-none rounded-[6px] border border-rule bg-paper px-2.5 py-1.5 font-mono text-[12.5px] text-ink placeholder:text-ink-4 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30"
+                className="mt-2 w-full resize-none rounded-[6px] border border-rule bg-paper px-2.5 py-1.5 font-mono text-[12.5px] text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30"
               />
               <p className="mt-1 text-[12px] leading-5 text-ink-3">
                 {t("blocked_hint")}

@@ -25,3 +25,14 @@ export function deriveInitials(name: string): string {
   }
   return ((parts[0]![0] ?? "") + (parts[1]![0] ?? "")).toUpperCase();
 }
+
+// Choose the higher contrast foreground for the workspace's own cover color.
+export function workspaceBadgeStyle(backgroundColor: string) {
+  const rgb = Number.parseInt(backgroundColor.slice(1), 16);
+  function linear(channel: number) {
+    const c = (channel & 255) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }
+  const luminance = 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+  return { backgroundColor, color: luminance > 0.179 ? "black" : "white" };
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { SettingsGroup, SettingsRow } from "@/components/settings/layout/SettingsPrimitives";
+import { SettingsRow } from "@/components/settings/layout/SettingsPrimitives";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { usePrefs, type AiResponseLocale } from "@/stores/prefs";
 
@@ -11,7 +11,6 @@ export function AILocaleSection(): React.ReactElement {
   const setAiResponseLocale = usePrefs((s) => s.setAiResponseLocale);
 
   return (
-    <SettingsGroup>
       <SettingsRow
         title={t("section_title")}
         description={t("description")}
@@ -29,6 +28,5 @@ export function AILocaleSection(): React.ReactElement {
           />
         }
       />
-    </SettingsGroup>
   );
 }

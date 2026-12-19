@@ -18,26 +18,22 @@ export function PodcastFeatureSection(): React.ReactElement {
   return (
     <SettingsGroup>
       <SettingsRow
-        title={pick(
-          "Podcast / sesli özet özellikleri",
-          "Podcast / audio summary features",
-        )}
+        title={pick("Ses özeti üretimi", "Create audio overviews")}
+        htmlFor="podcast-enabled"
         description={
           <>
             {pick(
-              "Çalışma alanı kenar çubuğundaki ses girişlerini ve oluşturma modallarını göster veya gizle. Model yönetimi etkilenmez.",
-              "Show or hide the audio entries in the workspace sidebar and the podcast generation modal. Model management is unaffected.",
-            )}{" "}
-            {enabled
-              ? pick("Açık · sesli özet üretebilirsin", "On · you can generate audio summaries")
-              : pick("Kapalı · ses arayüzleri gizli", "Off · audio surfaces hidden")}
+              "Kapattığında menüdeki Ses Özeti bağlantısı ve oluşturma düğmeleri gizlenir. Kayıtlı bölümler korunur.",
+              "Turning this off hides the sidebar link and creation buttons. Saved episodes are kept.",
+            )}
           </>
         }
         control={
           <Switch
+            id="podcast-enabled"
             checked={enabled}
             onCheckedChange={(next) => setEnabled(next)}
-            ariaLabel={pick("Podcast özelliği aç/kapa", "Toggle podcast feature")}
+            ariaLabel={pick("Ses özeti üretimi", "Create audio overviews")}
           />
         }
       />

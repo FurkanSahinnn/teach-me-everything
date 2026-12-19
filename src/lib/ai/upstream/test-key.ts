@@ -8,6 +8,9 @@ import { tauriFetch } from "@/lib/tauri/fetch";
 import { getPreset } from "@/lib/ai/providers/presets";
 import type { CloudProviderId, ProviderPreset } from "@/lib/ai/providers/types";
 
+// Setup waits for the probe before saving credentials or changing models.
+const PROBE_TIMEOUT_MS = 20_000;
+
 export type TestKeyProvider =
   | CloudProviderId
   | "claude-code-oauth"
@@ -63,8 +66,10 @@ export async function testApiKey(input: TestKeyInput): Promise<TestKeyResult> {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    return (await res.json()) as TestKeyResult;
+    const result = (await res.json()) as TestKeyResult;
+    return res.ok ? result : { ...result, ok: false, status: res.status };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Ağ hatası." };
   }
@@ -186,7 +191,7 @@ async function runProbe(
   const startedAt = Date.now();
   let res: Response;
   try {
-    res = await tauriFetch(url, init);
+    res = await tauriFetch(url, { ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Ağ hatası." };
   }

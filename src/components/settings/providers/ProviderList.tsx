@@ -72,7 +72,7 @@ export function ProviderList({ entries, selectedId, onSelect, onToggle }: Props)
         if (items.length === 0) return null;
         return (
           <div key={group}>
-            <div className="px-3 pb-1 text-[11.5px] font-medium text-ink-4">{pick(...GROUP_LABEL[group])}</div>
+            <div className="px-3 pb-1 text-[11.5px] font-medium text-ink-3">{pick(...GROUP_LABEL[group])}</div>
             <ul>
               {items.map((entry) => (
                 <ProviderListItem
@@ -107,8 +107,8 @@ function ProviderListItem({ entry, selected, onSelect, onToggle, pick }: ItemPro
       <div
         className={cn(
           "flex items-center gap-2.5 rounded-[var(--radius-sm)] px-2 py-2 transition-colors",
-          selected ? "bg-paper-3" : "hover:bg-paper-3",
-          !entry.enabled && "opacity-60",
+          selected ? "bg-accent-wash ring-1 ring-inset ring-accent-soft" : "hover:bg-paper-3",
+          !entry.enabled && "text-ink-3",
         )}
       >
         <button
@@ -120,9 +120,9 @@ function ProviderListItem({ entry, selected, onSelect, onToggle, pick }: ItemPro
           <Icon className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden />
           <span className="min-w-0">
             <span className="flex items-baseline gap-1.5">
-              <span className="truncate text-[13.5px] font-medium text-ink">{entry.label}</span>
+              <span className={cn("truncate text-[13.5px] font-medium", entry.enabled ? "text-ink" : "text-ink-3")}>{entry.label}</span>
               {entry.version ? (
-                <span className="shrink-0 font-mono text-[11px] text-ink-4">v{entry.version}</span>
+                <span className="shrink-0 font-mono text-[11px] text-ink-3">v{entry.version}</span>
               ) : null}
             </span>
             <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-ink-3">

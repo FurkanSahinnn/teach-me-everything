@@ -14,12 +14,12 @@ export default function UsageSettingsPage() {
     <SettingsPage
       title={t("nav.usage")}
       description={pick(
-        "Bu bilgisayardaki Claude Code ve Codex kullanımın: abonelik limitleri, token'lar ve liste fiyatlarıyla tahmini API maliyeti. Günlükler yalnız okunur, hiçbir yere gönderilmez.",
-        "Your Claude Code and Codex usage on this computer: subscription limits, tokens and estimated API cost at list prices. Logs are only read, never sent anywhere.",
+        "Claude Code ve Codex abonelik sınırlarını, token kullanımını ve tahmini API maliyetini incele. Kullanım günlükleri bu cihazda kalır.",
+        "Review your Claude Code and Codex limits, token usage and estimated API costs. Usage logs stay on this device.",
       )}
     >
       <UsageView />
-      <SettingsSection title={pick("Uygulama içi maliyet gösterimi", "In-app cost display")}>
+      <SettingsSection title={pick("Uygulama içi kullanım", "In-app usage")}>
         <CostSection />
       </SettingsSection>
     </SettingsPage>

@@ -67,7 +67,7 @@ export function CostSection() {
             {total.messageCount} {t("messages_label")}
           </span>
         </div>
-        <p className="mt-2 text-[11.5px] italic text-ink-4">{t("disclaimer")}</p>
+        <p className="mt-2 text-xs text-ink-3">{t("disclaimer")}</p>
       </SettingsRow>
       <SettingsRow title={t("model_breakdown_title")}>
         {sortedModels.length === 0 ? (

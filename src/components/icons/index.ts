@@ -43,6 +43,7 @@ export {
   Image,
   Paperclip,
   // App chrome
+  Receipt,
   Bell,
   Settings,
   Settings2,
@@ -109,6 +110,8 @@ export {
   ExternalLink,
   Link as LinkIcon,
   Globe,
+  Globe2,
+  GripVertical,
   // Settings navigation
   SlidersHorizontal,
   GraduationCap,

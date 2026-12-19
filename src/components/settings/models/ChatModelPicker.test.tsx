@@ -66,7 +66,8 @@ describe("ChatModelPicker", () => {
     await user.click(screen.getByRole("button", { name: /choose model for chat/i }));
     const panel = await screen.findByRole("dialog", { name: /model for chat/i });
     await user.click(within(panel).getByRole("button", { name: /openai/i }));
-    const firstModel = (await within(panel).findAllByRole("option"))[0];
+    const models = within(panel).getByRole("listbox");
+    const firstModel = (await within(models).findAllByRole("option"))[0];
     if (!firstModel) throw new Error("no model options rendered");
     await user.click(firstModel);
 

@@ -16,6 +16,11 @@ type Props = {
 };
 
 function positionFor(anchor: HTMLElement, width: number, height: number): PopoverPosition {
+  if (window.innerWidth < 640 || window.innerHeight < 560) {
+    const maxHeight = Math.min(height + 80, window.innerHeight - 24);
+    const panelWidth = Math.min(width, window.innerWidth - 24);
+    return { top: (window.innerHeight - maxHeight) / 2, left: (window.innerWidth - panelWidth) / 2, width: panelWidth, maxHeight, placement: "below" };
+  }
   const r = anchor.getBoundingClientRect();
   return computePopoverPosition(
     { top: r.top, bottom: r.bottom, left: r.left, right: r.right },

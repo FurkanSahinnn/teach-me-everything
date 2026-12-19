@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { Button } from "@/components/ui/Button";
+import { ChevronDown, Sparkles } from "@/components/icons";
 import { useToast } from "@/components/ui/Toast";
 import {
   SettingsGroup,
@@ -22,18 +22,6 @@ import { listInstalledEmbedModels } from "@/lib/embed-local/install";
 import { filterEnabledChatOptions } from "@/lib/ai/provider-catalog";
 import { type ModelBindings, usePrefs } from "@/stores/prefs";
 
-const BINDING_KEYS: (keyof ModelBindings)[] = [
-  "chat",
-  "summary",
-  "quick",
-  "embedPresetId",
-  "flashcardGen",
-  "roadmapGen",
-  "analysisExtract",
-  "analysisSynthesize",
-  "analysisCritique",
-];
-
 export default function ModelsSettingsPage() {
   const t = useTranslations("settings");
   const pick = useLocalePick();
@@ -46,10 +34,6 @@ export default function ModelsSettingsPage() {
   const setModelBinding = usePrefs((s) => s.setModelBinding);
   const { toast } = useToast();
 
-  // Draft pattern: bindings are edited locally and committed with an explicit
-  // Save. Quick-start applies write straight to the store; the sync below
-  // catches that and refreshes the draft.
-  const [draftBindings, setDraftBindings] = useState<ModelBindings>(modelBindings);
   const [installedEmbedIds, setInstalledEmbedIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     let active = true;
@@ -58,42 +42,28 @@ export default function ModelsSettingsPage() {
     }).catch(() => {});
     return () => { active = false; };
   }, []);
-  const [previousBindings, setPreviousBindings] = useState(modelBindings);
-  if (previousBindings !== modelBindings) {
-    setPreviousBindings(modelBindings);
-    setDraftBindings(modelBindings);
-  }
-
-  const isModelDraftDirty = useMemo(
-    () => BINDING_KEYS.some((k) => draftBindings[k] !== modelBindings[k]),
-    [draftBindings, modelBindings],
-  );
-
-  function setDraftBinding(task: keyof ModelBindings, value: string): void {
-    setDraftBindings((prev) => ({ ...prev, [task]: value }));
-  }
-
-  function handleSaveModels(): void {
-    for (const k of BINDING_KEYS) {
-      if (draftBindings[k] !== modelBindings[k]) {
-        setModelBinding(k, draftBindings[k]);
-      }
-    }
+  function chooseModel(task: keyof ModelBindings, value: string) {
+    const previous = modelBindings[task];
+    if (previous === value) return;
+    setModelBinding(task, value);
     toast({
-      title: pick("Modeller kaydedildi", "Models saved"),
+      title: pick("Model kaydedildi", "Model saved"),
+      description: value.split("::").at(-1) ?? value,
       variant: "success",
+      action: {
+        label: pick("Geri al", "Undo"),
+        onClick: () => {
+          if (usePrefs.getState().modelBindings[task] === value) setModelBinding(task, previous);
+        },
+      },
     });
-  }
-
-  function handleDiscardModels(): void {
-    setDraftBindings(modelBindings);
   }
 
   // listChatOptions / listEmbedOptions are pure derivations of PROVIDER_PRESETS
   // + EMBED_PRESETS — memoising keeps badge re-renders cheap on every prefs
   // store tick.
   const disabledProviders = usePrefs((s) => s.disabledProviders);
-  const boundBindings = useMemo(() => Object.values(draftBindings), [draftBindings]);
+  const boundBindings = useMemo(() => Object.values(modelBindings), [modelBindings]);
   const enabledOnly = useMemo(() => {
     const disabled = new Set(disabledProviders);
     return <T extends { presetId: string }>(options: readonly T[]) =>
@@ -101,149 +71,70 @@ export default function ModelsSettingsPage() {
   }, [disabledProviders, boundBindings]);
   const chatOptions = useMemo(() => enabledOnly(listChatOptions({ requireToolUse: true })), [enabledOnly]);
   const summaryOptions = useMemo(() => enabledOnly(listChatOptions()), [enabledOnly]);
-  const quickOptions = useMemo(() => enabledOnly(listChatOptions()), [enabledOnly]);
   const embedOptions = useMemo(() => listEmbedOptions(), []);
   // Hide retired/deprecated embedders from NEW selection, but keep the one the
   // user is currently bound to visible so the picker reflects their choice.
   const visibleEmbedOptions = useMemo(
     () =>
-      filterInstalledEmbedOptions(embedOptions, installedEmbedIds, draftBindings.embedPresetId).filter(
-        (o) => !o.deprecated || o.id === draftBindings.embedPresetId,
+      filterInstalledEmbedOptions(embedOptions, installedEmbedIds, modelBindings.embedPresetId).filter(
+        (o) => !o.deprecated || o.id === modelBindings.embedPresetId,
       ),
-    [embedOptions, installedEmbedIds, draftBindings.embedPresetId],
+    [embedOptions, installedEmbedIds, modelBindings.embedPresetId],
   );
 
+  const groups = [
+    {
+      title: pick("Çalışma araçları", "Study tools"),
+      tasks: [
+        ["chat", pick("Sohbet", "Chat"), pick("Araç kullanabilen modeller listelenir.", "Only models that support tools are listed.")],
+        ["summary", pick("Özet ve dersler", "Summaries and lessons"), pick("Özetler, ders içerikleri ve kavram çıkarımı.", "Summaries, lessons and concept extraction.")],
+        ["quick", pick("Hızlı görevler", "Quick tasks"), pick("Etiket ve başlık gibi kısa metinler.", "Short text such as tags and titles.")],
+        ["flashcardGen", pick("Kart üretimi", "Flashcard generation"), pick("Kaynaklardan ve yol haritasından kart hazırlar.", "Creates flashcards from sources and roadmap topics.")],
+        ["roadmapGen", pick("Yol haritası", "Roadmap"), pick("Öğrenme adımlarını ve alt konuları planlar.", "Plans study steps and subtopics.")],
+      ],
+    },
+    {
+      title: pick("Makale analizi", "Article analysis"),
+      tasks: [
+        ["analysisExtract", pick("Çıkarım", "Extraction"), pick("Uzun makalelerin bölümlerini özetler.", "Extracts section notes from long papers.")],
+        ["analysisSynthesize", pick("Sentez", "Synthesis"), pick("Okuma dosyasını ve asistan yanıtlarını yazar.", "Writes the reading brief and assistant responses.")],
+        ["analysisCritique", pick("Eleştiri", "Critique"), pick("Varsayımları ve sınırlılıkları inceler.", "Examines assumptions and limitations.")],
+      ],
+    },
+  ] as const;
+
   return (
-    <SettingsPage
-      title={t("varsayilan_modeller")}
-      description={pick(
-        "Hangi görevin hangi modele gideceği. Her çağrıda manuel olarak değiştirebilirsin.",
-        "Which task goes to which model. You can override manually on every call.",
-      )}
-    >
-      <SettingsSection>
+    <SettingsPage title={t("varsayilan_modeller")}
+      description={pick("Her görev için bir model seç. Seçimlerin hemen kaydedilir.", "Choose a model for each task. Changes are saved immediately.")}>
+      <details className="group rounded-lg border border-rule bg-paper-2">
+        <summary className="flex list-none items-center gap-3 px-5 py-4 text-sm font-medium">
+          <Sparkles className="size-4 shrink-0 text-accent" aria-hidden />
+          {pick("Hızlı başlangıç ile tüm görevleri ayarla", "Configure all tasks with Quick start")}
+          <ChevronDown className="ml-auto size-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <QuickStartRow keys={keys} />
+      </details>
+      {groups.map(({ title, tasks }) => (
+        <SettingsSection key={title} title={title}>
+          <SettingsGroup>
+            {tasks.map(([task, label, hint]) => (
+              <ChatModelRow key={task} label={label} hint={hint} value={modelBindings[task]}
+                onChange={(v) => chooseModel(task, v)}
+                options={task === "chat" ? chatOptions : summaryOptions} keys={keys} />
+            ))}
+          </SettingsGroup>
+        </SettingsSection>
+      ))}
+      <SettingsSection title={pick("Kaynaklar", "Sources")}>
         <SettingsGroup>
-          <QuickStartRow
-            keys={keys}
-            onApplied={(applied) =>
-              setDraftBindings((prev) => ({ ...prev, ...applied }))
-            }
-          />
-        </SettingsGroup>
-      </SettingsSection>
-
-      <SettingsSection title={pick("Görev modelleri", "Task models")}>
-        <SettingsGroup>
-          <ChatModelRow
-            label={t("sohbet_derin_analiz")}
-            value={draftBindings.chat}
-            onChange={(v) => setDraftBinding("chat", v)}
-            options={chatOptions}
-            keys={keys}
-            hint={pick(
-              "Notebook chat tool kullanımına ihtiyaç duyar — yalnız tool destekli modeller listelenir.",
-              "Notebook chat needs tool use — only tool-capable models are listed.",
-            )}
-          />
-          <ChatModelRow
-            label={t("ozetleme_flashcard")}
-            value={draftBindings.summary}
-            onChange={(v) => setDraftBinding("summary", v)}
-            options={summaryOptions}
-            keys={keys}
-            hint={pick(
-              "Özet ve flashcard hazırlama — dengeli model önerilir.",
-              "Summarization and flashcard prep — a balanced model is recommended.",
-            )}
-          />
-          <ChatModelRow
-            label={pick("Hızlı görevler (tag, başlık)", "Quick tasks (tags, titles)")}
-            value={draftBindings.quick}
-            onChange={(v) => setDraftBinding("quick", v)}
-            options={quickOptions}
-            keys={keys}
-            hint={pick(
-              "Tag ve başlık üretimi — haiku-sınıf modeller en ucuzu.",
-              "Tag and title generation — haiku-class models are the cheapest.",
-            )}
-          />
-          <ChatModelRow
-            label={pick("Roadmap üretimi", "Roadmap generation")}
-            value={draftBindings.roadmapGen}
-            onChange={(v) => setDraftBinding("roadmapGen", v)}
-            options={summaryOptions}
-            keys={keys}
-            hint={pick(
-              "Roadmap sihirbazı ve alt konu üretimi — dengeli bir model önerilir.",
-              "The roadmap wizard + subtask generation — a balanced model is recommended.",
-            )}
-          />
-          <ChatModelRow
-            label={pick("Makale analizi · Çıkarım", "Article analysis · Extraction")}
-            value={draftBindings.analysisExtract}
-            onChange={(v) => setDraftBinding("analysisExtract", v)}
-            options={summaryOptions}
-            keys={keys}
-            hint={pick(
-              "Uzun makalelerde bölüm özetlerini çıkarır. OpenRouter ve özel modeller de seçilebilir.",
-              "Extracts section notes for long papers. OpenRouter and custom models are also selectable.",
-            )}
-          />
-          <ChatModelRow
-            label={pick("Makale analizi · Sentez", "Article analysis · Synthesis")}
-            value={draftBindings.analysisSynthesize}
-            onChange={(v) => setDraftBinding("analysisSynthesize", v)}
-            options={summaryOptions}
-            keys={keys}
-            hint={pick(
-              "Okuma dosyasını ve analiz asistanının yanıtlarını yazar. OpenRouter ve özel modeller de seçilebilir.",
-              "Writes the reading brief and assistant responses. OpenRouter and custom models are also selectable.",
-            )}
-          />
-          <ModelRow
-            label={pick("Embedding (varsayılan)", "Embedding (default)")}
-            value={draftBindings.embedPresetId}
-            onChange={(v) => setDraftBinding("embedPresetId", v)}
+          <ModelRow label={pick("Embedding modeli", "Embedding model")}
+            value={modelBindings.embedPresetId}
+            onChange={(v) => chooseModel("embedPresetId", v)}
             options={visibleEmbedOptions}
-            hint={pick(
-              "Yeni source'lar bu modelle gömülür. Mevcut workspace'leri yeniden gömmek için Embedding sayfasını kullan.",
-              "New sources are embedded with this model. To reembed existing workspaces, use the Embedding page.",
-            )}
-            note={pick(
-              "Mevcut chunks değişmez; yeniden gömmek için Embedding sayfası → 'Yeniden göm' kullan.",
-              "Existing chunks are not touched; to reembed, use the Embedding page → 'Reembed'.",
-            )}
-          />
+            hint={pick("Yeni kaynaklar için geçerlidir. Mevcut kaynakları Embedding sayfasından yeniden işle.",
+              "Applies to new sources. Reprocess existing sources from the Embedding page.")} />
         </SettingsGroup>
       </SettingsSection>
-
-      <div className="sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-lg border border-rule-strong bg-paper px-4 py-3 shadow-[var(--shadow-medium)]">
-        <span className="font-mono text-[11.5px] text-ink-3">
-          {isModelDraftDirty
-            ? pick("Kaydedilmemiş değişiklikler var.", "You have unsaved changes.")
-            : pick("Tüm değişiklikler kaydedildi.", "All changes saved.")}
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleDiscardModels}
-            disabled={!isModelDraftDirty}
-          >
-            {pick("Vazgeç", "Discard")}
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={handleSaveModels}
-            disabled={!isModelDraftDirty}
-          >
-            {pick("Kaydet", "Save")}
-          </Button>
-        </div>
-      </div>
     </SettingsPage>
   );
 }

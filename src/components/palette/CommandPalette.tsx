@@ -13,6 +13,8 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { filterSettingsSections } from "@/components/settings/layout/settings-nav";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocalePick } from "@/i18n/IntlProvider";
@@ -69,6 +71,7 @@ export function CommandPalette({
   onOpenChange,
 }: CommandPaletteProps): React.ReactElement | null {
   const pick = useLocalePick();
+  const settings = useTranslations("settings");
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -141,6 +144,9 @@ export function CommandPalette({
 
   if (!open) return null;
 
+  const sections = filterSettingsSections(query, (id) => settings(`nav.${id}`))
+    .filter(({ id }) => query.trim() || ["appearance", "providers", "models", "learning"].includes(id));
+
   function handleSelect(href: string): void {
     onOpenChange(false);
     router.push(href);
@@ -153,7 +159,7 @@ export function CommandPalette({
       label={pick("Komut paleti", "Command palette")}
       shouldFilter={false}
       overlayClassName={cn(
-        "fixed inset-0 z-[59] bg-ink/40 backdrop-blur-sm",
+        "fixed inset-0 z-[59] bg-black/45 backdrop-blur-sm",
       )}
       contentClassName={cn(
         "fixed left-1/2 top-[10vh] z-[60] w-[92vw] max-w-[640px] -translate-x-1/2",
@@ -165,22 +171,23 @@ export function CommandPalette({
           aria-label on the inner listbox; it doesn't satisfy Radix's check.
           Render a visually-hidden Title here so the warning clears and the
           AT user gets a proper announce. */}
+      <Dialog.Description className="sr-only">{pick("Kütüphanede ve ayarlarda ara", "Search library and settings")}</Dialog.Description>
       <Dialog.Title className="sr-only">
         {pick("Komut paleti", "Command palette")}
       </Dialog.Title>
       <div className="flex items-center gap-2 border-b border-rule px-4">
-        <Search aria-hidden className="h-4 w-4 shrink-0 text-ink-4" />
+        <Search aria-hidden className="h-4 w-4 shrink-0 text-ink-3" />
         <Command.Input
           autoFocus
           value={query}
           onValueChange={setQuery}
           placeholder={pick(
-            "Ara: workspace, kaynak, kart, alıntı…",
-            "Search: workspaces, sources, cards, highlights…",
+            "Çalışma alanı, kaynak, kart veya ayar ara…",
+            "Search workspaces, sources, cards or settings…",
           )}
           className={cn(
             "h-12 w-full bg-transparent text-[14px] text-ink outline-none",
-            "placeholder:text-ink-4",
+            "placeholder:text-ink-3",
           )}
         />
         {loading ? (
@@ -197,10 +204,10 @@ export function CommandPalette({
           "[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5",
           "[&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium",
           "[&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wide",
-          "[&_[cmdk-group-heading]]:text-ink-4",
+          "[&_[cmdk-group-heading]]:text-ink-3",
         )}
       >
-        <Command.Empty className="px-4 py-8 text-center text-[13px] text-ink-4">
+        <Command.Empty className="px-4 py-8 text-center text-[13px] text-ink-3">
           {query.trim().length === 0
             ? pick(
                 "Aramaya başla…",
@@ -260,6 +267,16 @@ export function CommandPalette({
             </Command.Group>
           );
         })}
+        {sections.length > 0 && (
+          <Command.Group heading={settings("ayarlar")}>
+            {sections.map(({ id, icon: Icon, href }) => (
+              <Command.Item key={id} value={href} onSelect={() => handleSelect(href)}
+                className="flex cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm data-[selected=true]:bg-accent-wash data-[selected=true]:text-accent-ink">
+                <Icon className="size-4" aria-hidden />{settings(`nav.${id}`)}
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
       </Command.List>
     </Command.Dialog>
   );

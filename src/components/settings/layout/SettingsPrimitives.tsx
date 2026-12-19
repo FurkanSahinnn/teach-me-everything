@@ -13,15 +13,15 @@ type PageProps = {
 /** One settings section page: title row plus stacked sections. */
 export function SettingsPage({ title, description, actions, children }: PageProps) {
   return (
-    <div className="mx-auto w-full max-w-[880px] pb-16">
-      <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <div className="@container/settings min-w-0 pb-12 [overflow-wrap:anywhere]">
+      <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-6">
         <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
+          <h1 className="page-title text-ink">{title}</h1>
           {description ? (
-            <p className="mt-1 max-w-[68ch] text-[13px] leading-5 text-ink-3">{description}</p>
+            <p className="mt-2 max-w-[74ch] text-[length:var(--type-base)] leading-relaxed text-ink-3">{description}</p>
           ) : null}
         </div>
-        {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+        {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
       </header>
       <div className="space-y-8">{children}</div>
     </div>
@@ -40,16 +40,16 @@ export function SettingsSection({ title, description, action, children, id }: Se
   return (
     <section id={id} className="space-y-3">
       {title || action ? (
-        <div className="flex items-end justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             {title ? (
-              <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+              <h2 className="text-[length:var(--type-xl)] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
             ) : null}
             {description ? (
-              <p className="mt-0.5 max-w-[68ch] text-[12.5px] leading-5 text-ink-3">{description}</p>
+              <p className="mt-0.5 max-w-[68ch] text-[length:var(--type-sm)] leading-5 text-ink-3">{description}</p>
             ) : null}
           </div>
-          {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+          {action ? <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div> : null}
         </div>
       ) : null}
       {children}
@@ -93,15 +93,15 @@ export function SettingsRow({ title, description, control, children, htmlFor }: 
     title
   );
   return (
-    <div className="px-4 py-3.5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <div className="@container/row px-4 py-[calc(var(--pad-y)+0.5rem)] @2xl/settings:px-5">
+      <div className="flex flex-col gap-3 @xl/row:flex-row @xl/row:items-center @xl/row:justify-between @xl/row:gap-5">
         <div className="min-w-0">
-          <div className="text-[13.5px] font-medium leading-5 text-ink">{titleNode}</div>
+          <div className="text-[length:var(--type-base)] font-semibold leading-5 text-ink">{titleNode}</div>
           {description ? (
-            <div className="mt-0.5 max-w-[60ch] text-[12.5px] leading-5 text-ink-3">{description}</div>
+            <div className="mt-1 max-w-[60ch] text-[length:var(--type-sm)] leading-5 text-ink-3">{description}</div>
           ) : null}
         </div>
-        {control ? <div className="flex shrink-0 items-center gap-2 sm:justify-end">{control}</div> : null}
+        {control ? <div className="flex max-w-full flex-wrap items-center gap-2 @xl/row:max-w-[60%] @xl/row:justify-end">{control}</div> : null}
       </div>
       {children ? <div className="mt-3">{children}</div> : null}
     </div>

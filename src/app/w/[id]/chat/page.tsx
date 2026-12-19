@@ -20,6 +20,7 @@
 
 import { notFound } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { AppShell } from "@/components/shell/AppShell";
 import { WorkspaceChatPanel } from "@/components/notebook/WorkspaceChatPanel";
 import { useLocalePick } from "@/i18n/IntlProvider";
@@ -64,7 +65,7 @@ export default function WorkspaceChatPage() {
       breadcrumb={breadcrumb}
     >
       <div className="flex h-[calc(100dvh-136px)] min-h-72 flex-col md:h-full md:min-h-0" data-testid="workspace-chat-page">
-        <WorkspaceChatPanel
+        {workspace === undefined ? <Skeleton variant="rect" height={260} /> : <WorkspaceChatPanel
           workspaceId={workspaceId}
           threads={chat.threads}
           activeThreadId={chat.activeThreadId ?? null}
@@ -85,7 +86,7 @@ export default function WorkspaceChatPage() {
           retry={chat.retry}
           fork={chat.fork}
           hasNoSources={hasNoSources}
-        />
+        />}
       </div>
     </AppShell>
   );

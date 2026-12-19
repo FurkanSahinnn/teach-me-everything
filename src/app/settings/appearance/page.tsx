@@ -2,8 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { SettingsPage, SettingsSection } from "@/components/settings/layout/SettingsPrimitives";
-import { SettingsGroup } from "@/components/settings/layout/SettingsPrimitives";
+import { SettingsPage } from "@/components/settings/layout/SettingsPrimitives";
 import { AppearancePreferenceRows } from "@/components/settings/PreferenceRows";
 
 export default function AppearanceSettingsPage() {
@@ -17,11 +16,7 @@ export default function AppearanceSettingsPage() {
         "Theme, font and density. Applied instantly.",
       )}
     >
-      <SettingsSection>
-        <SettingsGroup>
-          <AppearancePreferenceRows />
-        </SettingsGroup>
-      </SettingsSection>
+      <AppearancePreferenceRows />
     </SettingsPage>
   );
 }

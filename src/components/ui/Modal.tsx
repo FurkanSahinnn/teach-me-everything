@@ -178,7 +178,7 @@ export function Modal({
       <div
         aria-hidden="true"
         className={cn(
-          "absolute inset-0 bg-ink/45 backdrop-blur-[2px]",
+          "pointer-events-none absolute inset-0 bg-black/45 backdrop-blur-[3px]",
           "transition-opacity duration-[160ms] ease-[cubic-bezier(0.2,0.6,0.2,1)]",
           entered ? "opacity-100" : "opacity-0",
         )}
@@ -207,7 +207,7 @@ export function Modal({
               {title && (
                 <h2
                   id={titleId}
-                  className="font-serif text-[18px] font-medium leading-tight text-ink"
+                  className="font-serif text-[22px] leading-tight tracking-tight text-ink"
                 >
                   {title}
                 </h2>
@@ -244,7 +244,7 @@ export function Modal({
           {children}
         </div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-rule-soft bg-paper-2 px-5 py-3 rounded-b-[var(--radius-lg)]">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule bg-paper-2 px-4 py-3 rounded-b-[var(--radius-lg)]">
             {footer}
           </div>
         )}

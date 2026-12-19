@@ -5,26 +5,27 @@ The token system and UI primitives of Teach Me Everything. The single source of 
 ## Rules
 
 - **Tokens first.** A new color, font, radius, shadow or spacing value is added as a token in `globals.css` (`@theme`, and every theme block if it varies by theme) and documented here before any component uses it. No raw hex values or ad hoc font stacks in components.
-- **No `dark:` prefix.** Themes switch through CSS variables under `data-theme`, so a token-based class (`bg-paper`, `text-ink`) is already correct in every theme. Tailwind's `dark:` variant follows `prefers-color-scheme`, not `data-theme`, and does not match the app's themes. (A few legacy usages remain in `src/components/notes/EmbedAsSourceButton.tsx`, `src/components/notes/NoteTreeContextMenu.tsx` and `src/app/settings/page.tsx`; do not copy them.)
+- **No `dark:` prefix.** Themes switch through CSS variables under `data-theme`, so a token-based class (`bg-paper`, `text-ink`) is already correct in every theme. Tailwind's `dark:` variant follows `prefers-color-scheme`, not `data-theme`, and does not match the app's themes. (A few legacy usages remain in `src/components/notes/EmbedAsSourceButton.tsx`, and `src/components/notes/NoteTreeContextMenu.tsx`; do not copy them.)
 - **Primitives before one-offs.** Use `src/components/ui/*` and the icon barrel before writing new markup.
 - Every UI string goes through i18n (TR + EN), see `messages/{tr,en}.json`.
 
 ## Tailwind v4 setup
 
-`globals.css` starts with `@import "tailwindcss"` and the KaTeX stylesheet, then declares an `@theme` block. Tokens named `--color-*`, `--radius-*`, `--shadow-*`, `--font-*`, `--ease-*`, `--duration-*` become Tailwind utilities (`bg-paper-2`, `text-ink-3`, `border-rule`, `rounded-[var(--radius-sm)]`, `shadow-[var(--shadow-soft)]`). Custom utilities are declared with `@utility`: `paper-grid`, `no-scrollbar`, `eyebrow`, `page-container`, `grain`.
+`globals.css` starts with `@import "tailwindcss"` and the KaTeX stylesheet, then declares an `@theme` block. Tokens named `--color-*`, `--radius-*`, `--shadow-*`, `--font-*`, `--ease-*`, `--duration-*` become Tailwind utilities (`bg-paper-2`, `text-ink-3`, `border-rule`, `rounded-[var(--radius-sm)]`, `shadow-[var(--shadow-soft)]`). Custom utilities are declared with `@utility`: `paper-grid`, `no-scrollbar`, `eyebrow`, `page-container`, `page-title`, `grain`.
 
 ## Color tokens
 
-Each theme redefines the same names (values below are the `white` theme, which is also the `:root` default; the `@theme` block holds the same values).
+The `white` theme supplies the `:root` fallback. Check the theme selectors after `@theme` for the rendered values.
 
 | Group | Tokens | White values |
 |---|---|---|
-| Surface (`paper`) | `paper`, `paper-2`, `paper-3`, `paper-4` | `#FFFFFF`, `#FAFAF9`, `#F4F4F2`, `#EDEDEA` |
-| Border (`rule`) | `rule`, `rule-soft`, `rule-strong` | `#E5E5E1`, `#EFEEEA`, `#D4D3CD` |
-| Text (`ink`) | `ink`, `ink-2` ... `ink-5` | `#0F0F0E`, `#2B2B29`, `#5C5B57`, `#8B8A85`, `#B8B7B1` |
-| Accent | `accent`, `accent-hot`, `accent-soft`, `accent-wash`, `accent-ink` | `#B86A2B`, `#C26A2E`, `#E8C9A8`, `#FCEFDC`, `#6E3A0F` |
+| Surface (`paper`) | `paper`, `paper-2`, `paper-3`, `paper-4` | `#FDFDFC`, `#F6F5F2`, `#ECEAE4`, `#E2DFD7` |
+| Border (`rule`) | `rule`, `rule-soft`, `rule-strong` | `#DCD9D0`, `#E8E5DD`, `#C4C0B5` |
+| Text (`ink`) | `ink`, `ink-2` ... `ink-5` | `#111110`, `#2A2927`, `#575550`, `#84817A`, `#B2AEA6` |
+| Accent | `accent`, `accent-hot`, `accent-soft`, `accent-wash`, `accent-ink` | `#C06221`, `#A85116`, `#E9C5A3`, `#FBF0E4`, `#6B330C` |
+| Filled controls | `action`, `on-action` | `accent-hot`, `paper`. GitHub Dark, Nord and Monokai use `accent` as the fill. |
 | Tags | `moss`, `plum`, `slate` | `#4E5E3E`, `#6B3A5E`, `#3C4A58` (not redefined per theme) |
-| Semantic | `ok`, `warn`, `err` | `#4E6E3E`, `#A86A1C`, `#8E2F2F` (overridden in `dark` and `github`) |
+| Semantic | `ok`, `warn`, `err` | `#2E7D32`, `#B4690E`, `#C62828` |
 | Chart series | `series-1` (Codex), `series-2` (Claude) | `#2a78d6`, `#eb6834`; sepia `#2a78d6`/`#c4501f`; dark and github `#3987e5`/`#d95926` |
 
 Chart series colors identify a provider wherever it appears (usage chart, limit meters, breakdown dots); they never encode rank and are never reused for status. Each theme's pair was checked with the dataviz palette validator against that theme's `paper-2` surface (lightness band, chroma, CVD and normal-vision separation, 3:1 contrast). Text next to a series mark stays in ink tokens. Parts of one total (token types) use the neutral `ink-5 … ink` steps instead of series hues.
@@ -33,21 +34,22 @@ Usage convention: `paper` is the page, `paper-2` sidebars and sunken areas, `pap
 
 ## Themes
 
-Four themes, selected with `data-theme` on `<html>`. The `Theme` type in `src/stores/prefs.ts` is `"white" | "sepia" | "dark" | "github"`.
+The `Theme` type lives in `src/stores/prefs.ts`. Both the compact theme switcher and the Appearance page read `THEME_OPTIONS` in `PreferenceRows.tsx`. Theme previews apply `data-theme` to their own containers so the same color tokens paint previews and full pages.
 
-| Theme | Character | Paper (base) | Ink | Accent | `color-scheme` |
+| Theme | Display name | Paper | Ink | Accent | Scheme |
 |---|---|---|---|---|---|
-| `white` | clean minimal; also the `:root` fallback | `#FFFFFF` | `#0F0F0E` | `#B86A2B` | light |
-| `sepia` | warm parchment, reading; border-heavy, almost no shadow | `#F6EAD2` | `#2E1F0E` | `#B86A2B` | light |
-| `dark` | warm dark; border plus soft shadow | `#11100E` | `#F5F0E7` | `#D99A5E` | dark |
-| `github` | GitHub Dark (Primer palette); border-first, ring on overlays | `#0D1117` | `#E6EDF3` | `#58A6FF` | dark |
+| `white` | Ivory | `#FDFDFC` | `#111110` | `#C06221` | light |
+| `github-light` | GitHub Light | `#FFFFFF` | `#1F2328` | `#0969DA` | light |
+| `sepia` | Sepia | `#F5ECD8` | `#26190B` | `#A64B17` | light |
+| `dark` | Obsidian Dark | `#101216` | `#F1F3F7` | `#E59947` | dark |
+| `github` | GitHub Dark | `#0D1117` | `#E6EDF3` | `#58A6FF` | dark |
+| `dracula` | Dracula | `#282A36` | `#F8F8F2` | `#BD93F9` | dark |
+| `monokai` | Monokai Pro | `#2D2A2E` | `#FCFCFA` | `#FFD866` | dark |
+| `nord` | Nord | `#2E3440` | `#ECEFF4` | `#88C0D0` | dark |
+| `catppuccin` | Catppuccin Mocha | `#1E1E2E` | `#CDD6F4` | `#CBA6F7` | dark |
+| `tokyo-night` | Tokyo Night | `#1A1B26` | `#C0CAF5` | `#7AA2F7` | dark |
 
-How switching works:
-
-- `usePrefs` (`src/stores/prefs.ts`) holds `theme`, `themeFollowsSystem` and `density`, and mirrors them to `data-theme` / `data-density` on `<html>`. The store default is `dark`.
-- `themeInitScript` (`src/lib/utils/theme-script.ts`), inlined in `<head>` by `src/app/layout.tsx`, reads `tme:prefs` from localStorage before hydration so the first paint has the right theme (default `dark`; with "follow system" it picks `dark` or `white`).
-- `ThemeToggle` (`src/components/ui/ThemeToggle.tsx`) is a four-option radiogroup (White, Sepia, Dark, GitHub); `TweaksPanel` (`src/components/shell/TweaksPanel.tsx`) exposes theme, language and width.
-- Shadows are theme-specific: every theme block redefines `--shadow-soft`, `--shadow-medium`, `--shadow-deep`, `--shadow-lift`.
+`usePrefs` mirrors `theme`, `density` and `headingFont` to `data-theme`, `data-density` and `data-heading-font` on `<html>`. Keep `themeInitScript` in `src/lib/utils/theme-script.ts` in sync for the first paint. The default is `dark`. Following the system switches between `dark` and `white`.
 
 ### Density
 
@@ -64,17 +66,13 @@ How switching works:
 
 ## Typography
 
-Fonts are loaded in `src/app/layout.tsx` with `next/font/google` (self-hosted at build, `display: "swap"`) and exposed as CSS variables on `<html>`:
+System fonts keep the app usable offline. The families in `globals.css` start with Segoe UI for `font-sans`, Charter for `font-serif` and Cascadia Code for `font-mono`. Use `page-title` for page headings. Selecting sans-serif in Appearance overrides heading typography independently of reading text and code.
 
-| Loader | Variable | Weights / subsets | Token | Fallbacks |
-|---|---|---|---|---|
-| `Source_Serif_4` | `--font-source-serif` | 400-700; latin, latin-ext | `--font-serif` | Charter, Iowan Old Style, Georgia, serif |
-| `Geist` | `--font-geist` | default; latin, latin-ext | `--font-sans` | system sans |
-| `JetBrains_Mono` | `--font-jetbrains-mono` | 400, 500; latin | `--font-mono` | SF Mono, ui-monospace, Menlo |
+## Shell and settings
 
-- `body` is `font-sans`. Serif is for reading surfaces and headings that need it; mono is for code, keys and eyebrow labels.
-- `eyebrow` utility: mono, `--type-xs`, 0.08em tracking, uppercase, `ink-3`.
-- A new font means a new loader in `layout.tsx` plus a `--font-*` token in `@theme`.
+`AppShell` provides the workspace sidebar, responsive drawer, search and quick notes. Settings supplies its own sidebar through the same slot. Define sections and bilingual search terms in `src/components/settings/layout/settings-nav.ts`. Both the settings menu and the command palette use these entries.
+
+Compose pages from `SettingsPage`, `SettingsSection`, `SettingsGroup` and `SettingsRow`. Use the named `settings` and `row` containers for responsive controls so the layout follows the space available after navigation. Provide a matching accessible name for each control. Check narrow widths, keyboard navigation and persistence across a reload.
 
 ## Radius, motion, layout
 
@@ -126,10 +124,10 @@ Rendered by `MarkdownPreview` (`src/components/markdown/MarkdownPreview.tsx`) un
 
 The CodeMirror editor is themed in JS (`EditorView.theme` in `src/lib/notes/cm6-extensions.ts` and each live-preview module) and only references tokens; `.tme-note-editor` receives the same `--md-code-*` variables as `.markdown-preview`, so code looks identical in live preview and reading view. Token colours come from `src/lib/notes/live-preview/highlight-style.ts`, never CodeMirror's `defaultHighlightStyle` (light-only, underlines headings).
 
-User colour palettes (`DEFAULT_TEXT_COLORS`, `DEFAULT_BACKGROUND_COLORS` in `src/lib/notes/editor-prefs.ts`) are content, not UI tokens: they are written into the user's markdown and must stay legible on all four themes, so text colours are mid-tones and background colours carry ~35% alpha.
+User colour palettes (`DEFAULT_TEXT_COLORS`, `DEFAULT_BACKGROUND_COLORS` in `src/lib/notes/editor-prefs.ts`) are content, not UI tokens: they are written into the user's markdown and must stay legible on all themes, so text colours are mid-tones and background colours carry ~35% alpha.
 
 ## Adding to the system
 
-1. Add the token to `@theme`; if it differs by theme, add it to all four theme blocks (`white`, `sepia`, `dark`, `github`) and check contrast in each.
+1. Add the token to `@theme`; if it differs by theme, add it to all theme blocks and check contrast in each.
 2. Document it in this file.
 3. Use the token-based utility in the component. Add a variant to the relevant primitive rather than restyling it at the call site.

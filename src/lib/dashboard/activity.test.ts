@@ -135,6 +135,20 @@ describe("buildDashboardActivity", () => {
     ]);
   });
 
+  it("groups reviews by local day and workspace and links to the latest review", () => {
+    const { recent } = buildDashboardActivity({
+      flashcards: [], chatMessages: [], sources: [], highlights: [], quizSessions: [],
+      reviewLogs: [
+        review({ id: "a", reviewedAt: TODAY_09 }),
+        review({ id: "b", reviewedAt: TODAY_09 + 1000 }),
+        review({ id: "c", reviewedAt: TODAY_09, workspaceId: "other" }),
+        review({ id: "d", reviewedAt: YESTERDAY }),
+      ],
+    }, NOW);
+    expect(recent).toHaveLength(3);
+    expect(recent[0]).toMatchObject({ id: "review:b", title: "2 tekrar tamamlandı", workspaceId: "ws" });
+  });
+
   it("sorts Recent activity by real timestamps and ignores empty user chat", () => {
     const activity = buildDashboardActivity(
       {

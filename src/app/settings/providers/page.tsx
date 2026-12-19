@@ -15,8 +15,8 @@ export default function ProvidersSettingsPage() {
     <SettingsPage
       title={t("nav.providers")}
       description={pick(
-        "Bilgisayarındaki Claude Code ve Codex CLI'ları otomatik bulunur ve kendi aboneliğinle çalışır. Bulut sağlayıcılar için kendi API anahtarını girersin (BYOK). Kapattığın sağlayıcılar model seçicilerde görünmez.",
-        "The Claude Code and Codex CLIs on this computer are detected automatically and run on your own subscription. For cloud providers you enter your own API key (BYOK). Providers you switch off are hidden from the model pickers.",
+        "Yerel araçları ve API anahtarlarını yönet. Kapattığın sağlayıcılar yeni model seçimlerinde gizlenir.",
+        "Manage local tools and API keys. Disabled providers are hidden when choosing new models.",
       )}
     >
       <VaultBanner />

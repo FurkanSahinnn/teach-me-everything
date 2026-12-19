@@ -18,10 +18,11 @@ export type WorkspaceQuickStats = {
 type Props = {
   workspaceId: string;
   firstSourceHref: string;
+  sourceTitle?: string;
   stats: WorkspaceQuickStats;
 };
 
-export function WorkspaceQuickActions({ workspaceId, firstSourceHref, stats }: Props) {
+export function WorkspaceQuickActions({ workspaceId, firstSourceHref, sourceTitle, stats }: Props) {
   const t = useTranslations("workspace");
 
   const cardsSubtitle =
@@ -41,13 +42,13 @@ export function WorkspaceQuickActions({ workspaceId, firstSourceHref, stats }: P
       : t("quick_map_counts", { concepts: stats.conceptCount, links: stats.conceptEdgeCount });
 
   return (
-    <section className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <QuickAction
+    <section className="mb-7 grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+      {firstSourceHref !== `/w/${workspaceId}` && <QuickAction
         href={firstSourceHref}
         icon={BookOpen}
         title={t("okumaya_basla")}
-        subtitle={t("quick_read_resume")}
-      />
+        subtitle={sourceTitle || t("quick_read_resume")}
+      />}
       <QuickAction
         href={`/w/${workspaceId}/cards`}
         icon={Layers}
@@ -81,11 +82,15 @@ function QuickAction({ href, icon: Icon, title, subtitle }: QuickActionProps) {
   return (
     <Link
       href={href}
-      className="group rounded-[var(--radius-lg)] border border-rule bg-paper-2 p-4 shadow-[var(--shadow-soft)] transition-[background,border-color,transform] duration-[160ms] hover:-translate-y-[1px] hover:border-rule-strong hover:bg-paper-3"
+      className="group flex min-w-0 items-center gap-3 rounded-lg border border-rule bg-paper-2 p-3.5 transition-colors hover:border-accent-soft hover:bg-accent-wash"
     >
-      <Icon className="h-4 w-4 text-accent" aria-hidden />
-      <div className="mt-4 text-[14px] font-semibold text-ink">{title}</div>
-      <div className="mt-1 text-[12.5px] leading-5 text-ink-3">{subtitle}</div>
+      <span className="grid size-9 shrink-0 place-items-center rounded-sm border border-rule bg-paper text-accent-ink">
+        <Icon className="size-[17px]" aria-hidden />
+      </span>
+      <div className="min-w-0">
+        <div className="text-sm font-semibold text-ink">{title}</div>
+        <div className="mt-0.5 truncate text-xs text-ink-3" title={subtitle}>{subtitle}</div>
+      </div>
     </Link>
   );
 }

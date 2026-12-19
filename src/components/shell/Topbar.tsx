@@ -1,15 +1,13 @@
 "use client";
 
 import {
-  Bell,
   ChevronRight,
   HelpCircle,
   Menu,
-  Plus,
+  NotebookPen,
   Receipt,
   Search,
-  X,
-} from "lucide-react";
+} from "@/components/icons";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -17,7 +15,6 @@ import { CommandPalette } from "@/components/palette/CommandPalette";
 import { ShortcutsHelpModal } from "@/components/shortcuts/ShortcutsHelpModal";
 import { PALETTE_OPEN_EVENT } from "@/components/mounts/EventBridgeMount";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { useTotalCost } from "@/lib/db/hooks";
@@ -29,8 +26,9 @@ type TopbarProps = {
   actions?: React.ReactNode | undefined;
   className?: string | undefined;
   onMenuClick?: () => void;
-  searchOpen?: boolean;
-  onSearchOpenChange?: (open: boolean) => void;
+  onQuickNote: () => void;
+  searchOpen: boolean;
+  onSearchOpenChange: (open: boolean) => void;
 };
 
 export function Topbar({
@@ -39,25 +37,16 @@ export function Topbar({
   actions,
   className,
   onMenuClick,
+  onQuickNote,
   searchOpen,
-  onSearchOpenChange,
+  onSearchOpenChange: setPaletteOpen,
 }: TopbarProps) {
   const pick = useLocalePick();
-  const [query, setQuery] = useState("");
-  const [internalSearch, setInternalSearch] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const isSearchOpen = searchOpen ?? internalSearch;
-  const setSearchOpen = onSearchOpenChange ?? setInternalSearch;
-
+  const [shortcut, setShortcut] = useState("Ctrl K");
   useEffect(() => {
-    if (!isSearchOpen) return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setSearchOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isSearchOpen, setSearchOpen]);
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) queueMicrotask(() => setShortcut("⌘ K"));
+  }, []);
 
   // Global ⌘K / Ctrl+K shortcut — opens the command palette from anywhere.
   useEffect(() => {
@@ -69,7 +58,7 @@ export function Topbar({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [setPaletteOpen]);
 
   // Phase 7.5.B-tail — Native menu / tray Cmd+K routes through the
   // EventBridgeMount and surfaces here as a window CustomEvent so the
@@ -78,7 +67,7 @@ export function Topbar({
     const onPaletteOpen = (): void => setPaletteOpen(true);
     window.addEventListener(PALETTE_OPEN_EVENT, onPaletteOpen);
     return () => window.removeEventListener(PALETTE_OPEN_EVENT, onPaletteOpen);
-  }, []);
+  }, [setPaletteOpen]);
 
   // Global "?" shortcut — opens the keyboard-shortcuts help modal. Skipped
   // when focus is in an input/textarea/contenteditable so the user can type a
@@ -112,6 +101,8 @@ export function Topbar({
       >
         <button
           type="button"
+          id="app-menu-trigger"
+          aria-haspopup="dialog"
           onClick={onMenuClick}
           aria-label={pick("Menüyü aç", "Open menu")}
           className={cn(
@@ -125,15 +116,15 @@ export function Topbar({
         </button>
 
         {breadcrumb && breadcrumb.length > 0 ? (
-          <nav className="hidden min-w-0 items-center gap-1.5 text-[13px] text-ink-3 md:flex">
+          <nav aria-label={pick("Konum", "Breadcrumb")} className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-3 md:flex">
             {breadcrumb.map((segment, i) => (
               <span
                 key={`${segment}-${i}`}
-                className="inline-flex min-w-0 items-center gap-1.5"
+                className={cn("inline-flex min-w-0 items-center gap-1.5", i < breadcrumb.length - 1 && "max-md:hidden")}
               >
                 {i > 0 ? (
                   <ChevronRight
-                    className="h-3 w-3 shrink-0 text-ink-4"
+                    className="h-3 w-3 shrink-0 text-ink-4 max-md:hidden"
                     aria-hidden
                   />
                 ) : null}
@@ -149,7 +140,7 @@ export function Topbar({
             ))}
           </nav>
         ) : title ? (
-          <h1 className="truncate text-[14px] font-medium text-ink">{title}</h1>
+          <span className="truncate text-sm font-semibold text-ink">{title}</span>
         ) : null}
 
         <div className="grow" />
@@ -158,10 +149,10 @@ export function Topbar({
           type="button"
           onClick={() => setPaletteOpen(true)}
           aria-label={pick("Komut paleti", "Command palette")}
-          title={pick("⌘K ile aç", "Open with ⌘K")}
+          title={shortcut}
           className={cn(
-            "relative hidden h-9 w-[320px] items-center gap-2 rounded-[10px] border border-rule",
-            "bg-paper-2 px-3 text-left text-[13px] text-ink-4 transition-colors",
+            "relative hidden h-9 w-[min(23vw,320px)] items-center gap-2 rounded-[10px] border border-rule",
+            "bg-paper-2 px-3 text-left text-[13px] text-ink-3 transition-colors",
             "hover:border-ink-5 hover:bg-paper-3 hover:text-ink-3",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
             "lg:flex",
@@ -169,14 +160,14 @@ export function Topbar({
         >
           <Search aria-hidden className="h-3.5 w-3.5 shrink-0 text-ink-4" />
           <span className="flex-1 truncate">
-            {pick("Ara…", "Search…")}
+            {pick("Uygulamada ara…", "Search everything…")}
           </span>
-          <Kbd className="ml-auto">⌘K</Kbd>
+          <Kbd className="ml-auto">{shortcut}</Kbd>
         </button>
 
         <button
           type="button"
-          onClick={() => setSearchOpen(true)}
+          onClick={() => setPaletteOpen(true)}
           aria-label={pick("Ara", "Search")}
           className={cn(
             "grid h-9 w-9 place-items-center rounded-[10px] text-ink-2",
@@ -191,11 +182,13 @@ export function Topbar({
         <Button
           size="sm"
           variant="default"
-          className="hidden px-3 sm:inline-flex xl:px-4"
+          onClick={onQuickNote}
+          aria-label={pick("Hızlı not", "Quick note")}
+          className="hidden shrink-0 px-3 md:inline-flex"
           title={pick("Hızlı not", "Quick note")}
         >
-          <Plus className="h-3.5 w-3.5" aria-hidden />
-          <span className="hidden xl:inline">
+          <NotebookPen className="h-3.5 w-3.5" aria-hidden />
+          <span className="hidden lg:inline">
             {pick("Hızlı not", "Quick note")}
           </span>
         </Button>
@@ -215,75 +208,10 @@ export function Topbar({
         </button>
 
         <CostChip />
-
-        <button
-          type="button"
-          aria-label={pick("Bildirimler", "Notifications")}
-          className={cn(
-            "hidden h-9 w-9 place-items-center rounded-[10px] text-ink-3 xl:grid",
-            "transition-colors duration-[120ms] hover:bg-paper-2 hover:text-ink active:bg-paper-3",
-            "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-          )}
-        >
-          <Bell className="h-4 w-4" aria-hidden />
-        </button>
-
         {actions}
       </header>
 
-      {isSearchOpen ? (
-        <div
-          role="dialog"
-          aria-label={pick("Arama", "Search")}
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex flex-col bg-paper"
-        >
-          <div className="flex h-14 items-center gap-2 border-b border-rule px-3">
-            <button
-              type="button"
-              onClick={() => setSearchOpen(false)}
-              aria-label={pick("Kapat", "Close")}
-              className={cn(
-                "grid h-9 w-9 place-items-center rounded-[10px] text-ink-2",
-                "transition-colors hover:bg-paper-2",
-                "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-              )}
-            >
-              <X className="h-4 w-4" aria-hidden />
-            </button>
-            <div className="relative flex-1">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-4"
-              />
-              <Input
-                autoFocus
-                aria-label={pick("Ara", "Search")}
-                placeholder={pick(
-                  "Kütüphane, kaynak, alıntı ara…",
-                  "Search library, sources, quotes…",
-                )}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="h-10 w-full pl-10 text-[14px]"
-              />
-            </div>
-          </div>
-          <div className="flex-1 overflow-auto p-4">
-            {query.length === 0 ? (
-              <p className="mt-8 text-center text-[13px] text-ink-4">
-                {pick("Aramaya başla…", "Start typing…")}
-              </p>
-            ) : (
-              <p className="mt-8 text-center text-[13px] text-ink-4">
-                {pick("Sonuç bulunamadı", "No results")}
-              </p>
-            )}
-          </div>
-        </div>
-      ) : null}
-
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <CommandPalette open={searchOpen} onOpenChange={setPaletteOpen} />
       <ShortcutsHelpModal open={helpOpen} onOpenChange={setHelpOpen} />
     </>
   );

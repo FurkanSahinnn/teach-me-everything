@@ -12,7 +12,7 @@ export default function ConceptsSettingsPage() {
     <SettingsPage
       title={t("nav.concepts")}
       description={pick(
-        "Mind map için workspace başına konsept ve ilişki grafiği üret. Mevcut grafik yenilenir.",
+        "Çalışma alanındaki kaynaklardan kavramları ve aralarındaki ilişkileri çıkar. Bu işlem mevcut zihin haritasını yeniler.",
         "Generate a per-workspace concept and relation graph for the mind map. Replaces the existing graph.",
       )}
     >

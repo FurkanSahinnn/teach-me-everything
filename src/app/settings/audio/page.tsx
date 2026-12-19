@@ -13,11 +13,11 @@ export default function AudioSettingsPage() {
     <SettingsPage
       title={t("nav.audio")}
       description={pick(
-        "Podcast ve sesli özet özellikleri ile konuşma sentezi sağlayıcısı.",
-        "Podcast and audio summary features, plus the speech synthesis provider.",
+        "Sesli özet oluşturmayı yönet ve metni seslendirecek sağlayıcıyı seç.",
+        "Manage audio overview creation and choose a text-to-speech provider.",
       )}
     >
-      <SettingsSection title={pick("Özellik", "Feature")}>
+      <SettingsSection>
         <PodcastFeatureSection />
       </SettingsSection>
       <SettingsSection>

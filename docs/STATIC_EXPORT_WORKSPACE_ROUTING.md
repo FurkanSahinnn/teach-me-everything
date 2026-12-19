@@ -26,7 +26,13 @@ In non-export builds `workspaceDevRewrites()` is returned from `rewrites()` as `
 /w/:id                      -> /w/_?workspaceId=:id
 ```
 
-The export branch of the config has no rewrites; static export cannot run them.
+The export branch of the config has no rewrites. Static export cannot run them.
+
+### Missing workspace routes in development
+
+If Overview works while the tools return HTTP 404, check the `AppRoutes` line of `.next/dev/types/routes.d.ts`. Next 16 can finish its [first directory scan too early](https://github.com/vercel/next.js/issues/96139). A rewrite can still mention a page missing from that list.
+
+On dev server startup, `src/instrumentation.ts` compares the workspace pages on disk with the generated routes. If a page is still missing after a short wait, a temporary file in `src/app` signals the watcher to rescan. The check runs asynchronously so the server can finish initializing. The production export and the packaged app skip it.
 
 ## 2. Packaged-app asset fallback (`src-tauri/src/lib.rs`)
 

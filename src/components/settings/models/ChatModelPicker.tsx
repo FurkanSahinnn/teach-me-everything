@@ -35,7 +35,7 @@ type Props = {
   /** False when the provider still needs a key; shown on the trigger and in the provider column. */
   isProviderReady: (presetId: ProviderId) => boolean;
   /** Where to send the user to add a missing key. */
-  onAddKey: () => void;
+  onAddKey: (preset: string) => void;
 };
 
 function tierAndPrice(model: ModelDescriptor, pick: LocalePick): string {
@@ -76,11 +76,11 @@ export function ChatModelPicker({ label, value, options, onChange, isProviderRea
           <span className="block truncate text-[11.5px] text-ink-3">
             {currentOption ? providerShortLabel(currentOption.label) : ""}
             {currentPreset && !isProviderReady(currentPreset) ? (
-              <span className="text-warn"> · {pick("Anahtar yok", "No key")}</span>
+              <span className="text-accent-ink"> · {pick("Anahtar yok", "No key")}</span>
             ) : null}
           </span>
         </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-ink-4" aria-hidden />
+        <ChevronDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>
       <AnchoredPopover
         anchorRef={triggerRef}
@@ -98,9 +98,9 @@ export function ChatModelPicker({ label, value, options, onChange, isProviderRea
             currentModel={currentModel}
             options={options}
             isProviderReady={isProviderReady}
-            onAddKey={() => {
+            onAddKey={(preset) => {
               close();
-              onAddKey();
+              onAddKey(preset);
             }}
             onPick={(presetId, modelId) => {
               onChange(encodeChatModelBinding(presetId, modelId));
@@ -121,7 +121,7 @@ type BodyProps = {
   currentModel: string;
   options: readonly ChatOption[];
   isProviderReady: (presetId: ProviderId) => boolean;
-  onAddKey: () => void;
+  onAddKey: (preset: string) => void;
   onPick: (presetId: ProviderId, modelId: string) => void;
   pick: LocalePick;
 };
@@ -147,9 +147,13 @@ function PickerBody({ initialPreset, currentPreset, currentModel, options, isPro
           : pick(`${catalog.models.length} model · statik liste`, `${catalog.models.length} models · static list`);
 
   return (
-    <div className="grid min-h-0 w-full grid-cols-[176px_minmax(0,1fr)]">
-      <div className="min-h-0 overflow-y-auto border-r border-rule bg-paper-2 p-1.5">
-        <div className="px-2 pb-1 pt-1 text-[11px] font-medium text-ink-4">{pick("Sağlayıcı", "Provider")}</div>
+    <div className="grid min-h-0 w-full grid-rows-[auto_minmax(0,1fr)] sm:grid-cols-[176px_minmax(0,1fr)] sm:grid-rows-1">
+      <select value={browsing} onChange={(e) => { setCustomId(""); setBrowsing(e.target.value as ProviderId); }}
+        aria-label={pick("Sağlayıcı", "Provider")} className="m-2 h-9 min-w-0 rounded-sm border border-rule bg-paper-2 px-2 text-sm sm:hidden">
+        {options.map((o) => <option key={o.presetId} value={o.presetId}>{providerShortLabel(o.label)}</option>)}
+      </select>
+      <div className="hidden min-h-0 overflow-y-auto border-r border-rule bg-paper-2 p-1.5 sm:block">
+        <div className="px-2 pb-1 pt-1 text-[11px] font-medium text-ink-3">{pick("Sağlayıcı", "Provider")}</div>
         <ul>
           {options.map((o) => {
             const presetId = o.presetId as ProviderId;
@@ -158,7 +162,7 @@ function PickerBody({ initialPreset, currentPreset, currentModel, options, isPro
               <li key={o.presetId}>
                 <button
                   type="button"
-                  onClick={() => setBrowsing(presetId)}
+                  onClick={() => { setCustomId(""); setBrowsing(presetId); }}
                   aria-current={presetId === browsing ? "true" : undefined}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-[12.5px] transition-colors",
@@ -167,7 +171,7 @@ function PickerBody({ initialPreset, currentPreset, currentModel, options, isPro
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{providerShortLabel(o.label)}</span>
-                    {!ready ? <span className="block text-[10.5px] text-ink-4">{pick("Anahtar yok", "No key")}</span> : null}
+                    {!ready ? <span className="block text-[10.5px] text-ink-3">{pick("Anahtar yok", "No key")}</span> : null}
                   </span>
                   {presetId === currentPreset ? <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden /> : null}
                 </button>
@@ -177,22 +181,22 @@ function PickerBody({ initialPreset, currentPreset, currentModel, options, isPro
         </ul>
       </div>
 
-      <Command className="flex min-h-0 flex-col" loop>
+      <Command key={browsing} className="flex min-h-0 min-w-0 flex-col" loop label={pick("Model ara", "Search models")}>
         <div className="flex items-center gap-2 border-b border-rule px-3">
-          <Search className="h-3.5 w-3.5 shrink-0 text-ink-4" aria-hidden />
+          <Search className="h-3.5 w-3.5 shrink-0 text-ink-3" aria-hidden />
           <Command.Input
             autoFocus
             placeholder={pick(`${browsingOption ? providerShortLabel(browsingOption.label) : ""} modellerinde ara…`, `Search ${browsingOption ? providerShortLabel(browsingOption.label) : ""} models…`)}
-            className="h-10 w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-4"
+            className="h-10 w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
           />
         </div>
         {browsingOption && browsingOption.badges.length > 0 ? (
-          <div className="border-b border-rule px-3 py-1.5 text-[11px] text-ink-4">
+          <div className="hidden border-b border-rule px-3 py-1.5 sm:block text-[11px] text-ink-3">
             {browsingOption.badges.map((b) => b.label.replace(/^\S+\s/, "")).join(" · ")}
           </div>
         ) : null}
         <Command.List className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          <Command.Empty className="px-3 py-6 text-center text-[12.5px] text-ink-4">
+          <Command.Empty className="px-3 py-6 text-center text-[12.5px] text-ink-3">
             {pick("Eşleşen model yok. Aşağıya model ID'si yazabilirsin.", "No matching model. You can type a model ID below.")}
           </Command.Empty>
           {catalog.models.map((m) => {
@@ -206,19 +210,23 @@ function PickerBody({ initialPreset, currentPreset, currentModel, options, isPro
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] text-ink">{m.displayName}</span>
-                  <span className="block truncate font-mono text-[11px] text-ink-4">{m.id}</span>
+                  <span className="block truncate font-mono text-[11px] text-ink-3">{m.id}</span>
                 </span>
-                <span className="shrink-0 text-[11.5px] text-ink-3">{tierAndPrice(m, pick)}</span>
+                <span className="max-w-[40%] text-right text-[11.5px] text-ink-3">{tierAndPrice(m, pick)}</span>
                 <Check className={cn("h-3.5 w-3.5 shrink-0 text-accent", selected ? "opacity-100" : "opacity-0")} aria-hidden />
               </Command.Item>
             );
           })}
         </Command.List>
-        <div className="space-y-2 border-t border-rule bg-paper-2 px-3 py-2">
+        <div className="space-y-2 border-t border-rule bg-paper-2 px-3 py-2"
+          onKeyDown={(event) => {
+            // Footer controls own Enter and arrow keys, not cmdk's active model.
+            if (event.key !== "Escape") event.stopPropagation();
+          }}>
           {!isProviderReady(browsing) ? (
             <div className="flex items-center justify-between gap-2 text-[11.5px]">
-              <span className="text-warn">{pick("Bu sağlayıcı için API anahtarı yok.", "No API key for this provider.")}</span>
-              <button type="button" onClick={onAddKey} className="shrink-0 font-medium text-accent hover:underline">
+              <span className="text-accent-ink">{pick("Bu sağlayıcı için API anahtarı yok.", "No API key for this provider.")}</span>
+              <button type="button" onClick={() => onAddKey(browsing)} className="shrink-0 font-medium text-accent hover:underline">
                 {pick("Anahtar ekle", "Add key")}
               </button>
             </div>
@@ -251,7 +259,7 @@ function PickerBody({ initialPreset, currentPreset, currentModel, options, isPro
               placeholder={pick("Listede yok mu? Model ID yaz", "Not listed? Type a model ID")}
               aria-label={pick("Özel model ID", "Custom model ID")}
               spellCheck={false}
-              className="h-8 min-w-0 flex-1 rounded-[var(--radius-sm)] border border-rule bg-paper px-2.5 font-mono text-[12px] text-ink placeholder:font-sans placeholder:text-ink-4 focus:border-rule-strong focus:outline-none"
+              className="h-8 min-w-0 flex-1 rounded-[var(--radius-sm)] border border-rule bg-paper px-2.5 font-mono text-[12px] text-ink placeholder:font-sans placeholder:text-ink-3 focus:border-rule-strong focus:outline-none"
             />
             <Button type="submit" size="sm" disabled={!customId.trim()}>
               {pick("Kullan", "Use")}

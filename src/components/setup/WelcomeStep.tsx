@@ -2,57 +2,44 @@
 
 import { ArrowRight, BookOpen, Lock, Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { SetupStepHeader } from "@/components/setup/SetupStepLayout";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 
 type Props = {
   onContinue: () => void;
 };
 
 export function WelcomeStep({ onContinue }: Props) {
-  const t = useTranslations("setup");
   const ts = useTranslations("setup.welcome");
 
-  const bullets = [
-    { icon: Sparkles, text: ts("bullet1") },
-    { icon: BookOpen, text: ts("bullet2") },
-    { icon: Lock, text: ts("bullet3") },
+  const highlights = [
+    { id: "generate", icon: Sparkles, title: ts("bullet1_title"), text: ts("bullet1") },
+    { id: "review", icon: BookOpen, title: ts("bullet2_title"), text: ts("bullet2") },
+    { id: "private", icon: Lock, title: ts("bullet3_title"), text: ts("bullet3") },
   ];
 
   return (
     <section>
-      <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-3">
-        {t("14_hos_geldiniz")}
-      </div>
-      <h1 className="mt-2 font-serif text-[40px] font-normal leading-[1.1] tracking-[-0.02em]">
-        {ts("title")}
-      </h1>
-      <p className="mt-3 max-w-[62ch] text-[15px] leading-[1.6] text-ink-3">
-        {ts("subtitle")}
-      </p>
+      <SetupStepHeader step={1} title={ts("title")} description={ts("subtitle")} />
 
-      <Card padding="lg" className="mt-6">
-        <ul className="space-y-3">
-          {bullets.map((b, i) => {
-            const Icon = b.icon;
-            return (
-              <li key={i} className="flex items-start gap-3">
-                <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-[8px] border border-rule-soft bg-paper-2 text-accent-ink">
-                  <Icon className="h-3.5 w-3.5" aria-hidden />
-                </span>
-                <p className="text-[14px] leading-[1.55] text-ink-2">
-                  {b.text}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+      <ul className="mt-7 divide-y divide-rule overflow-hidden rounded-[var(--radius-lg)] border border-rule bg-paper-2">
+        {highlights.map(({ id, icon: Icon, title, text }) => (
+          <li key={id} className="flex items-start gap-3.5 px-4 py-4 sm:px-5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-accent-wash text-accent-ink">
+              <Icon className="h-4 w-4" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[14.5px] font-semibold leading-5 text-ink">{title}</p>
+              <p className="mt-1 text-[13.5px] leading-5 text-ink-3">{text}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
 
-      <div className="mt-6 flex">
+      <div className="mt-7 flex">
         <Button variant="primary" size="lg" onClick={onContinue}>
           {ts("cta")}
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+          <ArrowRight className="h-4 w-4" aria-hidden />
         </Button>
       </div>
     </section>

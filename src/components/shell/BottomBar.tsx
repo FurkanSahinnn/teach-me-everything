@@ -2,144 +2,40 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Layers,
-  LayoutGrid,
-  Plus,
-  Search,
-  Settings,
-} from "lucide-react";
+import { Layers, LayoutGrid, NotebookPen, Search, Settings, SquareStack } from "@/components/icons";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
 
 type BottomBarProps = {
   workspaceId?: string | undefined;
-  onSearchClick?: () => void;
-  onAddClick?: () => void;
+  onSearchClick: () => void;
+  onAddClick: () => void;
 };
 
 export function BottomBar({ workspaceId, onSearchClick, onAddClick }: BottomBarProps) {
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, "");
   const pick = useLocalePick();
-
   const items = [
-    {
-      key: "home",
-      href: "/dashboard",
-      label: pick("Ana", "Home"),
-      icon: LayoutGrid,
-      isActive: pathname === "/dashboard",
-    },
-    {
-      key: "cards",
-      href: workspaceId ? `/w/${workspaceId}/cards` : "/dashboard",
-      label: pick("Kartlar", "Cards"),
-      icon: Layers,
-      disabled: !workspaceId,
-      isActive: workspaceId ? pathname === `/w/${workspaceId}/cards` : false,
-    },
+    { href: "/dashboard", label: pick("Ana sayfa", "Home"), icon: LayoutGrid },
+    workspaceId
+      ? { href: `/w/${workspaceId}/cards`, label: pick("Kartlar", "Cards"), icon: SquareStack }
+      : { href: "/workspaces", label: pick("Alanlar", "Workspaces"), icon: Layers },
+    { label: pick("Hızlı not", "Quick note"), icon: NotebookPen, onClick: onAddClick },
+    { label: pick("Ara", "Search"), icon: Search, onClick: onSearchClick },
+    { href: "/settings", label: pick("Ayarlar", "Settings"), icon: Settings },
   ];
-
-  const tail = [
-    {
-      key: "search",
-      label: pick("Ara", "Search"),
-      icon: Search,
-      onClick: onSearchClick,
-    },
-    {
-      key: "settings",
-      label: pick("Ayarlar", "Settings"),
-      icon: Settings,
-      href: "/settings",
-      isActive: pathname === "/settings",
-    },
-  ] as const;
-
   return (
-    <nav
-      role="navigation"
-      aria-label={pick("Hızlı erişim", "Quick access")}
-      className={cn(
-        "fixed bottom-0 left-0 right-0 z-30 flex h-[68px] items-center justify-around",
-        "border-t border-rule bg-paper/95 px-2 backdrop-blur-md",
-        "pb-[env(safe-area-inset-bottom)] md:hidden",
-      )}
-    >
-      {items.map(({ key, href, label, icon: Icon, isActive, disabled }) => (
-        <Link
-          key={key}
-          href={href}
-          aria-current={isActive ? "page" : undefined}
-          aria-disabled={disabled}
-          tabIndex={disabled ? -1 : 0}
-          className={cn(
-            "flex h-12 min-w-[52px] flex-col items-center justify-center gap-1 rounded-[10px] px-3",
-            "transition-[background,color] duration-[120ms] ease-[cubic-bezier(0.2,0.6,0.2,1)]",
-            isActive
-              ? "bg-accent-wash text-accent-ink font-semibold"
-              : "text-ink-3 active:text-ink hover:bg-paper-2",
-            disabled && "pointer-events-none opacity-40",
-          )}
-        >
-          <Icon className="h-5 w-5" aria-hidden />
-          <span className="text-[10.5px] font-medium leading-none">{label}</span>
-        </Link>
-      ))}
-
-      <button
-        type="button"
-        onClick={onAddClick}
-        aria-label={pick("Ekle", "Add")}
-        className={cn(
-          "grid h-12 w-12 -translate-y-3 place-items-center rounded-full",
-          "bg-accent-hot text-white shadow-[var(--shadow-medium)]",
-          "transition-transform duration-[160ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]",
-          "hover:-translate-y-4 active:translate-y-[-10px] active:scale-95",
-          "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper",
-        )}
-      >
-        <Plus className="h-5 w-5" aria-hidden />
-      </button>
-
-      {tail.map((item) => {
-        const Icon = item.icon;
-        const baseClass = cn(
-          "flex h-12 min-w-[52px] flex-col items-center justify-center gap-1 rounded-[10px] px-3",
-          "transition-[background,color] duration-[120ms] ease-[cubic-bezier(0.2,0.6,0.2,1)]",
-        );
-        const isActive = "isActive" in item ? item.isActive : false;
-        const className = cn(
-          baseClass,
-          isActive
-            ? "bg-accent-wash text-accent-ink font-semibold"
-            : "text-ink-3 active:text-ink hover:bg-paper-2",
-        );
-
-        if ("href" in item) {
-          return (
-            <Link
-              key={item.key}
-              href={item.href}
-              aria-current={isActive ? "page" : undefined}
-              className={className}
-            >
-              <Icon className="h-5 w-5" aria-hidden />
-              <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
-            </Link>
-          );
-        }
-        return (
-          <button
-            key={item.key}
-            type="button"
-            onClick={item.onClick}
-            aria-label={item.label}
-            className={className}
-          >
-            <Icon className="h-5 w-5" aria-hidden />
-            <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
-          </button>
+    <nav aria-label={pick("Hızlı erişim", "Quick access")}
+      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-rule bg-paper/95 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden">
+      {items.map(({ icon: Icon, label, href, onClick }) => {
+        const selected = pathname === href;
+        const className = cn("flex min-h-12 flex-col items-center justify-center gap-1 rounded-sm text-[11px] font-medium transition-colors",
+          selected ? "bg-accent-wash text-accent-ink" : "text-ink-3 hover:bg-paper-2");
+        const content = <><Icon className="size-5" aria-hidden /><span>{label}</span></>;
+        return href ? (
+          <Link key={label} href={href} className={className} aria-current={selected ? "page" : undefined}>{content}</Link>
+        ) : (
+          <button type="button" key={label} onClick={onClick} className={className}>{content}</button>
         );
       })}
     </nav>

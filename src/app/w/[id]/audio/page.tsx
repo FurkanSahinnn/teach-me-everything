@@ -13,6 +13,7 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import { usePodcastsByWorkspace, useWorkspace } from "@/lib/db/hooks";
 import type { PodcastRecord, PodcastStatus } from "@/lib/podcast/types";
 import { cn } from "@/lib/utils/cn";
+import { usePrefs } from "@/stores/prefs";
 import { useRouteParams } from "@/lib/utils/route-params";
 
 const STATUS_LABELS: Record<PodcastStatus, [string, string]> = {
@@ -89,6 +90,7 @@ export default function AudioOverviewPage() {
   const tPodcast = useTranslations("podcast_modal");
   const pick = useLocalePick();
   const locale = useLocale();
+  const enabled = usePrefs((s) => s.podcastFeatureEnabled);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const [readyOnly, setReadyOnly] = useState(false);
@@ -117,7 +119,7 @@ export default function AudioOverviewPage() {
             </span>
             <h1 className="font-serif text-[clamp(1.85rem,4vw,2.5rem)] leading-none tracking-[-0.04em] text-ink">{title}</h1>
           </div>
-          {featured ? (
+          {enabled && featured ? (
             <Button
               size="sm"
               variant="ghost"
@@ -131,6 +133,12 @@ export default function AudioOverviewPage() {
           ) : null}
         </header>
 
+        {!enabled && (
+          <p className="mb-4 rounded-lg border border-rule bg-paper-2 p-4 text-sm">
+            {pick("Yeni ses özeti üretimi kapalı. ", "Audio creation is off. ")}
+            <Link className="font-semibold text-accent-ink underline" href="/settings/audio">{pick("Ses ayarlarına git", "Open audio settings")}</Link>
+          </p>
+        )}
         {!workspace || !podcasts ? (
           <Skeleton variant="rect" height={258} />
         ) : (
@@ -166,14 +174,14 @@ export default function AudioOverviewPage() {
                       {pick("Henüz podcast yok", "No podcasts yet")}
                     </h2>
                     <p className="mt-3 max-w-[36ch] text-sm leading-6 text-ink-3">{tPodcast("description")}</p>
-                    <Button
+                    {enabled && <Button
                       variant="ghost"
                       className="mt-5 border-accent-soft bg-accent-wash text-accent-ink shadow-none"
                       onClick={() => setCreating(true)}
                     >
                       <Plus className="size-4" aria-hidden />
                       {tPodcast("title")}
-                    </Button>
+                    </Button>}
                   </>
                 )}
               </div>
@@ -244,7 +252,7 @@ export default function AudioOverviewPage() {
           </section>
         ) : null}
       </div>
-      {creating && workspace ? (
+      {enabled && creating && workspace ? (
         <GenerateScriptModal
           open
           onClose={() => setCreating(false)}

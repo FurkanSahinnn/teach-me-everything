@@ -52,16 +52,16 @@ export function ListPicker({ label, value, options, onChange }: Props) {
           <span className="block truncate text-[13px] font-medium text-ink">{selected?.label ?? value}</span>
           {selected?.detail ? <span className="block truncate text-[11.5px] text-ink-3">{selected.detail}</span> : null}
         </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-ink-4" aria-hidden />
+        <ChevronDown className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
       </button>
       <AnchoredPopover anchorRef={triggerRef} open={open} onClose={() => setOpen(false)} width={POPOVER_WIDTH} height={POPOVER_HEIGHT} label={label}>
-        <Command className="flex min-h-0 w-full flex-col" loop>
+        <Command label={label} className="flex min-h-0 w-full flex-col" loop>
           <div className="flex items-center gap-2 border-b border-rule px-3">
-            <Search className="h-3.5 w-3.5 shrink-0 text-ink-4" aria-hidden />
-            <Command.Input autoFocus placeholder={pick("Ara…", "Search…")} className="h-10 w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-4" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-ink-3" aria-hidden />
+            <Command.Input autoFocus placeholder={pick("Ara…", "Search…")} className="h-10 w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3" />
           </div>
           <Command.List className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <Command.Empty className="px-3 py-6 text-center text-[12.5px] text-ink-4">{pick("Sonuç yok", "No results")}</Command.Empty>
+            <Command.Empty className="px-3 py-6 text-center text-[12.5px] text-ink-3">{pick("Sonuç yok", "No results")}</Command.Empty>
             {options.map((o) => (
               <Command.Item
                 key={o.id}
@@ -75,7 +75,7 @@ export function ListPicker({ label, value, options, onChange }: Props) {
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] text-ink">{o.label}</span>
-                  {o.detail ? <span className="block truncate text-[11px] text-ink-4">{o.detail}</span> : null}
+                  {o.detail ? <span className="block truncate text-[11px] text-ink-3">{o.detail}</span> : null}
                 </span>
                 <Check className={cn("h-3.5 w-3.5 shrink-0 text-accent", o.id === value ? "opacity-100" : "opacity-0")} aria-hidden />
               </Command.Item>

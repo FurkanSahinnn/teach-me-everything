@@ -1,7 +1,7 @@
 "use client";
 
 import { type Theme, usePrefs } from "@/stores/prefs";
-import { THEME_OPTIONS, THEME_SWATCH } from "@/components/settings/PreferenceRows";
+import { THEME_OPTIONS } from "@/components/settings/PreferenceRows";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
 
@@ -20,7 +20,7 @@ export function ThemeToggle({ className, size = "sm" }: Props) {
   return (
     <div
       role="radiogroup"
-      aria-label="Theme"
+      aria-label={pick("Tema", "Theme")}
       className={cn(
         "inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-rule-strong bg-paper-2 p-1.5 shadow-[var(--shadow-soft)]",
         className,
@@ -29,7 +29,6 @@ export function ThemeToggle({ className, size = "sm" }: Props) {
       {THEME_OPTIONS.map((opt) => {
         const value = opt.value as Theme;
         const active = theme === value;
-        const swatch = THEME_SWATCH[value];
         const label = pick(opt.tr, opt.en);
         return (
           <button
@@ -51,15 +50,8 @@ export function ThemeToggle({ className, size = "sm" }: Props) {
                 : "border-rule hover:border-rule-strong hover:scale-105",
             )}
           >
-            <span className="flex h-full w-full">
-              <span
-                className="h-full flex-1"
-                style={{ backgroundColor: swatch?.bg ?? "#101216" }}
-              />
-              <span
-                className="h-full flex-1"
-                style={{ backgroundColor: swatch?.accent ?? "#E59947" }}
-              />
+            <span data-theme={value} className="flex h-full w-full bg-paper">
+              <span className="ml-auto h-full w-1/2 bg-accent" />
             </span>
           </button>
         );

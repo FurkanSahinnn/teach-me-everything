@@ -203,8 +203,8 @@ export function DynamicKeyField({
         </p>
         <p className="mt-1 text-[12px] text-ink-3">
           {t(
-            `${preset.label} senin makinende çalışıyor — hiçbir trafik dışarı çıkmıyor. Kurulu değilse:`,
-            `${preset.label} runs on your own machine — no traffic leaves your network. If it isn't installed yet:`,
+            `${preset.label} yerel olarak çalışır. Seçilen modellerin cihazında kurulu olması gerekir.`,
+            `${preset.label} runs locally. The selected models must be installed on your device.`,
           )}{" "}
           <a
             href={preset.providerHomeUrl}
@@ -279,8 +279,8 @@ export function DynamicKeyField({
       {hasStoredKey && value.trim().length === 0 ? (
         <p className="text-[12px] text-ink-3">
           {t(
-            "Bu sağlayıcı için anahtar zaten kayıtlı. Yeni anahtar girmeden doğrudan Uygula diyebilirsin.",
-            "An API key is already saved for this provider. You can click Apply directly without entering a new key.",
+            "Kayıtlı anahtarı kullanmak için bu alanı boş bırak.",
+            "Leave this field blank to use your saved key.",
           )}
         </p>
       ) : null}

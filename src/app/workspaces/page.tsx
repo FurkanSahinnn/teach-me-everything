@@ -1,12 +1,6 @@
 "use client";
 
-// Phase 8 follow-up — "Çalışma alanları" listing page. Surfaces every
-// workspace as a grid + a search box; the dashboard caps at 4 with a
-// "Tümünü gör" link landing here, and the sidebar caps its workspace
-// list at 5 with the same overflow link. Reuses WorkspaceCard +
-// DeleteWorkspaceDialog from src/components/workspaces/.
-
-import { Plus, Search } from "lucide-react";
+import { Plus, Search } from "@/components/icons";
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { AppShell } from "@/components/shell/AppShell";
@@ -22,7 +16,7 @@ import { WorkspaceFormModal } from "@/components/workspaces/WorkspaceFormModal";
 import { useWorkspaces } from "@/lib/db/hooks";
 import type { WorkspaceRecord } from "@/lib/db/types";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { cn } from "@/lib/utils/cn";
+import { normalizeSearch } from "@/lib/utils/normalize-search";
 
 export default function WorkspacesPage() {
   const t = useTranslations("dashboard");
@@ -37,15 +31,11 @@ export default function WorkspacesPage() {
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearch(query);
     if (!q) return workspaces;
-    return workspaces.filter((w) => {
-      const tr = w.name.toLowerCase();
-      const en = (w.nameEn ?? "").toLowerCase();
-      const goal = (w.goal ?? "").toLowerCase();
-      const goalEn = (w.goalEn ?? "").toLowerCase();
-      return tr.includes(q) || en.includes(q) || goal.includes(q) || goalEn.includes(q);
-    });
+    return workspaces.filter((w) =>
+      normalizeSearch([w.name, w.nameEn, w.goal, w.goalEn].join(" ")).includes(q),
+    );
   }, [workspaces, query]);
 
   const totalCount = workspaces.length;
@@ -55,18 +45,12 @@ export default function WorkspacesPage() {
   return (
     <AppShell title={pick("Çalışma alanları", "Workspaces")}>
       <div className="page-container">
-        <section className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <section className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="eyebrow">{pick("Tüm çalışma alanları", "All workspaces")}</div>
-            <h1 className="mt-2 text-[28px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[34px]">
+            <h1 className="page-title text-ink">
               {pick("Çalışma alanları", "Workspaces")}
+              <span className="ml-3 align-middle font-sans text-base tabular-nums text-ink-3">{totalCount}</span>
             </h1>
-            <p className="mt-2 max-w-[60ch] text-[13.5px] leading-6 text-ink-3">
-              {pick(
-                `Toplam ${totalCount} çalışma alanı. Her biri ayrı kaynak seti ve öğrenme akışıdır.`,
-                `${totalCount} workspace${totalCount === 1 ? "" : "s"} total. Each one is an isolated source set and learning loop.`,
-              )}
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="accent" onClick={() => setCreateOpen(true)}>
@@ -78,7 +62,7 @@ export default function WorkspacesPage() {
 
         {hasAny ? (
           <section className="mb-5">
-            <div className="relative max-w-[420px]">
+            <div className="relative max-w-lg">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3"
                 aria-hidden
@@ -111,7 +95,7 @@ export default function WorkspacesPage() {
           >
             <div>
               <h3 className="text-[17px] font-semibold text-ink">
-                {pick("Henüz workspace yok", "No workspaces yet")}
+                {pick("Henüz çalışma alanı yok", "No workspaces yet")}
               </h3>
               <p className="mt-2 max-w-[42ch] text-[13px] text-ink-3">
                 {pick(
@@ -148,11 +132,7 @@ export default function WorkspacesPage() {
             </div>
           </Card>
         ) : (
-          <div
-            className={cn(
-              "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
-            )}
-          >
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
             {filtered.map((w) => (
               <WorkspaceCard
                 key={w.id}
@@ -161,30 +141,6 @@ export default function WorkspacesPage() {
                 onDelete={() => setDeleting(w)}
               />
             ))}
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className={cn(
-                "grid min-h-[176px] place-items-center rounded-[var(--radius-lg)] border border-dashed border-rule bg-paper/35 text-center",
-                "transition-[background,border-color,transform] duration-[160ms]",
-                "hover:-translate-y-[1px] hover:border-accent hover:bg-paper-2",
-                "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper",
-              )}
-              aria-label={pick("Yeni workspace oluştur", "Create new workspace")}
-            >
-              <div className="px-4 py-6">
-                <div className="text-[26px] font-light text-accent">+</div>
-                <div className="mt-1 text-[14px] font-medium">
-                  {t("yeni_workspace_2")}
-                </div>
-                <div className="mt-1 text-[12px] text-ink-4">
-                  {pick(
-                    "Yeni bir konu için boş alan",
-                    "Empty space for a new topic",
-                  )}
-                </div>
-              </div>
-            </button>
           </div>
         )}
       </div>
@@ -207,7 +163,7 @@ export default function WorkspacesPage() {
           onDeleted={() => {
             toast({
               variant: "success",
-              title: pick("Workspace silindi", "Workspace deleted"),
+              title: pick("Çalışma alanı silindi", "Workspace deleted"),
             });
             setDeleting(null);
           }}

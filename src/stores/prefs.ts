@@ -203,7 +203,7 @@ export function webSearchPrefsToOptions(prefs: WebSearchPrefs): WebSearchOptions
 }
 
 const SRS_LIMIT_MIN = 0;
-const SRS_LIMIT_MAX = 200;
+export const SRS_LIMIT_MAX = 200;
 
 function clampSrsLimit(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -749,6 +749,7 @@ type PrefsState = {
   theme: Theme;
   themeFollowsSystem: boolean;
   density: Density;
+  headingFont: "serif" | "sans";
   locale: Locale;
   preferredAnthropicAuth: AnthropicAuthPreference;
   strictAnthropicAuth: boolean;
@@ -812,6 +813,7 @@ type PrefsState = {
   curriculumGeneration: CurriculumGenerationPrefs;
   setTheme: (theme: Theme) => void;
   setThemeFollowsSystem: (follow: boolean) => void;
+  setHeadingFont: (font: "serif" | "sans") => void;
   setDensity: (density: Density) => void;
   setLocale: (locale: Locale) => void;
   setPreferredAnthropicAuth: (preference: AnthropicAuthPreference) => void;
@@ -899,6 +901,7 @@ export const usePrefs = create<PrefsState>()(
       theme: "dark",
       themeFollowsSystem: false,
       density: "normal",
+      headingFont: "serif",
       locale: "tr",
       preferredAnthropicAuth: "oauth",
       strictAnthropicAuth: false,
@@ -931,6 +934,10 @@ export const usePrefs = create<PrefsState>()(
           set({ theme: sys });
           syncHtmlAttr("data-theme", sys);
         }
+      },
+      setHeadingFont: (headingFont) => {
+        set({ headingFont });
+        syncHtmlAttr("data-heading-font", headingFont);
       },
       setDensity: (density) => {
         set({ density });
@@ -1223,7 +1230,9 @@ export const usePrefs = create<PrefsState>()(
         const effective: Theme = state.themeFollowsSystem
           ? getSystemTheme()
           : state.theme;
+        state.theme = effective;
         syncHtmlAttr("data-theme", effective);
+        syncHtmlAttr("data-heading-font", state.headingFont);
         syncHtmlAttr("data-density", state.density);
         syncHtmlAttr("lang", state.locale);
 

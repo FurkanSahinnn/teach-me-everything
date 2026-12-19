@@ -25,35 +25,23 @@ type Props<T extends string> = {
 };
 
 const SIZE_BUTTON: Record<Size, string> = {
-  sm: "min-h-8 px-3.5 py-1.5 text-[12px]",
-  md: "min-h-10 px-4.5 py-2 text-[13px]",
+  sm: "min-h-8 px-2.5 py-1 text-xs",
+  md: "min-h-9 px-3 py-1.5 text-[length:var(--type-sm)]",
 };
 
-const TONE_CONTAINER: Record<Tone, string> = {
-  default: "border-rule-strong bg-paper-2 shadow-[var(--shadow-soft)]",
-  inverted: "border-ink-2 bg-ink shadow-[var(--shadow-medium)]",
+const TONE_CONTAINER = {
+  default: "border-rule bg-paper-3",
+  inverted: "border-ink-2 bg-ink",
 };
 
-const TONE_ACTIVE: Record<Tone, string> = {
-  default: cn(
-    "bg-accent-hot text-white border-accent shadow-[var(--shadow-medium)] font-bold",
-    "shadow-[var(--shadow-medium)]",
-  ),
-  inverted: cn(
-    "bg-paper text-ink border-accent font-semibold",
-    "shadow-[0_2px_6px_rgba(0,0,0,0.40)]",
-  ),
+const TONE_ACTIVE = {
+  default: "bg-paper text-ink shadow-[var(--shadow-soft)] ring-1 ring-rule font-semibold",
+  inverted: "bg-paper text-ink font-semibold",
 };
 
-const TONE_INACTIVE: Record<Tone, string> = {
-  default: cn(
-    "text-ink border-rule-strong bg-paper cursor-pointer shadow-[var(--shadow-soft)]",
-    "hover:text-ink hover:bg-paper-3 hover:border-accent hover:shadow-[var(--shadow-medium)]",
-  ),
-  inverted: cn(
-    "text-paper/75 border-transparent cursor-pointer",
-    "hover:text-paper hover:bg-white/8 hover:border-paper/20",
-  ),
+const TONE_INACTIVE = {
+  default: "text-ink-3 hover:text-ink hover:bg-paper-2",
+  inverted: "text-paper/75 hover:text-paper",
 };
 
 export function SegmentedControl<T extends string>({
@@ -73,13 +61,13 @@ export function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
       className={cn(
-        "inline-flex flex-wrap items-center gap-1.5 rounded-[12px] border p-1.5",
+        "inline-flex max-w-full flex-wrap items-stretch gap-1 rounded-sm border p-1",
         TONE_CONTAINER[tone],
         disabled && "opacity-60",
         className,
       )}
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const active = value === option.value;
         return (
           <button
@@ -87,13 +75,28 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={active || (index === 0 && !options.some((o) => o.value === value)) ? 0 : -1}
+            onKeyDown={(event) => {
+              const next = event.key === "Home" ? 0
+                : event.key === "End" ? options.length - 1
+                : ["ArrowRight", "ArrowDown"].includes(event.key) ? (index + 1) % options.length
+                : ["ArrowLeft", "ArrowUp"].includes(event.key) ? (index + options.length - 1) % options.length
+                : null;
+              if (next === null) return;
+              event.preventDefault();
+              const target = event.currentTarget.parentElement?.children[next];
+              if (target instanceof HTMLButtonElement) {
+                target.focus();
+                target.click();
+              }
+            }}
             disabled={disabled}
             onClick={() => {
               if (!disabled) onChange(option.value);
             }}
             className={cn(
-              "inline-flex items-center justify-center rounded-[10px] border font-semibold whitespace-nowrap",
-              "transition-[background,color,box-shadow,border-color,transform] duration-[160ms] ease-[cubic-bezier(0.2,0.6,0.2,1)]",
+              "inline-flex flex-auto items-center justify-center rounded-xs font-medium",
+              "transition-colors duration-150",
               "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-paper-3",
               disabled
                 ? "cursor-not-allowed"

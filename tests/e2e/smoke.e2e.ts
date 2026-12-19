@@ -25,6 +25,11 @@ test.describe("smoke — public routes load without uncaught exceptions", () => 
 
       const response = await page.goto(route);
       expect(response?.status(), `HTTP status for ${route}`).toBeLessThan(500);
+      if (route === "/setup") {
+        // Static exports redirect to the first step after hydration.
+        await expect(page).toHaveURL(/\/setup\/1$/, { timeout: 15_000 });
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      }
       await page.waitForLoadState("networkidle");
 
       // <body> must be non-empty; an empty body almost always means a runtime

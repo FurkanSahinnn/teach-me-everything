@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { Plus, RefreshCw } from "@/components/icons";
+import { Input } from "@/components/ui/Input";
+import { Switch } from "@/components/ui/Switch";
+import { normalizeSearch } from "@/lib/utils/normalize-search";
+import { Plus, RefreshCw, Search } from "@/components/icons";
 import { CustomEndpointModal } from "@/components/settings/CustomEndpointModal";
 import { Button } from "@/components/ui/Button";
 import { useApiKeyManager } from "@/hooks/useApiKeyManager";
@@ -15,7 +18,7 @@ import { usePrefs } from "@/stores/prefs";
 
 import { ApiProviderDetail } from "./ApiProviderDetail";
 import { CliProviderDetail } from "./CliProviderDetail";
-import { ProviderList } from "./ProviderList";
+import { formatProviderStatus, ProviderList } from "./ProviderList";
 
 /** Every key slot a chat provider on this page can use. */
 const KEY_PROVIDERS: Provider[] = [
@@ -48,9 +51,12 @@ export function ProvidersManager() {
   const disabledProviders = usePrefs((s) => s.disabledProviders);
   const setProviderEnabled = usePrefs((s) => s.setProviderEnabled);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
 
   useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("provider");
+    if (requested) queueMicrotask(() => setSelectedId(requested));
     void refresh();
   }, [refresh]);
 
@@ -67,12 +73,17 @@ export function ProvidersManager() {
     [storedKeySignature, statuses, refreshing, customEndpoints, disabledProviders],
   );
 
+  const visible = entries.filter((e) => normalizeSearch(e.label + " " + e.id).includes(normalizeSearch(query)));
   const selected = entries.find((e) => e.id === selectedId) ?? entries[0] ?? null;
   const lastChecked = Math.max(0, ...Object.values(statuses).map((s) => s?.checkedAt ?? 0));
 
+  const searchLabel = pick("Sağlayıcı ara", "Find a provider");
   return (
-    <>
-      <div className="mb-3 flex items-center justify-end gap-2 text-[12px] text-ink-3">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-ink-3">
+        <Button size="sm" className="mr-auto" onClick={() => setAddOpen(true)}>
+          <Plus className="size-4" aria-hidden />{pick("Sağlayıcı ekle", "Add provider")}
+        </Button>
         <span aria-live="polite">
           {loading
             ? pick("Yerel CLI'lar kontrol ediliyor…", "Checking local CLIs…")
@@ -86,21 +97,34 @@ export function ProvidersManager() {
         </Button>
       </div>
 
-      <div className="grid overflow-hidden rounded-[var(--radius-lg)] border border-rule bg-paper-2 lg:grid-cols-[290px_minmax(0,1fr)]">
-        <div className="border-b border-rule lg:border-b-0 lg:border-r">
-          <ProviderList entries={entries} selectedId={selected?.id ?? null} onSelect={setSelectedId} onToggle={setProviderEnabled} />
-          <div className="border-t border-rule p-1.5">
-            <button
-              type="button"
-              onClick={() => setAddOpen(true)}
-              className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 py-2 text-left text-[13px] text-ink-2 hover:bg-paper-3 hover:text-ink"
-            >
-              <Plus className="h-4 w-4" aria-hidden />
-              {pick("Sağlayıcı ekle", "Add provider")}
-            </button>
+      <div className="grid overflow-hidden rounded-lg border border-rule bg-paper-2 @3xl/settings:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="hidden min-h-0 flex-col border-r border-rule @3xl/settings:flex">
+          <div className="relative border-b border-rule p-3">
+            <Search className="pointer-events-none absolute left-6 top-1/2 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
+            <Input type="search" placeholder={searchLabel} aria-label={searchLabel} value={query}
+              onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
+                if (e.key === "Enter" && visible[0]) setSelectedId(visible[0].id);
+              }} className="h-9 pl-9 text-[13px]" />
+          </div>
+          <div className="max-h-[max(21rem,55dvh)] overflow-auto">
+            <ProviderList entries={visible} selectedId={selected?.id ?? null} onSelect={setSelectedId} onToggle={setProviderEnabled} />
+            {!visible.length && <p className="px-4 pb-4 text-sm text-ink-3" role="status">{pick("Sağlayıcı bulunamadı.", "No providers found.")}</p>}
           </div>
         </div>
-        <div className="min-w-0 bg-paper p-5">
+        {selected && (
+          <div className="space-y-3 border-b border-rule p-3 @3xl/settings:hidden">
+            <select aria-label={pick("Sağlayıcı seç", "Choose provider")} className="h-10 w-full min-w-0 rounded-sm border border-rule bg-paper px-2"
+              value={selected.id} onChange={(e) => setSelectedId(e.target.value)}>
+              {entries.map((entry) => <option key={entry.id} value={entry.id}>{entry.label} · {formatProviderStatus(entry.status, pick)}</option>)}
+            </select>
+            <div className="flex items-center justify-between gap-2 text-sm font-medium">
+              {pick("Model listesinde göster", "Show in model list")}
+              <Switch size="sm" checked={selected.enabled} onCheckedChange={(v) => setProviderEnabled(selected.id, v)}
+                ariaLabel={pick(`${selected.label} etkin`, `${selected.label} enabled`)} />
+            </div>
+          </div>
+        )}
+        <div className="min-w-0 bg-paper p-4 @xl/settings:p-5">
           {selected?.cli ? (
             <CliProviderDetail key={selected.id} cli={selected.cli} label={selected.label} />
           ) : selected ? (
@@ -110,6 +134,6 @@ export function ProvidersManager() {
       </div>
 
       <CustomEndpointModal open={addOpen} onClose={() => setAddOpen(false)} pick={pick} />
-    </>
+    </div>
   );
 }

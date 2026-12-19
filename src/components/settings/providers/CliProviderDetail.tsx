@@ -310,7 +310,7 @@ function PrefTextRow({ id, title, description, saved, placeholder, onSave, pick,
   const [draft, setDraft] = useState(saved);
   const dirty = draft.trim() !== saved;
   const field = (
-    <div className="flex w-full items-center gap-2">
+    <div className="flex w-full items-center gap-2 [&>button]:shrink-0 [&>input]:min-w-0">
       <Input id={id} variant="mono" value={draft} placeholder={placeholder} spellCheck={false} onChange={(e) => setDraft(e.target.value)} />
       <Button size="sm" variant="primary" disabled={!dirty} onClick={() => onSave(draft.trim())}>
         {pick("Kaydet", "Save")}
@@ -329,7 +329,7 @@ function PrefTextRow({ id, title, description, saved, placeholder, onSave, pick,
     );
   }
   return (
-    <SettingsRow title={title} htmlFor={id} control={<div className="w-full sm:w-[300px]">{field}</div>}>
+    <SettingsRow title={title} htmlFor={id} control={<div className="w-full max-w-full @xl/row:w-[300px]">{field}</div>}>
       {children}
     </SettingsRow>
   );

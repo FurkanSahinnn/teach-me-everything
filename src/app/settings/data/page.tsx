@@ -13,8 +13,8 @@ export default function DataSettingsPage() {
     <SettingsPage
       title={t("nav.data")}
       description={pick(
-        "Yedekleme, geri yükleme ve depolama kotası. apiKeys + vault yedeğe dahil edilmez.",
-        "Backup, restore and storage quota. apiKeys + vault are excluded from backups.",
+        "Depolama alanını kontrol et, yedek al veya bir yedeği geri yükle. API anahtarların yedek dosyasına eklenmez.",
+        "Check storage usage, make a backup or restore one. Backups exclude API keys.",
       )}
     >
       <SettingsSection>

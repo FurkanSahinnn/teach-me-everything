@@ -85,10 +85,10 @@ export default function FlashcardsPage() {
                 <h1 className="font-serif text-[clamp(1.85rem,4vw,2.5rem)] leading-none tracking-[-0.04em] text-ink">{title}</h1>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="ghost" className="shadow-none" onClick={() => setGenerating(true)}>
+                <Button disabled={!workspace || !decks} size="sm" variant="ghost" className="shadow-none" onClick={() => setGenerating(true)}>
                   <Sparkles className="size-4 text-accent" aria-hidden /> {pick("Yapay zekâyla üret", "Generate with AI")}
                 </Button>
-                <Button size="sm" variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink shadow-none" onClick={() => setEditor("create")}>
+                <Button disabled={!workspace || !decks} size="sm" variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink shadow-none" onClick={() => setEditor("create")}>
                   <Plus className="size-4" aria-hidden /> {pick("Kart oluştur", "Create card")}
                 </Button>
               </div>

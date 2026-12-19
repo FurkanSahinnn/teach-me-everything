@@ -14,8 +14,8 @@ export default function EmbeddingSettingsPage() {
     <SettingsPage
       title={t("nav.embedding")}
       description={pick(
-        "Workspace içindeki chunks'ı tutarlı bir embedding modeline yeniden göm.",
-        "Reembed workspace chunks to a consistent embedding model.",
+        "Kaynaklarında anlama göre arama yapmak için model seç. Modeli değiştirdiğinde çalışma alanının arama dizinini yenile.",
+        "Choose a model for semantic search. Rebuild the workspace index when you change models.",
       )}
     >
       <SettingsSection>

@@ -2,114 +2,44 @@
 
 import { useTranslations } from "next-intl";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import {
-  SettingsGroup,
-  SettingsPage,
-  SettingsSection,
-} from "@/components/settings/layout/SettingsPrimitives";
-import { ApiKeyRow, SETTINGS_PROVIDERS } from "@/components/settings/ApiKeyRow";
+import { SettingsGroup, SettingsPage, SettingsSection } from "@/components/settings/layout/SettingsPrimitives";
+import { ApiKeyRow, VaultBanner } from "@/components/settings/ApiKeyRow";
 import { SearchProvidersSection } from "@/components/settings/SearchProvidersSection";
 import { WebSearchSection } from "@/components/settings/WebSearchSection";
 import { useApiKeyManager } from "@/hooks/useApiKeyManager";
+import type { Provider } from "@/lib/db/schema";
+
+const services = [
+  ["brave", "Brave Search", "BSA-", "Konuya göre web kaynakları bulur.", "Find web sources by topic."],
+  ["exa", "Exa", "exa-", "Anlama göre arama yapar ve sayfa içeriğini getirir.", "Search by meaning and retrieve page content."],
+  ["tavily", "Tavily", "tvly-", "Web araması yapar ve sonuçlardan metin çıkarır.", "Search the web and extract text from results."],
+  ["firecrawl", "Firecrawl", "fc-", "Web sayfalarını ve arşivleri okunabilir metne dönüştürür.", "Convert web pages and archives to readable text."],
+  ["diffbot", "Diffbot", "diffbot-token-", "Makalelerin başlığını, yazarını ve tam metnini çıkarır.", "Extract the title, author and body of an article."],
+  ["brightdata", "Bright Data", "brd-", "Web Unlocker üzerinden sayfa içeriğini getirir. Varsayılan bölge web_unlocker.", "Retrieve pages through Web Unlocker. The default zone is web_unlocker."],
+  ["jina", "Jina Reader", "jina_", "Sayfaları Markdown’a dönüştürür. Daha yüksek kullanım sınırı için anahtar ekleyebilirsin.", "Convert pages to Markdown. Add a key for higher rate limits."],
+] as const;
+const providers: Provider[] = services.map(([provider]) => provider);
 
 export default function ResearchSettingsPage() {
   const t = useTranslations("settings");
   const pick = useLocalePick();
-  const keys = useApiKeyManager(SETTINGS_PROVIDERS);
+  const keys = useApiKeyManager(providers);
 
   return (
-    <SettingsPage
-      title={t("nav.research")}
-      description={pick(
-        "Web sayfası çıkarma ve \"Konu ara\" için arama sağlayıcıları ve anahtarları.",
-        "Search providers and keys for page extraction and the \"Search topic\" flow.",
-      )}
-    >
-      <SettingsSection title={pick("Anahtarlar", "Keys")}>
+    <SettingsPage title={t("nav.research")}
+      description={pick("Kaynak ararken hangi servislerin kullanılacağını ve sohbette web aramasının nasıl çalışacağını belirle.",
+        "Choose which services find sources and how web search works in chat.")}>
+      <SearchProvidersSection keys={keys} />
+      <SettingsSection title={pick("Arama ve içerik çıkarma anahtarları", "Search and extraction keys")}>
+        <VaultBanner />
         <SettingsGroup>
-          <ApiKeyRow
-            title="Firecrawl"
-            desc={pick("Web sayfası parse etmek ve arşiv çekmek için.", "For scraping web pages and archives.")}
-            placeholder="fc-•••••••••••••••••••••••"
-            provider="firecrawl"
-            keys={keys}
-            optional
-          />
-          <ApiKeyRow
-            title="Diffbot"
-            desc={pick(
-              "JS-render edilen sayfalardan başlık, yazar ve gövde çıkarmak için. Article API kullanılır.",
-              "Extract title, author, and body from JS-rendered pages via the Article API.",
-            )}
-            placeholder="diffbot-token-•••••••••••••••••••••••"
-            provider="diffbot"
-            keys={keys}
-            optional
-          />
-          <ApiKeyRow
-            title="Bright Data"
-            desc={pick(
-              "Anti-bot korumalı sayfalar için Web Unlocker proxy. Zone adı varsayılan: \"web_unlocker\".",
-              "Web Unlocker proxy for anti-bot-protected pages. Default zone: \"web_unlocker\".",
-            )}
-            placeholder="brd-•••••••••••••••••••••••"
-            provider="brightdata"
-            keys={keys}
-            optional
-          />
-          <ApiKeyRow
-            title="Brave Search"
-            desc={pick(
-              "\"Konu ara → Kaynak ekle\" modalı için web arama. Brave Search dashboard'undan üret.",
-              "Powers the \"Search topic → Add as sources\" modal. Generate from the Brave Search dashboard.",
-            )}
-            placeholder="BSA-•••••••••••••••••••••••"
-            provider="brave"
-            keys={keys}
-            optional
-          />
-          <ApiKeyRow
-            title="Exa"
-            desc={pick(
-              "Hem URL içerik çıkarma hem \"Konu ara\" zincirinde neural search. Exa dashboard'undan üret.",
-              "Both URL extraction and neural search in the \"Search topic\" chain. Generate from the Exa dashboard.",
-            )}
-            placeholder="exa-•••••••••••••••••••••••"
-            provider="exa"
-            keys={keys}
-            optional
-          />
-          <ApiKeyRow
-            title="Tavily"
-            desc={pick(
-              "Search + content extraction. Cömert free tier — research provider olarak veya search zincirinde kullanılabilir.",
-              "Search + content extraction. Generous free tier — usable as research provider or in the search chain.",
-            )}
-            placeholder="tvly-•••••••••••••••••••••••"
-            provider="tavily"
-            keys={keys}
-            optional
-          />
-          <ApiKeyRow
-            title="Jina Reader"
-            desc={pick(
-              "r.jina.ai proxy ile temiz markdown. Free tier anahtarsız çalışır; anahtar daha yüksek limit sağlar.",
-              "Clean markdown via the r.jina.ai proxy. Free tier works without a key; a key raises the rate limit.",
-            )}
-            placeholder="jina_•••••••••••••••••••••••"
-            provider="jina"
-            keys={keys}
-            optional
-          />
+          {services.map(([provider, title, prefix, tr, en]) => (
+            <ApiKeyRow key={provider} title={title} desc={pick(tr, en)}
+              placeholder={prefix + "••••••••••••"} provider={provider} keys={keys} />
+          ))}
         </SettingsGroup>
       </SettingsSection>
-
-      <SettingsSection>
-        <SearchProvidersSection />
-      </SettingsSection>
-      <SettingsSection>
-        <WebSearchSection />
-      </SettingsSection>
+      <WebSearchSection />
     </SettingsPage>
   );
 }

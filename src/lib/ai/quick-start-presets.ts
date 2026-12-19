@@ -1,4 +1,3 @@
-import type { ApiKeyProvider } from "@/lib/db/schema";
 import type { ModelBindings } from "@/stores/prefs";
 import { encodeChatModelBinding } from "./model-options";
 
@@ -23,12 +22,8 @@ export type QuickStartPresetId =
 
 export type QuickStartPreset = {
   id: QuickStartPresetId;
-  // Provider id this maps onto in the full registry — vault writes and
-  // setModelBinding share this surface. Typed as `ApiKeyProvider` (not
-  // `CloudProviderId`) because the value is fed into `keys.setDraft`, and
-  // some chat-only ids like `openai-responses` don't have their own key
-  // row — they share an existing slot (`openai`).
-  providerId: ApiKeyProvider;
+  // Gemini is the only tile whose id differs from its credential slot.
+  providerId: Exclude<QuickStartPresetId, "gemini"> | "google-gemini";
   label: string;
   // One-line value prop shown under the label in the tile. Bilingual TR/EN
   // strings live with i18n messages; keep this short and provider-agnostic.

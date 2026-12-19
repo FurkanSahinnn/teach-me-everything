@@ -299,6 +299,14 @@ export default function NotesPage() {
     ? [pick(workspace.name, workspace.nameEn ?? workspace.name), t("breadcrumb")]
     : [pick("Yükleniyor…", "Loading…"), t("breadcrumb")];
 
+  if (workspace === undefined) {
+    return (
+      <AppShell workspaceId={workspaceId} title={t("title")} breadcrumb={breadcrumb}>
+        <Skeleton variant="rect" height={480} />
+      </AppShell>
+    );
+  }
+
   const leftWidth = dragLeft ?? editorPrefs.leftPanelWidth;
   const rightWidth = dragRight ?? editorPrefs.rightPanelWidth;
   const hasNote = !!selectedNote;
@@ -307,7 +315,7 @@ export default function NotesPage() {
   return (
     <AppShell workspaceId={workspaceId} title={t("title")} breadcrumb={breadcrumb}>
       <div
-        className="relative flex h-full min-h-0 overflow-hidden"
+        className="relative flex h-[calc(100dvh-136px)] min-h-0 overflow-hidden md:h-full"
         data-testid="notes-page"
         data-left-collapsed={editorPrefs.leftPanelOpen ? "false" : "true"}
       >
@@ -392,7 +400,7 @@ export default function NotesPage() {
         ) : null}
 
         {/* CENTER */}
-        <main className={cn("min-w-0 flex-1 flex-col bg-paper", hasNote ? "flex" : "hidden lg:flex")}>
+        <div className={cn("min-w-0 flex-1 flex-col bg-paper", hasNote ? "flex" : "hidden lg:flex")}>
           {selectedNote ? (
             <NoteHeader
               folders={folders}
@@ -458,7 +466,7 @@ export default function NotesPage() {
               )
             ) : null}
           </CenterPane>
-        </main>
+        </div>
 
         {/* RIGHT — outline + backlinks */}
         <aside
@@ -586,6 +594,15 @@ type EmptyEditorPaneProps = {
 };
 
 function EmptyEditorPane({ title, description, cta, onCreate }: EmptyEditorPaneProps) {
+  const [creating, setCreating] = useState(false);
+  async function createFirstNote() {
+    setCreating(true);
+    try {
+      await onCreate();
+    } finally {
+      setCreating(false);
+    }
+  }
   return (
     <div
       data-testid="notes-empty-pane"
@@ -599,7 +616,7 @@ function EmptyEditorPane({ title, description, cta, onCreate }: EmptyEditorPaneP
         <h2 className="font-serif text-[20px] text-ink">{title}</h2>
         <p className="text-[13px] leading-5 text-ink-3">{description}</p>
         {cta ? (
-          <Button size="sm" variant="primary" onClick={() => void onCreate()} data-testid="notes-empty-create">
+          <Button size="sm" variant="primary" loading={creating} onClick={() => void createFirstNote()} data-testid="notes-empty-create">
             {cta}
           </Button>
         ) : null}

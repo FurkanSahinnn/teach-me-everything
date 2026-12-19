@@ -55,6 +55,11 @@ describe("filterSettingsSections", () => {
     expect(ids("CODEX")).toContain("providers");
     expect(ids("anahtar")).toContain("providers");
     expect(ids("tema")).toContain("appearance");
+    expect(ids("API KEY")).toEqual(["providers", "research"]);
+    expect(ids("jina anahtar")).toEqual(["research"]);
+    expect(ids("  GUNLUK  kart ")).toEqual(["learning"]);
+    expect(ids("YAZI TİPİ")).toEqual(["appearance"]);
+    expect(ids("MAKALE")).toContain("models");
     expect(ids("limit")).toContain("usage");
   });
 });

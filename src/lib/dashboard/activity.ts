@@ -33,6 +33,7 @@ export type ActivityItemKind =
   | "quiz";
 
 export type ActivityItem = {
+  workspaceId: string;
   id: string;
   kind: ActivityItemKind;
   title: string;
@@ -112,7 +113,7 @@ export function buildDashboardActivity(
     today.push({
       id: "due",
       kind: "due",
-      title: countLabel(dueFlashcards.length, "kart tekrar", "kart tekrar"),
+      title: countLabel(dueFlashcards.length, "kart sırada", "kart sırada"),
       titleEn: countLabelEn(dueFlashcards.length, "card due", "cards due"),
       note: "Tekrar kuyruğu güncel",
       noteEn: "Review queue is current",
@@ -148,7 +149,7 @@ export function buildDashboardActivity(
     today.push({
       id: "highlight",
       kind: "highlight",
-      title: countLabel(highlightsToday.length, "highlight", "highlight"),
+      title: countLabel(highlightsToday.length, "alıntı eklendi", "alıntı eklendi"),
       titleEn: countLabelEn(highlightsToday.length, "highlight", "highlights"),
       note: "Bugün işaretlenen pasajlar",
       noteEn: "Passages marked today",
@@ -172,9 +173,23 @@ export function buildDashboardActivity(
     });
   }
 
+  // Avoid filling the activity feed with individual answers from a single study day.
+  const reviews = new Map<string, { latest: ReviewLogRecord; count: number }>();
+  for (const log of input.reviewLogs) {
+    const key = `${log.workspaceId}:${startOfLocalDay(log.reviewedAt)}`;
+    const group = reviews.get(key);
+    if (!group) {
+      reviews.set(key, { latest: log, count: 1 });
+    } else {
+      group.count++;
+      if (log.reviewedAt > group.latest.reviewedAt) group.latest = log;
+    }
+  }
+
   const recent: ActivityItem[] = [
     ...input.sources.map((source) => ({
       id: `source:${source.id}`,
+      workspaceId: source.workspaceId,
       kind: "source" as const,
       title: `${source.title} eklendi`,
       titleEn: `${source.titleEn ?? source.title} added`,
@@ -182,19 +197,21 @@ export function buildDashboardActivity(
       metaEn: `${timeLabel(source.createdAt, now)} ago`,
       at: source.createdAt,
     })),
-    ...input.reviewLogs.map((log) => ({
+    ...Array.from(reviews.values(), ({ latest: log, count }) => ({
       id: `review:${log.id}`,
+      workspaceId: log.workspaceId,
       kind: "review" as const,
-      title: "Kart tekrarlandı",
-      titleEn: "Card reviewed",
-      meta: `${log.rating} · ${timeLabel(log.reviewedAt, now)} önce`,
-      metaEn: `${log.rating} · ${timeLabel(log.reviewedAt, now)} ago`,
+      title: `${count} tekrar tamamlandı`,
+      titleEn: countLabelEn(count, "review completed", "reviews completed"),
+      meta: `${timeLabel(log.reviewedAt, now)} önce`,
+      metaEn: `${timeLabel(log.reviewedAt, now)} ago`,
       at: log.reviewedAt,
     })),
     ...input.highlights.map((highlight) => ({
       id: `highlight:${highlight.id}`,
+      workspaceId: highlight.workspaceId,
       kind: "highlight" as const,
-      title: "Highlight eklendi",
+      title: "Alıntı eklendi",
       titleEn: "Highlight added",
       meta: `${highlight.text.slice(0, 64)}${highlight.text.length > 64 ? "..." : ""}`,
       metaEn: `${timeLabel(highlight.createdAt, now)} ago`,
@@ -204,8 +221,9 @@ export function buildDashboardActivity(
       .filter((message) => message.role === "assistant" && message.content.trim())
       .map((message) => ({
         id: `chat:${message.id}`,
+        workspaceId: message.workspaceId,
         kind: "chat" as const,
-        title: "Sohbet cevabı geldi",
+        title: "Sohbet yanıtı geldi",
         titleEn: "Chat answer received",
         meta: `${message.content.slice(0, 64)}${message.content.length > 64 ? "..." : ""}`,
         metaEn: `${timeLabel(message.createdAt, now)} ago`,
@@ -217,6 +235,7 @@ export function buildDashboardActivity(
         typeof session.score === "number" ? ` · ${Math.round(session.score * 100)}%` : "";
       return {
         id: `quiz:${session.id}`,
+        workspaceId: session.workspaceId,
         kind: "quiz" as const,
         title: "Quiz oturumu",
         titleEn: "Quiz session",

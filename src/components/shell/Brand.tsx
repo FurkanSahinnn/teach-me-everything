@@ -92,7 +92,7 @@ export function Brand({
         </svg>
       </span>
       {showWordmark ? (
-        <span className={cn("leading-none", s.text)}>Teach Me Everything</span>
+        <span className={cn("truncate leading-tight", s.text)}>Teach Me Everything</span>
       ) : null}
     </span>
   );

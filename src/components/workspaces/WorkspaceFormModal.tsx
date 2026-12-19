@@ -9,6 +9,7 @@ import { createWorkspace, updateWorkspace } from "@/lib/db/workspaces";
 import {
   WORKSPACE_COLORS,
   deriveInitials,
+  workspaceBadgeStyle,
 } from "@/lib/utils/workspace-colors";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
@@ -107,13 +108,13 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
         await createWorkspace(payload);
         toast({
           variant: "success",
-          title: pick("Workspace oluşturuldu", "Workspace created"),
+          title: pick("Çalışma alanı oluşturuldu", "Workspace created"),
         });
       } else if (initial) {
         await updateWorkspace(initial.id, payload);
         toast({
           variant: "success",
-          title: pick("Workspace güncellendi", "Workspace updated"),
+          title: pick("Çalışma alanı güncellendi", "Workspace updated"),
         });
       }
       onClose();
@@ -134,13 +135,14 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
       onClose={submitting ? () => {} : onClose}
       title={
         mode === "create"
-          ? pick("Yeni workspace", "New workspace")
-          : pick("Workspace düzenle", "Edit workspace")
+          ? pick("Yeni çalışma alanı", "New workspace")
+          : pick("Çalışma alanını düzenle", "Edit workspace")
       }
       description={pick(
-        "Bir konu için boş alan; ad, renk ve inisiyaller seç.",
-        "Empty space for a topic — pick a name, color and initials.",
+        "Alanına bir ad ver ve onu ayırt edecek rengi seç.",
+        "Choose a name and color to identify your workspace.",
       )}
+      closeLabel={pick("Kapat", "Close")}
       size="md"
       closeOnBackdrop={!submitting}
       closeOnEsc={!submitting}
@@ -275,8 +277,8 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
 
         <div className="flex items-center gap-3 rounded-[10px] border border-rule-soft bg-paper-2 p-3">
           <span
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] text-[13px] font-semibold text-white"
-            style={{ backgroundColor: color }}
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] text-[13px] font-semibold"
+            style={workspaceBadgeStyle(color)}
             aria-hidden
           >
             {initials || "—"}

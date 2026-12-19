@@ -4,11 +4,12 @@
 /* =========================================================================
    Teach Me Everything — Design System v2
    ─────────────────────────────────────────────────────────────────────────
-   Dört tema:
+   Temel paletler ve ek tema seçenekleri:
      • dark    → varsayılan premium akademik workspace
      • sepia   → warm paper, reader/focus karakteri
      • white   → temiz fallback
      • github  → GitHub Dark (Primer paleti), kod/geliştirici karakteri
+     • github-light, dracula, monokai, nord, catppuccin, tokyo-night
    Genel dil: koyu-first, dengeli yoğunluk, ölçülü akademik karakter.
    Surface karakteri tema-bazlı (shadow yoğunluğu / border ağırlığı override).
    ========================================================================= */
@@ -35,6 +36,8 @@
   /* ---- Color: accent (amber dual-token) ---- */
   --color-accent:       #B86A2B;
   --color-accent-hot:   #C26A2E;
+  --color-action:       var(--color-accent-hot);
+  --color-on-action:    var(--color-paper);
   --color-accent-soft:  #E8C9A8;
   --color-accent-wash:  #FCEFDC;
   --color-accent-ink:   #6E3A0F;
@@ -147,7 +150,7 @@
 
   --color-ink:          #1F2328;
   --color-ink-2:        #32383F;
-  --color-ink-3:        #656D76;
+  --color-ink-3:        #5E666F;
   --color-ink-4:        #8C959F;
   --color-ink-5:        #AFB8C1;
 
@@ -427,7 +430,7 @@
 
   --color-ink:          #CDD6F4;
   --color-ink-2:        #BAC2DE;
-  --color-ink-3:        #9399B2;
+  --color-ink-3:        #9CA2BC;
   --color-ink-4:        #6C7086;
   --color-ink-5:        #585B70;
 
@@ -467,7 +470,7 @@
 
   --color-ink:          #C0CAF5;
   --color-ink-2:        #A9B1D6;
-  --color-ink-3:        #7982A9;
+  --color-ink-3:        #909AC1;
   --color-ink-4:        #565F89;
   --color-ink-5:        #414868;
 
@@ -562,9 +565,31 @@ body {
     color var(--duration-normal) var(--ease-out);
 }
 
-a { color: inherit; text-decoration: none; }
-button { font: inherit; color: inherit; cursor: pointer; }
-input, textarea, select { font: inherit; color: inherit; }
+/* Preflight sets inherited type and color. Keep defaults below utility
+   specificity so button text, link states and form typography can vary. */
+@layer base {
+  button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+}
+
+[data-theme] {
+  --color-action: var(--color-accent-hot);
+  --color-on-action: var(--color-paper);
+}
+[data-theme="github"], [data-theme="nord"], [data-theme="monokai"] {
+  --color-action: var(--color-accent);
+}
+
+html[data-heading-font="sans"] :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-sans);
+}
+
+@utility page-title {
+  font-family: var(--font-serif);
+  font-size: clamp(1.95rem, 3.5vw, 2.55rem);
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
 hr { border: 0; border-top: 1px solid var(--color-rule); margin: 0; }
 ::selection { background: var(--color-accent-wash); color: var(--color-accent-ink); }
 

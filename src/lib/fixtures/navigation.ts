@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   FileSearch,
-  GitFork,
+  Settings,
   Headphones,
   Home,
   LayoutGrid,
@@ -101,7 +101,7 @@ export const WORKSPACE_NAV: NavItem[] = [
   {
     key: "roadmap",
     href: "/w/{id}/roadmap",
-    label: "Roadmap",
+    label: "Yol haritası",
     labelEn: "Roadmap",
     icon: Route,
     workspaceScoped: true,
@@ -122,7 +122,7 @@ export const FOOTER_NAV: NavItem[] = [
     href: "/settings",
     label: "Ayarlar",
     labelEn: "Settings",
-    icon: GitFork,
+    icon: Settings,
   },
 ];
 

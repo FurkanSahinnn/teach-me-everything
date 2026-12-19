@@ -19,17 +19,11 @@ import { usePrefs } from "@/stores/prefs";
 
 export type ApiKeyManager = ReturnType<typeof useApiKeyManager>;
 
-// Wizard's 4 + the 5 quick-start providerIds (deduped). Without the wider
-// list, useApiKeyManager would silently drop drafts for gemini / groq /
-// openrouter / ollama coming from the QuickStart row in the Models page.
+// Model quick-start only. Research reads its own provider list.
 export const SETTINGS_PROVIDERS: Provider[] = [
   "anthropic",
   "claude-code-oauth",
   "openai",
-  "firecrawl",
-  "diffbot",
-  "brightdata",
-  "brave",
   "google-gemini",
   "groq",
   "openrouter",
@@ -53,7 +47,7 @@ export function AnthropicPreferenceRow() {
                 "Only the selected one is used — request fails if it's empty or invalid.",
               )
             : pick(
-                "Seçili olan denenir; boş ya da hatalıysa diğerine düşülür.",
+                "Önce seçtiğin yöntem denenir. Çalışmazsa diğer yöntem kullanılır.",
                 "The selected one is tried first; falls back to the other if empty or invalid.",
               )
         }
@@ -72,7 +66,7 @@ export function AnthropicPreferenceRow() {
       <SettingsRow
         title={pick("Yalnız bunu kullan", "Use only this one")}
         description={pick(
-          "Yedeğe düşmeyi kapatır — diğer credential kayıtlı kalır ama AI çağrılarında kullanılmaz.",
+          "Diğer yöntem kayıtlı kalır. İstekler yalnızca seçtiğin yöntemle gönderilir.",
           "Disables fallback — the other credential stays saved but is never used in AI calls.",
         )}
         control={
@@ -101,17 +95,17 @@ export function VaultBanner() {
       <div
         className={cn(
           "flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5",
-          "border-[color:color-mix(in_srgb,var(--moss)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--moss)_8%,transparent)]",
+          "border-[color:color-mix(in_srgb,var(--color-ok)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ok)_8%,transparent)]",
         )}
       >
         <div className="flex items-center gap-2">
           <ShieldCheck
-            className="h-4 w-4 text-[color:var(--moss)]"
+            className="h-4 w-4 text-[color:var(--color-ok)]"
             aria-hidden
           />
           <span className="text-[13px] text-ink-2">
             {pick(
-              "Anahtarlar OS keychain'de saklanıyor",
+              "Anahtarların işletim sisteminin anahtar zincirinde saklanır.",
               "Keys stored in OS keychain",
             )}
           </span>
@@ -179,11 +173,30 @@ export function ApiKeyRow({
 
   const [test, setTest] = useState<TestState>({ kind: "idle" });
 
+  const [pending, setPending] = useState<"save" | "remove" | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const busy = pending !== null || test.kind === "loading";
+
+  async function updateKey(action: "save" | "remove") {
+    if (busy) return;
+    setPending(action);
+    try {
+      if (action === "save") await keys.save(provider, value.trim());
+      else await keys.remove(provider);
+      setTest({ kind: "idle" });
+      setConfirmRemove(false);
+    } catch {
+      setTest({ kind: "fail", error: pick("Anahtar güncellenemedi. Tekrar dene.", "Could not update the key. Please try again.") });
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function runTest(): Promise<void> {
     if (!testable || !value) return;
     setTest({ kind: "loading" });
     try {
-      const data = await testApiKey({ provider, key: value });
+      const data = await testApiKey({ provider, key: value.trim() });
       if (data.skipped) {
         setTest({
           kind: "skip",
@@ -225,7 +238,7 @@ export function ApiKeyRow({
               {pick("Kontrol", "Checking")}
             </span>
           ) : stored ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[color:color-mix(in_srgb,var(--color-ok)_50%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ok)_22%,transparent)] px-2 py-0.5 font-mono text-[10.5px] text-[color:var(--color-ok)]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[color:color-mix(in_srgb,var(--color-ok)_50%,transparent)] bg-ok/10 px-2 py-0.5 text-xs text-ink-2">
               <Check className="h-3 w-3" aria-hidden />
               {pick("Kayıtlı", "Saved")}
             </span>
@@ -244,31 +257,39 @@ export function ApiKeyRow({
       }
       description={desc}
     >
-      <div className="grid gap-2 md:grid-cols-[minmax(220px,1fr)_auto_auto_auto] md:items-center">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           type="password"
+          autoComplete="off"
+          disabled={busy}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && dirty && value.trim()) void updateKey("save");
+          }}
           variant="mono"
           value={value}
           onChange={(e) => {
             keys.setDraft(provider, e.target.value);
+            setConfirmRemove(false);
             if (test.kind !== "idle") setTest({ kind: "idle" });
           }}
           placeholder={
             storedLocked
               ? pick(
-                  "Kayıtlı anahtar gizli - görmek/test etmek için kilidi aç veya yenisini yapıştır",
-                  "Saved key hidden - unlock to reveal/test, or paste a replacement",
+                  "Yeni anahtarı buraya yapıştır",
+                  "Paste a replacement key here",
                 )
               : placeholder
           }
-          className="min-w-0"
+          aria-label={title}
+          className="min-w-0 flex-[1_1_210px]"
         />
         <Button
           size="md"
           variant={dirty ? "primary" : "default"}
-          onClick={() => void keys.save(provider)}
-          disabled={!dirty}
-          className="w-full md:min-w-[104px]"
+          onClick={() => void updateKey("save")}
+          loading={pending === "save"}
+          disabled={busy || !dirty || !value.trim()}
+          className="shrink-0"
         >
           {vaultT("kaydet")}
         </Button>
@@ -277,8 +298,8 @@ export function ApiKeyRow({
             size="md"
             variant="default"
             onClick={() => void runTest()}
-            disabled={!value || test.kind === "loading"}
-            className="w-full md:min-w-[170px]"
+            disabled={!value.trim() || busy}
+            className="shrink-0"
           >
             {test.kind === "loading"
               ? pick("Test ediliyor…", "Testing…")
@@ -289,16 +310,24 @@ export function ApiKeyRow({
           <Button
             size="md"
             variant="ghost"
-            onClick={() => void keys.remove(provider)}
-            aria-label={vaultT("sil")}
-            className="w-full md:w-11 md:px-0"
+            onClick={() => setConfirmRemove(true)}
+            disabled={busy}
+            aria-label={title + " · " + vaultT("sil")}
+            className="w-10 shrink-0 px-0"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden />
           </Button>
         ) : null}
       </div>
+      {stored && confirmRemove && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-sm bg-paper p-3 text-sm" role="group">
+          <span className="mr-auto">{pick("Kayıtlı anahtar silinsin mi?", "Delete the saved key?")}</span>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRemove(false)}>{pick("İptal", "Cancel")}</Button>
+          <Button size="sm" variant="danger" disabled={busy} loading={pending === "remove"} onClick={() => void updateKey("remove")}>{vaultT("sil")}</Button>
+        </div>
+      )}
       {test.kind === "ok" ? (
-        <div className="mt-2 flex items-center gap-2 rounded-md border border-[color:color-mix(in_srgb,var(--moss)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--moss)_8%,transparent)] px-3 py-2 text-[12.5px] text-[color:var(--moss)]">
+        <div className="mt-2 flex items-center gap-2 rounded-md border border-[color:color-mix(in_srgb,var(--color-ok)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--color-ok)_8%,transparent)] px-3 py-2 text-[12.5px] text-[color:var(--color-ok)]">
           <Check className="h-3.5 w-3.5" aria-hidden />
           <span className="font-medium">
             {pick("Bağlantı başarılı", "Connection successful")}
@@ -309,7 +338,7 @@ export function ApiKeyRow({
         </div>
       ) : null}
       {test.kind === "fail" ? (
-        <div className="mt-2 rounded-md border border-[color:color-mix(in_srgb,var(--err)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--err)_10%,transparent)] px-3 py-2 text-[12.5px] text-[color:var(--err)]">
+        <div role="alert" className="mt-2 rounded-md border border-[color:color-mix(in_srgb,var(--color-err)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-err)_10%,transparent)] px-3 py-2 text-[12.5px] text-[color:var(--color-err)]">
           <span className="font-medium">
             {pick("Hata", "Error")}
             {test.status ? ` · ${test.status}` : ""}:
@@ -318,7 +347,7 @@ export function ApiKeyRow({
         </div>
       ) : null}
       {test.kind === "skip" ? (
-        <div className="mt-2 rounded-md border border-[color:var(--border)] bg-[color:var(--surface-2)] px-3 py-2 text-[12.5px] text-ink-2">
+        <div className="mt-2 rounded-md border border-[color:var(--color-rule)] bg-[color:var(--color-paper-2)] px-3 py-2 text-[12.5px] text-ink-2">
           {test.reason}
         </div>
       ) : null}

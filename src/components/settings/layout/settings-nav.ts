@@ -1,3 +1,4 @@
+import { normalizeSearch } from "@/lib/utils/normalize-search";
 import {
   AudioLines,
   Binary,
@@ -48,13 +49,13 @@ export const SETTINGS_GROUPS: readonly SettingsGroupId[] = ["app", "ai", "knowle
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: "general", group: "app", href: "/settings", icon: SlidersHorizontal, keywords: ["genel", "general", "dil", "language", "locale", "başlangıç", "startup", "autostart"] },
-  { id: "appearance", group: "app", href: "/settings/appearance", icon: Palette, keywords: ["görünüm", "appearance", "tema", "theme", "yoğunluk", "density", "genişlik", "width"] },
-  { id: "learning", group: "app", href: "/settings/learning", icon: GraduationCap, keywords: ["öğrenme", "learning", "srs", "kart", "cards", "müfredat", "curriculum"] },
+  { id: "appearance", group: "app", href: "/settings/appearance", icon: Palette, keywords: ["görünüm", "appearance", "tema", "theme", "yoğunluk", "density", "yazı tipi", "font", "başlık", "sistem", "system", "renk", "dark", "koyu"] },
+  { id: "learning", group: "app", href: "/settings/learning", icon: GraduationCap, keywords: ["öğrenme", "learning", "srs", "kart", "cards", "günlük", "daily", "new", "yeni", "review", "tekrar", "limit", "sm-2"] },
   { id: "providers", group: "ai", href: "/settings/providers", icon: Plug, keywords: ["sağlayıcı", "providers", "anahtar", "api key", "claude", "codex", "opencode", "openai", "anthropic", "gemini", "ollama", "cli", "oauth", "endpoint"] },
-  { id: "models", group: "ai", href: "/settings/models", icon: Boxes, keywords: ["model", "modeller", "models", "varsayılan", "default", "binding"] },
+  { id: "models", group: "ai", href: "/settings/models", icon: Boxes, keywords: ["model", "modeller", "models", "varsayılan", "default", "binding", "sohbet", "chat", "makale", "analysis", "özet", "summary", "kart", "flashcard", "roadmap", "quick start", "hızlı başlangıç"] },
   { id: "usage", group: "ai", href: "/settings/usage", icon: Gauge, keywords: ["kullanım", "usage", "limit", "limits", "token", "maliyet", "cost", "bütçe", "budget"] },
   { id: "embedding", group: "ai", href: "/settings/embedding", icon: Binary, keywords: ["embedding", "gömme", "vektör", "vector", "parçalama", "rechunk", "reembed"] },
-  { id: "research", group: "ai", href: "/settings/research", icon: Search, keywords: ["araştırma", "research", "arama", "search", "web", "firecrawl", "brave", "exa", "tavily"] },
+  { id: "research", group: "ai", href: "/settings/research", icon: Search, keywords: ["araştırma", "research", "arama", "search", "web", "firecrawl", "brave", "exa", "tavily", "jina", "diffbot", "bright data", "anahtar", "api key", "alan adı", "domain"] },
   { id: "audio", group: "ai", href: "/settings/audio", icon: AudioLines, keywords: ["ses", "audio", "podcast", "tts", "piper", "voice"] },
   { id: "concepts", group: "knowledge", href: "/settings/concepts", icon: Network, keywords: ["kavram", "concepts", "graf", "graph", "zihin haritası", "mind map"] },
   { id: "notes", group: "knowledge", href: "/settings/notes", icon: NotebookPen, keywords: ["not", "notes", "vault", "klasör", "folder", "günlük", "daily", "markdown"] },
@@ -95,9 +96,10 @@ export function filterSettingsSections(
   query: string,
   labelOf: (id: SettingsSectionId) => string,
 ): SettingsSectionDef[] {
-  const needle = query.trim().toLocaleLowerCase("tr");
+  const needle = normalizeSearch(query);
   if (!needle) return [...SETTINGS_SECTIONS];
-  return SETTINGS_SECTIONS.filter((s) =>
-    [labelOf(s.id), ...s.keywords].some((term) => term.toLocaleLowerCase("tr").includes(needle)),
-  );
+  return SETTINGS_SECTIONS.filter((s) => {
+    const terms = normalizeSearch([labelOf(s.id), ...s.keywords].join(" "));
+    return needle.split(/\s+/).every((word) => terms.includes(word));
+  });
 }

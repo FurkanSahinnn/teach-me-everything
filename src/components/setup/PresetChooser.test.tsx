@@ -216,7 +216,7 @@ describe("DynamicKeyField", () => {
     );
     expect(screen.getByText(/^(Kayıtlı|Saved)$/)).toBeInTheDocument();
     expect(
-      screen.getByText(/anahtar zaten kayıtlı|already saved/i),
+      screen.getByText(/kayıtlı anahtarı kullanmak için bu alanı boş bırak|leave this field blank to use your saved key/i),
     ).toBeInTheDocument();
   });
 });

@@ -1,13 +1,14 @@
 "use client";
 
+import { workspaceBadgeStyle } from "@/lib/utils/workspace-colors";
+
 // Phase 8 follow-up — extracted from dashboard/page.tsx so the workspaces
 // listing page (`/workspaces`) can reuse the same card visual and
 // delete-confirm flow. No behavior change vs the previous inline version.
 
 import Link from "next/link";
-import { Pencil, Trash2 } from "lucide-react";
+import { Edit3, Trash2, SquareStack, FileText, Highlighter } from "@/components/icons";
 import { useTranslations } from "next-intl";
-import { Chip } from "@/components/ui/Chip";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import {
@@ -38,73 +39,49 @@ export function WorkspaceCard({
     month: "short",
   });
 
+  const name = pick(workspace.name, workspace.nameEn ?? workspace.name);
+  const goal = pick(workspace.goal ?? "", workspace.goalEn ?? workspace.goal ?? "");
   return (
-    <div className="group relative rounded-[var(--radius-lg)] border border-rule bg-paper-2 p-4 shadow-[var(--shadow-soft)] transition-[background,border-color,transform] duration-[160ms] hover:-translate-y-[1px] hover:border-rule-strong hover:bg-paper-3">
-      <Link
-        href={`/w/${workspace.id}`}
-        aria-label={pick(workspace.name, workspace.nameEn ?? workspace.name)}
-        className="absolute inset-0 z-0 rounded-[var(--radius-lg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
-      />
-      <div className="relative z-10 pointer-events-none">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <span
-            className="grid h-9 w-9 place-items-center rounded-[10px] text-[13px] font-semibold text-white"
-            style={{ backgroundColor: workspace.color }}
-            aria-hidden
-          >
-            {workspace.initials}
-          </span>
-          {dueCount > 0 ? (
-            <Chip>
-              {dueCount} {pick("tekrar", "due")}
-            </Chip>
-          ) : null}
+    <article className="group relative flex min-w-0 flex-col rounded-lg border border-rule bg-paper-2 p-4 transition-colors hover:border-rule-strong hover:bg-paper-3/70">
+      <div className="mb-3 flex items-center gap-1">
+        <div aria-hidden className="relative mr-auto grid h-11 w-9 place-items-center overflow-hidden rounded-r-xs rounded-l-sm border border-black/10 pl-1 text-[11px] font-bold shadow-[var(--shadow-soft)]"
+          style={workspaceBadgeStyle(workspace.color)}>
+          <span className="absolute inset-y-0 left-1 w-px bg-white/30" />
+          <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded-full bg-white/60" />
+          {workspace.initials}
         </div>
-        <h3 className="text-[17px] font-semibold leading-tight text-ink">
-          {pick(workspace.name, workspace.nameEn ?? workspace.name)}
-        </h3>
-        {workspace.goal ? (
-          <p className="mt-2 line-clamp-2 text-[13px] leading-6 text-ink-3">
-            {pick(workspace.goal, workspace.goalEn ?? workspace.goal)}
-          </p>
-        ) : (
-          <p className="mt-2 text-[13px] leading-6 text-ink-4">
-            {pick("Hedef yok", "No goal yet")}
-          </p>
-        )}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-3">
-          <span>
-            <b className="font-semibold text-ink-2">{sourceCount}</b>{" "}
-            {t("kaynak")} · {highlightCount} {t("highlight")}
-          </span>
-          <span>{updatedLabel}</span>
-        </div>
-      </div>
-      <div className="absolute right-2 top-2 z-20 flex gap-1 opacity-0 transition-opacity duration-[120ms] focus-within:opacity-100 group-hover:opacity-100">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onEdit();
-          }}
-          aria-label={pick("Düzenle", "Edit")}
-          className="grid h-7 w-7 place-items-center rounded-[8px] border border-rule bg-paper text-ink-3 transition-colors hover:bg-paper-3 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <Pencil className="h-3.5 w-3.5" aria-hidden />
+        <button type="button" onClick={onEdit} aria-label={pick(`${name} alanını düzenle`, `Edit ${name}`)}
+          title={pick("Düzenle", "Edit")} className="relative z-10 grid size-8 place-items-center rounded-sm text-ink-3 hover:bg-paper hover:text-ink">
+          <Edit3 className="size-4" aria-hidden />
         </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-          aria-label={pick("Sil", "Delete")}
-          className="grid h-7 w-7 place-items-center rounded-[8px] border border-rule bg-paper text-ink-3 transition-colors hover:border-err hover:bg-err/10 hover:text-err focus:outline-none focus-visible:ring-2 focus-visible:ring-err"
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+        <button type="button" onClick={onDelete} aria-label={pick(`${name} alanını sil`, `Delete ${name}`)}
+          title={pick("Sil", "Delete")} className="relative z-10 grid size-8 place-items-center rounded-sm text-ink-3 hover:bg-err/10 hover:text-err">
+          <Trash2 className="size-4" aria-hidden />
         </button>
       </div>
-    </div>
+      <h3 className="text-base font-semibold leading-tight tracking-tight text-ink">
+        <Link href={`/w/${workspace.id}`} className="block truncate after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-accent" title={name}>
+          {name}
+        </Link>
+      </h3>
+      <p className="mt-1.5 mb-4 line-clamp-2 text-[13px] leading-5 text-ink-3 [overflow-wrap:anywhere]">
+        {goal || pick(`Son güncelleme · ${updatedLabel}`, `Updated · ${updatedLabel}`)}
+      </p>
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-rule pt-3 text-xs tabular-nums text-ink-3">
+        <span className="inline-flex items-center gap-1.5">
+          <FileText className="size-3.5" aria-hidden />{sourceCount} {pick(t("kaynak"), sourceCount === 1 ? "source" : "sources")}
+        </span>
+        <span className="inline-flex items-center gap-1.5" title={pick("Alıntılar", "Highlights")}>
+          <Highlighter className="size-3.5" aria-hidden />{highlightCount}
+          <span className="sr-only">{pick("alıntı", "highlights")}</span>
+        </span>
+        {dueCount > 0 ? (
+          <Link href={`/w/${workspace.id}/cards`} className="relative z-10 ml-auto inline-flex items-center gap-1.5 rounded-xs bg-accent-wash px-2 py-1 font-medium text-accent-ink hover:underline">
+            <SquareStack className="size-3.5" aria-hidden />{dueCount} {pick("kart", "due")}
+          </Link>
+        ) : goal ? <span className="ml-auto">{updatedLabel}</span> : null}
+      </div>
+    </article>
   );
 }
 
@@ -128,7 +105,7 @@ export function DeleteWorkspaceDialog({
       count: sourceCount,
     },
     {
-      label: pick("highlight silinecek", "highlights"),
+      label: pick("alıntı silinecek", "highlights"),
       count: highlightCount,
     },
   ];
@@ -149,7 +126,7 @@ export function DeleteWorkspaceDialog({
       open
       onClose={onClose}
       onConfirm={handleConfirm}
-      title={pick("Workspace'i sil", "Delete workspace")}
+      title={pick("Çalışma alanını sil", "Delete workspace")}
       description={pick(
         `"${wsLabel}" tamamen silinecek. Bu işlem geri alınamaz.`,
         `"${wsLabel}" will be permanently removed. This cannot be undone.`,
@@ -159,7 +136,7 @@ export function DeleteWorkspaceDialog({
       confirmInputLabel={
         <>
           {pick(
-            "Onaylamak için workspace adını yaz: ",
+            "Onaylamak için çalışma alanının adını yaz ",
             "To confirm, type the workspace name: ",
           )}
           <code className="font-mono text-[12.5px] text-err">

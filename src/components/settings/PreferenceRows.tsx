@@ -1,107 +1,18 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { Check } from "@/components/icons";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Switch } from "@/components/ui/Switch";
-import { SettingsRow } from "@/components/settings/layout/SettingsPrimitives";
+import { SettingsGroup, SettingsRow, SettingsSection } from "@/components/settings/layout/SettingsPrimitives";
 import { cn } from "@/lib/utils/cn";
 import { type Theme, usePrefs } from "@/stores/prefs";
 
-type Option = { value: string; tr: string; en: string };
-
-export function SelectRow({
-  label,
-  value,
-  options,
-}: {
-  label: string;
-  value: string;
-  options: Option[];
-}) {
-  const pick = useLocalePick();
-  return (
-    <SettingsRow
-      title={label}
-      control={
-        <select
-          defaultValue={value}
-          aria-label={label}
-          className="rounded-md border border-rule bg-paper px-2.5 py-1 text-[13px] text-ink focus:border-ink-5 focus:outline-none"
-        >
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {pick(o.tr, o.en)}
-            </option>
-          ))}
-        </select>
-      }
-    />
-  );
-}
-
-export function NumberRow({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-}) {
-  return (
-    <SettingsRow
-      title={label}
-      description={hint}
-      control={
-        <input
-          type="number"
-          defaultValue={value}
-          aria-label={label}
-          className="w-24 rounded-md border border-rule bg-paper px-2.5 py-1 font-mono text-[13px] text-ink focus:border-ink-5 focus:outline-none"
-        />
-      }
-    />
-  );
-}
-
-export function ToggleRow({
-  label,
-  desc,
-  defaultOn,
-}: {
-  label: string;
-  desc: string;
-  defaultOn: boolean;
-}) {
-  const [on, setOn] = useState(defaultOn);
-  return (
-    <SettingsRow
-      title={label}
-      description={desc}
-      control={<Switch checked={on} onCheckedChange={setOn} ariaLabel={label} />}
-    />
-  );
-}
-
-export const THEME_SWATCH: Record<string, { bg: string; surface: string; accent: string }> = {
-  white: { bg: "#FDFDFC", surface: "#ECEAE4", accent: "#C06221" },
-  "github-light": { bg: "#FFFFFF", surface: "#EAEEF2", accent: "#0969DA" },
-  sepia: { bg: "#F5ECD8", surface: "#E1D2B2", accent: "#A64B17" },
-  dark: { bg: "#101216", surface: "#20242E", accent: "#E59947" },
-  github: { bg: "#0D1117", surface: "#21262D", accent: "#1F6FEB" },
-  dracula: { bg: "#282A36", surface: "#44475A", accent: "#BD93F9" },
-  monokai: { bg: "#2D2A2E", surface: "#423F43", accent: "#FFD866" },
-  nord: { bg: "#2E3440", surface: "#434C5E", accent: "#88C0D0" },
-  catppuccin: { bg: "#1E1E2E", surface: "#313244", accent: "#CBA6F7" },
-  "tokyo-night": { bg: "#1A1B26", surface: "#24283B", accent: "#7AA2F7" },
-};
-
-export const THEME_OPTIONS: Option[] = [
-  { value: "white", tr: "Beyaz (Fildişi)", en: "White (Ivory)" },
+export const THEME_OPTIONS: { value: Theme; tr: string; en: string }[] = [
+  { value: "white", tr: "Fildişi", en: "Ivory" },
   { value: "github-light", tr: "GitHub Açık", en: "GitHub Light" },
-  { value: "sepia", tr: "Sepya (Parşömen)", en: "Sepia (Parchment)" },
+  { value: "sepia", tr: "Sepya", en: "Sepia" },
   { value: "dark", tr: "Obsidyen Koyu", en: "Obsidian Dark" },
   { value: "github", tr: "GitHub Koyu", en: "GitHub Dark" },
   { value: "dracula", tr: "Dracula", en: "Dracula" },
@@ -111,145 +22,110 @@ export const THEME_OPTIONS: Option[] = [
   { value: "tokyo-night", tr: "Tokyo Night", en: "Tokyo Night" },
 ];
 
-export function ToggleGroupRow({
-  label,
-  icon,
-  value,
-  onChange,
-  options,
-  variant = "segment",
-}: {
-  label: string;
-  icon?: ReactNode;
-  value: string;
-  onChange: (v: string) => void;
-  options: Option[];
-  variant?: "segment" | "theme";
-}) {
+export function LanguagePreferenceRow() {
   const pick = useLocalePick();
-  const title = (
-    <span className="flex items-center gap-2">
-      {icon ? <span className="text-ink-3">{icon}</span> : null}
-      {label}
+  const locale = usePrefs((s) => s.locale);
+  const setLocale = usePrefs((s) => s.setLocale);
+  const label = pick("Arayüz dili", "Interface language");
+  return (
+    <SettingsRow title={label}
+      description={pick("Menüler ve uygulama metinleri.", "Menus and application text.")}
+      control={<SegmentedControl
+        size="sm" value={locale} onChange={setLocale} ariaLabel={label}
+        options={[{ value: "tr", label: "Türkçe" }, { value: "en", label: "English" }]}
+      />}
+    />
+  );
+}
+
+/** The preview inherits the same tokens as a real window in this theme. */
+export function ThemePreview({ theme }: { theme: Theme }) {
+  return (
+    <span data-theme={theme} aria-hidden className="flex h-full overflow-hidden rounded-sm border border-rule bg-paper">
+      <span className="flex w-1/4 flex-col gap-1.5 border-r border-rule bg-paper-3 px-[4%] py-3">
+        <span className="mb-1 size-2 rounded-full bg-accent" />
+        <span className="h-1 rounded-full bg-ink-4/70" />
+        <span className="h-1 rounded-full bg-ink-5/60" />
+        <span className="h-1 w-2/3 rounded-full bg-ink-5/60" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 px-[9%]">
+        <span className="flex items-center justify-between">
+          <span className="font-serif text-xl leading-tight text-ink">Aa</span>
+          <span className="h-2.5 w-1/3 rounded-full bg-accent" />
+        </span>
+        <span className="h-1 rounded-full bg-ink-4/65" />
+        <span className="h-1 w-2/3 rounded-full bg-ink-5/70" />
+      </span>
     </span>
   );
-  if (variant === "theme") {
-    return (
-      <SettingsRow title={title}>
-        <div className="flex flex-wrap gap-2">
-          {options.map((o) => {
-            const swatch = THEME_SWATCH[o.value];
-            const active = value === o.value;
+}
+
+export function AppearancePreferenceRows() {
+  const t = useTranslations("settings");
+  const pick = useLocalePick();
+  const theme = usePrefs((s) => s.theme);
+  const setTheme = usePrefs((s) => s.setTheme);
+  const follow = usePrefs((s) => s.themeFollowsSystem);
+  const setFollow = usePrefs((s) => s.setThemeFollowsSystem);
+  const density = usePrefs((s) => s.density);
+  const setDensity = usePrefs((s) => s.setDensity);
+  const font = usePrefs((s) => s.headingFont);
+  const setFont = usePrefs((s) => s.setHeadingFont);
+  const systemLabel = pick("Sistem temasını izle", "Follow system theme");
+  const fontLabel = pick("Başlık yazı tipi", "Heading font");
+
+  return (
+    <>
+      <SettingsSection title={t("tema")}>
+        <div className="grid grid-cols-2 gap-3 @lg/settings:grid-cols-3 @3xl/settings:grid-cols-5">
+          {THEME_OPTIONS.map((option) => {
+            const active = theme === option.value;
             return (
-              <button
-                key={o.value}
-                onClick={() => onChange(o.value)}
-                className={cn(
-                  "flex min-w-[96px] flex-col items-stretch gap-2 overflow-hidden rounded-[10px] border p-2 text-left transition-all shadow-[var(--shadow-soft)]",
-                  active
-                    ? "border-accent bg-accent-wash ring-2 ring-accent/25"
-                    : "border-rule-strong bg-paper hover:-translate-y-0.5 hover:border-accent hover:bg-paper-2",
-                )}
-              >
-                <div
-                  className="flex h-7 overflow-hidden rounded border border-rule-soft"
-                  style={{ backgroundColor: swatch?.bg ?? "var(--paper)" }}
-                >
-                  <span
-                    className="h-full flex-[2]"
-                    style={{ backgroundColor: swatch?.bg ?? "var(--paper)" }}
-                  />
-                  <span
-                    className="h-full flex-1"
-                    style={{ backgroundColor: swatch?.surface ?? "var(--paper-3)" }}
-                  />
-                  <span
-                    className="h-full flex-1"
-                    style={{ backgroundColor: swatch?.accent ?? "var(--accent)" }}
-                  />
-                </div>
-                <span
-                  className={cn(
-                    "text-[13px] font-medium",
-                    active ? "text-accent-ink" : "text-ink",
-                  )}
-                >
-                  {pick(o.tr, o.en)}
+              <label key={option.value} className={cn(
+                "relative flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg border p-1.5 transition-colors focus-within:ring-2 focus-within:ring-accent",
+                active ? "border-accent bg-accent-wash text-accent-ink" : "border-rule text-ink-2 hover:border-accent hover:bg-paper-2",
+              )}>
+                <input type="radio" name="theme" value={option.value} className="sr-only"
+                  checked={active} onChange={() => setTheme(option.value)} onClick={() => {
+                    if (active && follow) setTheme(option.value);
+                  }} />
+                <span className="block h-20"><ThemePreview theme={option.value} /></span>
+                <span className="flex flex-1 items-center justify-between gap-1 px-1.5 pb-1.5 text-xs font-medium">
+                  {pick(option.tr, option.en)}
+                  {active && <Check className="size-4 shrink-0" aria-hidden />}
                 </span>
-              </button>
+              </label>
             );
           })}
         </div>
-      </SettingsRow>
-    );
-  }
-  return (
-    <SettingsRow
-      title={title}
-      control={
-        <SegmentedControl
-          value={value}
-          onChange={onChange}
-          ariaLabel={label}
-          options={options.map((o) => ({ value: o.value, label: pick(o.tr, o.en) }))}
-        />
-      }
-    />
-  );
-}
-
-/** UI language row (General page). */
-export function LanguagePreferenceRow() {
-  const t = useTranslations("settings");
-  const locale = usePrefs((s) => s.locale);
-  const setLocale = usePrefs((s) => s.setLocale);
-  return (
-    <ToggleGroupRow
-      label={t("dil")}
-      value={locale}
-      onChange={(v) => setLocale(v as "tr" | "en")}
-      options={[
-        { value: "tr", tr: "Türkçe", en: "Turkish" },
-        { value: "en", tr: "İngilizce", en: "English" },
-      ]}
-    />
-  );
-}
-
-/** Theme, font and density rows (Appearance page). */
-export function AppearancePreferenceRows() {
-  const t = useTranslations("settings");
-  const theme = usePrefs((s) => s.theme);
-  const setTheme = usePrefs((s) => s.setTheme);
-  const density = usePrefs((s) => s.density);
-  const setDensity = usePrefs((s) => s.setDensity);
-  return (
-    <>
-      <ToggleGroupRow
-        label={t("tema")}
-        value={theme}
-        onChange={(v) => setTheme(v as Theme)}
-        options={THEME_OPTIONS}
-        variant="theme"
-      />
-      <SelectRow
-        label={t("font")}
-        value="serif"
-        options={[
-          { value: "serif", tr: "Serif (varsayılan)", en: "Serif (default)" },
-          { value: "sans", tr: "Sans-serif", en: "Sans-serif" },
-        ]}
-      />
-      <ToggleGroupRow
-        label={t("yogunluk")}
-        value={density}
-        onChange={(v) => setDensity(v as "compact" | "normal" | "comfy")}
-        options={[
-          { value: "compact", tr: "Sıkı", en: "Compact" },
-          { value: "normal", tr: "Normal", en: "Normal" },
-          { value: "comfy", tr: "Ferah", en: "Comfy" },
-        ]}
-      />
+        <SettingsGroup>
+          <SettingsRow title={systemLabel} htmlFor="system-theme"
+            description={pick("Sistemine göre Fildişi ve Obsidyen Koyu arasında geçiş yapar. Tema seçtiğinde kapanır.",
+              "Switches between Ivory and Obsidian Dark. Choosing a theme turns this off.")}
+            control={<Switch id="system-theme" checked={follow} onCheckedChange={setFollow} ariaLabel={systemLabel} />} />
+        </SettingsGroup>
+      </SettingsSection>
+      <SettingsSection title={pick("Yazı ve düzen", "Type and layout")}>
+        <SettingsGroup>
+          <SettingsRow title={fontLabel} control={
+            <SegmentedControl value={font} onChange={setFont} ariaLabel={fontLabel}
+              options={[
+                { value: "serif", label: <span className="font-serif text-base">Serif</span> },
+                { value: "sans", label: <span className="font-sans">Sans-serif</span> },
+              ]} />
+          } />
+          <SettingsRow title={t("yogunluk")}
+            description={pick("Menülerin ve ayar satırlarının aralığını ayarla.", "Adjust spacing in menus and settings rows.")}
+            control={
+              <SegmentedControl size="sm" value={density} onChange={setDensity} ariaLabel={t("yogunluk")}
+                options={[
+                  { value: "compact", label: pick("Sıkı", "Compact") },
+                  { value: "normal", label: pick("Normal", "Normal") },
+                  { value: "comfy", label: pick("Ferah", "Comfy") },
+                ]} />
+            } />
+        </SettingsGroup>
+      </SettingsSection>
     </>
   );
 }

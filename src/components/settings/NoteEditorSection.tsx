@@ -71,7 +71,7 @@ function PaletteEditor({
       {colors.map((color, i) => (
         <span key={`${color}-${i}`} className="group relative">
           <label
-            className="grid h-8 w-8 cursor-pointer place-items-center rounded-[7px] border border-rule text-[14px] font-semibold"
+            className="grid h-8 w-8 cursor-pointer focus-within:ring-2 focus-within:ring-accent place-items-center rounded-[7px] border border-rule text-[14px] font-semibold"
             style={variant === "background" ? { backgroundColor: color } : { color }}
             title={color}
           >
@@ -84,7 +84,7 @@ function PaletteEditor({
                 next[i] = variant === "background" ? `${e.target.value}59` : e.target.value;
                 onChange(next);
               }}
-              className="sr-only"
+              className="absolute inset-0 size-full cursor-pointer opacity-0"
               aria-label={color}
             />
           </label>
@@ -92,8 +92,8 @@ function PaletteEditor({
             <button
               type="button"
               onClick={() => onChange(colors.filter((_, j) => j !== i))}
-              aria-label={t("remove_color")}
-              className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 place-items-center rounded-full bg-ink text-paper group-hover:grid"
+              aria-label={`${t("remove_color")} ${color}`}
+              className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-ink text-paper [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
             >
               <X className="h-2.5 w-2.5" aria-hidden />
             </button>

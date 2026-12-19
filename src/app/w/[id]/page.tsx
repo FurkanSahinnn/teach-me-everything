@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceBadgeStyle } from "@/lib/utils/workspace-colors";
+
 import {
   ChevronDown,
   FileText,
@@ -299,11 +301,9 @@ function WorkspaceView({ id }: { id: string }) {
   const bulkEmbedRunningRef = useRef(false);
   const [addUrlOpen, setAddUrlOpen] = useState(false);
   const [searchSourcesOpen, setSearchSourcesOpen] = useState(false);
+  const audioEnabled = usePrefs((s) => s.podcastFeatureEnabled);
   const [podcastOpen, setPodcastOpen] = useState(false);
-  // Lifted out of SourceDeleteButton — the trigger button lives inside <Link>,
-  // and React synthetic events bubble through the React tree even from
-  // portal'd children, so a modal rendered inside SourceDeleteButton would
-  // forward every click into the row's Link and navigate the user away.
+  // The table and compact layouts share one confirmation dialog.
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const deleteTarget =
     deleteTargetId !== null
@@ -565,20 +565,20 @@ function WorkspaceView({ id }: { id: string }) {
       breadcrumb={[t("dashboard"), pick(ws.name, ws.nameEn ?? ws.name)]}
       topbarActions={<HeaderUploadButton label={t("kaynak_ekle")} />}
     >
-      <div className="page-container">
-        <header className="mb-7 rounded-[var(--radius-lg)] border border-rule bg-paper-2 p-4 shadow-[var(--shadow-soft)] sm:p-5">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+      <div className="page-container @container/overview">
+        <header className="mb-6 border-b border-rule pb-6">
+          <div className="flex flex-col gap-5 @3xl/overview:flex-row @3xl/overview:items-center @3xl/overview:justify-between">
             <div className="flex min-w-0 items-start gap-4">
               <span
-                className="grid h-12 w-12 shrink-0 place-items-center rounded-[12px] text-[18px] font-semibold text-white"
-                style={{ backgroundColor: ws.color }}
+                className="grid h-12 w-12 shrink-0 place-items-center rounded-[12px] text-[18px] font-semibold"
+                style={workspaceBadgeStyle(ws.color)}
                 aria-hidden
               >
                 {ws.initials}
               </span>
               <div className="min-w-0">
                 <div className="eyebrow">{t("calisma_alani")}</div>
-                <h1 className="mt-1 truncate text-[28px] font-semibold leading-tight tracking-[-0.025em] sm:text-[36px]">
+                <h1 className="page-title mt-1 [overflow-wrap:anywhere]">
                   {pick(ws.name, ws.nameEn ?? ws.name)}
                 </h1>
                 {ws.goal ? (
@@ -588,7 +588,7 @@ function WorkspaceView({ id }: { id: string }) {
                 ) : null}
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-3 text-[12.5px] text-ink-3 sm:min-w-[360px]">
+            <div className="grid shrink-0 grid-cols-3 divide-x divide-rule text-[12.5px] text-ink-3 @3xl/overview:min-w-72">
               <WorkspaceStat
                 icon={FileText}
                 value={sourceCount}
@@ -597,7 +597,7 @@ function WorkspaceView({ id }: { id: string }) {
               <WorkspaceStat
                 icon={Highlighter}
                 value={highlightCount}
-                label={t("highlight")}
+                label={pick("alıntı", "highlights")}
               />
               <WorkspaceStat
                 icon={SquareStack}
@@ -611,6 +611,7 @@ function WorkspaceView({ id }: { id: string }) {
         <WorkspaceQuickActions
           workspaceId={id}
           firstSourceHref={firstSourceHref}
+          sourceTitle={firstSource ? pick(firstSource.title, firstSource.titleEn ?? firstSource.title) : ""}
           stats={{
             flashcardCount,
             dueFlashcardCount,
@@ -621,9 +622,9 @@ function WorkspaceView({ id }: { id: string }) {
         />
 
         <section>
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="mb-4 flex flex-col gap-3 @4xl/overview:flex-row @4xl/overview:items-center @4xl/overview:justify-between">
             <div>
-              <h2 className="text-[20px] font-semibold tracking-[-0.01em]">
+              <h2 className="text-xl font-semibold tracking-tight">
                 {t("kaynaklar")}
               </h2>
               <p className="mt-1 max-w-[62ch] text-[13px] leading-6 text-ink-3">
@@ -652,14 +653,14 @@ function WorkspaceView({ id }: { id: string }) {
                 <Search className="h-3.5 w-3.5" aria-hidden />
                 {t("konu_ara")}
               </Button>
-              <Button
+              {audioEnabled && <Button
                 size="sm"
                 variant="default"
                 onClick={() => setPodcastOpen(true)}
               >
                 <Headphones className="h-3.5 w-3.5" aria-hidden />
                 {t("podcast_olustur")}
-              </Button>
+              </Button>}
             </div>
           </div>
 
@@ -715,8 +716,8 @@ function WorkspaceView({ id }: { id: string }) {
                 </Card>
               ) : (
                 <>
-                  <Card className="hidden overflow-hidden md:block">
-                    <div className="grid grid-cols-[20px_28px_1fr_110px_130px_150px_120px_36px] items-center gap-4 border-b border-rule-soft bg-paper-2 px-4 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink-3">
+                  <Card className="hidden overflow-hidden @min-[58rem]/overview:block">
+                    <div className="grid grid-cols-[20px_24px_minmax(0,1fr)_88px_110px_146px_110px_28px] items-center gap-4 border-b border-rule-soft bg-paper-2 px-4 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-ink-3">
                       <span aria-hidden />
                       <SelectAllCheckbox
                         allSelected={allVisibleSelected}
@@ -771,7 +772,7 @@ function WorkspaceView({ id }: { id: string }) {
                     ))}
                   </Card>
 
-                  <div className="grid grid-cols-1 gap-3 md:hidden">
+                  <div className="grid grid-cols-1 gap-3 @min-[58rem]/overview:hidden">
                     {filteredSources.map((s) => (
                       <SourceCard
                         key={s.id}
@@ -801,7 +802,7 @@ function WorkspaceView({ id }: { id: string }) {
           `Delete ${selected.size} sources?`,
         )}
         description={pick(
-          "Seçili kaynaklara bağlı tüm chunk, highlight, sohbet, quiz ve konsept bağlantıları da silinir. Bu işlem geri alınamaz.",
+          "Seçili kaynaklara bağlı tüm metin parçaları, alıntılar, sohbetler, quizler ve kavram bağlantıları da silinir. Bu işlem geri alınamaz.",
           "All chunks, highlights, chats, quizzes, and concept links tied to the selected sources will also be removed. This cannot be undone.",
         )}
         confirmText="DELETE"
@@ -822,7 +823,7 @@ function WorkspaceView({ id }: { id: string }) {
         onConfirm={handleSingleDelete}
         title={pick("Kaynağı sil?", "Delete source?")}
         description={pick(
-          "Bu kaynağa bağlı chunk, highlight, sohbet, quiz ve konsept bağlantıları da silinir. Bu işlem geri alınamaz.",
+          "Bu kaynağa bağlı metin parçaları, alıntılar, sohbetler, quizler ve kavram bağlantıları da silinir. Bu işlem geri alınamaz.",
           "All chunks, highlights, chats, quizzes, and concept links tied to this source will also be removed. This cannot be undone.",
         )}
         confirmText={
@@ -852,7 +853,7 @@ function WorkspaceView({ id }: { id: string }) {
         workspaceId={id}
       />
       <GenerateScriptModal
-        open={podcastOpen}
+        open={audioEnabled && podcastOpen}
         onClose={() => setPodcastOpen(false)}
         workspaceId={id}
         workspace={{
@@ -897,7 +898,7 @@ function SourcesToolbar({
   onBulkDelete: () => void;
   pick: (tr: string, en: string) => string;
 }) {
-  const filtersDirty = typeFilter !== "all" || sort !== "updated_desc";
+  const filtersDirty = typeFilter !== "all" || sort !== "manual";
   return (
     <div className="mb-3 flex flex-col gap-2.5">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -940,14 +941,14 @@ function SourcesToolbar({
       </div>
 
       {selectedCount > 0 ? (
-        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-accent-soft bg-accent-wash px-3 py-2 text-[13px] text-accent-ink">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-accent-soft bg-accent-wash px-3 py-2 text-[13px] text-accent-ink">
           <span className="font-medium">
             {pick(
               `${selectedCount} seçildi`,
               `${selectedCount} selected`,
             )}
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
               variant="ghost"
@@ -1036,7 +1037,7 @@ function FiltersMenu({
 
   function reset(): void {
     onTypeFilterChange("all");
-    onSortChange("updated_desc");
+    onSortChange("manual");
   }
 
   return (
@@ -1056,8 +1057,8 @@ function FiltersMenu({
         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
         {pick("Filtreler", "Filters")}
         {dirty ? (
-          <span className="grid h-4 min-w-[16px] place-items-center rounded-full bg-accent px-1 font-mono text-[10px] font-semibold text-accent-fg">
-            {(typeFilter !== "all" ? 1 : 0) + (sort !== "updated_desc" ? 1 : 0)}
+          <span className="grid h-4 min-w-[16px] place-items-center rounded-full bg-action px-1 font-mono text-[10px] font-semibold text-on-action">
+            {(typeFilter !== "all" ? 1 : 0) + (sort !== "manual" ? 1 : 0)}
           </span>
         ) : null}
         <ChevronDown
@@ -1073,7 +1074,7 @@ function FiltersMenu({
         <div
           role="dialog"
           aria-label={pick("Filtreler", "Filters")}
-          className="absolute right-0 z-30 mt-1.5 w-[300px] origin-top-right rounded-[12px] border border-rule bg-paper p-4 shadow-[var(--shadow-deep)]"
+          className="absolute right-0 z-30 mt-1.5 w-[min(300px,calc(100vw-2rem))] origin-top-right rounded-[12px] border border-rule bg-paper p-4 shadow-[var(--shadow-deep)]"
         >
           <section>
             <h3 className="mb-2 font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-3">
@@ -1256,10 +1257,10 @@ function WorkspaceStat({
   label: string;
 }) {
   return (
-    <div className="rounded-[12px] border border-rule bg-paper px-3 py-2">
+    <div className="grid justify-items-center px-2 py-1">
       <Icon className="mb-2 h-3.5 w-3.5 text-accent" aria-hidden />
-      <div className="font-mono text-[16px] font-semibold text-ink">{value}</div>
-      <div className="mt-0.5 truncate text-[11.5px] text-ink-4">{label}</div>
+      <div className="text-lg font-semibold tabular-nums text-ink">{value}</div>
+      <div className="mt-0.5 truncate text-xs text-ink-3">{label}</div>
     </div>
   );
 }
@@ -1303,8 +1304,7 @@ function SourceRow({
 }) {
   const locale = usePrefs((s) => s.locale);
   return (
-    <Link
-      href={href}
+    <div
       // The row is the drop target; the grip is the only drag origin, so a
       // plain click still navigates and text selection still works.
       onDragOver={(e) => {
@@ -1322,7 +1322,7 @@ function SourceRow({
         onDrop(source.id);
       }}
       className={cn(
-        "relative grid grid-cols-[20px_28px_1fr_110px_130px_150px_120px_36px] items-center gap-4 px-4 py-3 transition-colors hover:bg-paper-2",
+        "relative grid grid-cols-[20px_24px_minmax(0,1fr)_88px_110px_146px_110px_28px] items-center gap-4 px-4 py-3 transition-colors hover:bg-paper-2",
         bordered && "border-b border-rule-soft",
         selected && "bg-accent-wash hover:bg-accent-wash",
         dragging && "opacity-40",
@@ -1355,7 +1355,7 @@ function SourceRow({
             onDragStart(source.id);
           }}
           onDragEnd={onDragEnd}
-          className="flex h-6 w-5 cursor-grab items-center justify-center rounded text-ink-4 hover:bg-paper-3 hover:text-ink-2 active:cursor-grabbing"
+          className="flex h-6 w-5 relative z-10 cursor-grab items-center justify-center rounded text-ink-4 hover:bg-paper-3 hover:text-ink-2 active:cursor-grabbing"
           title={pick("Sürükleyerek sırala", "Drag to reorder")}
           aria-label={pick("Sırala: sürükle veya yukarı/aşağı ok tuşlarını kullan", "Reorder: drag or use the up/down arrow keys")}
           data-testid="source-drag-handle"
@@ -1370,7 +1370,7 @@ function SourceRow({
         onToggle={() => onToggleSelect(source.id)}
         pick={pick}
       />
-      <SourceTitle source={source} pageLabel={pageLabel} pick={pick} />
+      <Link href={href} className="min-w-0 after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"><SourceTitle source={source} pageLabel={pageLabel} pick={pick} /></Link>
       <Chip>{pick(TYPE_LABEL[source.type].tr, TYPE_LABEL[source.type].en)}</Chip>
       <StatusBadge status={source.ingestStatus} pick={pick} />
       <EmbeddingStatusBadge
@@ -1386,7 +1386,7 @@ function SourceRow({
         onRequest={onRequestDelete}
         pick={pick}
       />
-    </Link>
+    </div>
   );
 }
 
@@ -1409,10 +1409,9 @@ function SourceCard({
 }) {
   const locale = usePrefs((s) => s.locale);
   return (
-    <Link
-      href={href}
+    <div
       className={cn(
-        "block rounded-[var(--radius-lg)] border bg-paper-2 p-4 shadow-[var(--shadow-soft)]",
+        "relative block rounded-[var(--radius-lg)] border bg-paper-2 p-4 shadow-[var(--shadow-soft)]",
         selected ? "border-accent bg-accent-wash" : "border-rule",
       )}
     >
@@ -1424,7 +1423,7 @@ function SourceCard({
             pick={pick}
             className="mt-1"
           />
-          <SourceTitle source={source} pageLabel={pageLabel} pick={pick} />
+          <Link href={href} className="min-w-0 after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"><SourceTitle source={source} pageLabel={pageLabel} pick={pick} /></Link>
         </div>
         <div className="flex items-center gap-1.5">
           <Chip>
@@ -1446,11 +1445,11 @@ function SourceCard({
             sourceId={source.id}
           />
         </div>
-        <div className="text-[12px] text-ink-4">
+        <div className="text-[12px] text-ink-3">
           {formatRelative(source.updatedAt, locale)}
         </div>
       </div>
-    </Link>
+    </div>
   );
 }
 
@@ -1476,7 +1475,7 @@ function RowSelectCheckbox({
       }}
       aria-label={pick("Bu kaynağı seç", "Select this source")}
       className={cn(
-        "h-3.5 w-3.5 cursor-pointer accent-accent",
+        "relative z-10 h-3.5 w-3.5 cursor-pointer accent-accent",
         className,
       )}
     />
@@ -1521,7 +1520,7 @@ function EmbeddingStatusBadge({
   const label = pick(EMBEDDING_STATUS_LABEL[status].tr, EMBEDDING_STATUS_LABEL[status].en);
   const tone =
     status === "ready"
-      ? "border-ok/40 bg-ok/10 text-ok"
+      ? "border-ok/40 bg-ok/10 text-ink-2"
       : status === "embedding" || status === "queued"
         ? "border-accent-soft bg-accent-wash text-accent-ink"
         : status === "error"
@@ -1598,7 +1597,7 @@ function EmbeddingStatusBadge({
           disabled={retrying}
           aria-label={pick("Embedding'i yeniden dene", "Retry embedding")}
           title={pick("Yeniden dene", "Try again")}
-          className="grid h-6 w-6 place-items-center rounded-md border border-rule text-ink-3 transition-colors hover:border-accent hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          className="relative z-10 grid h-6 w-6 place-items-center rounded-md border border-rule text-ink-3 transition-colors hover:border-accent hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           <RefreshCw
             className={cn("h-3 w-3", retrying && "animate-spin")}
@@ -1669,7 +1668,7 @@ function StatusBadge({
   const label = pick(STATUS_LABEL[status].tr, STATUS_LABEL[status].en);
   const tone =
     status === "ready"
-      ? "border-ok/40 bg-ok/10 text-ok"
+      ? "border-ok/40 bg-ok/10 text-ink-2"
       : status === "error"
         ? "border-err/40 bg-err/10 text-err"
         : "border-rule bg-paper-2 text-ink-3";

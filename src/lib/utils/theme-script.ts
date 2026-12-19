@@ -33,6 +33,7 @@ export const themeInitScript = `
     if (locale !== 'tr' && locale !== 'en') locale = 'tr';
     var root = document.documentElement;
     root.setAttribute('data-theme', theme);
+    root.setAttribute('data-heading-font', s && s.headingFont === 'sans' ? 'sans' : 'serif');
     root.setAttribute('data-density', density);
     root.setAttribute('lang', locale);
     requestAnimationFrame(function(){ root.classList.add('theme-init-complete'); });

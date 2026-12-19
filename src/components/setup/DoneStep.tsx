@@ -1,65 +1,76 @@
 "use client";
 
-import { ArrowRight, FolderPlus, PlayCircle, Settings } from "lucide-react";
+import { ArrowRight, ChevronRight, FolderPlus, Layers, Settings } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Card } from "@/components/ui/Card";
+import { SetupStepFooter, SetupStepHeader } from "@/components/setup/SetupStepLayout";
+import { Button } from "@/components/ui/Button";
 import { markSetupComplete } from "@/lib/setup-completion";
 
-export function DoneStep() {
+type Props = {
+  onBack: () => void;
+  onFinish: () => void;
+};
+
+export function DoneStep({ onBack, onFinish }: Props) {
   const t = useTranslations("setup");
   const ts = useTranslations("setup.done");
 
-  const actions: {
-    href: string;
-    label: string;
-    icon: typeof FolderPlus;
-  }[] = [
-    { href: "/dashboard?new=workspace", label: ts("action_workspace"), icon: FolderPlus },
-    { href: "/settings", label: ts("action_settings"), icon: Settings },
-    { href: "/dashboard", label: ts("action_demo"), icon: PlayCircle },
+  const actions = [
+    {
+      href: "/dashboard?new=workspace",
+      label: ts("action_workspace"),
+      hint: ts("action_workspace_hint"),
+      icon: FolderPlus,
+    },
+    {
+      href: "/workspaces",
+      label: ts("action_browse"),
+      hint: ts("action_browse_hint"),
+      icon: Layers,
+    },
+    {
+      href: "/settings",
+      label: ts("action_settings"),
+      hint: ts("action_settings_hint"),
+      icon: Settings,
+    },
   ];
 
   return (
     <section>
-      <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-3">
-        {t("44_ilk_workspace")}
-      </div>
-      <h1 className="mt-2 font-serif text-[40px] font-normal leading-[1.1] tracking-[-0.02em]">
-        {ts("title")}
-      </h1>
-      <p className="mt-3 max-w-[62ch] text-[15px] leading-[1.6] text-ink-3">
-        {ts("subtitle")}
-      </p>
+      <SetupStepHeader step={4} title={ts("title")} description={ts("subtitle")} />
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-3">
-        {actions.map((a) => {
-          const Icon = a.icon;
-          return (
+      <ul className="mt-7 divide-y divide-rule overflow-hidden rounded-[var(--radius-lg)] border border-rule bg-paper-2">
+        {actions.map(({ href, label, hint, icon: Icon }) => (
+          <li key={href}>
             <Link
-              key={a.href}
-              href={a.href}
+              href={href}
               onClick={markSetupComplete}
-              className="block"
+              className="group flex items-center gap-3.5 px-4 py-4 transition-colors duration-150 hover:bg-paper-3 focus:outline-none focus-visible:bg-paper-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
             >
-              <Card padding="lg" interactive className="h-full">
-                <div className="flex items-start justify-between gap-3">
-                  <span className="grid h-9 w-9 place-items-center rounded-[10px] border border-rule-soft bg-paper-2 text-accent-ink">
-                    <Icon className="h-4 w-4" aria-hidden />
-                  </span>
-                  <ArrowRight
-                    className="h-4 w-4 text-ink-4"
-                    aria-hidden
-                  />
-                </div>
-                <div className="mt-4 font-serif text-[15px] font-medium text-ink">
-                  {a.label}
-                </div>
-              </Card>
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-accent-wash text-accent-ink">
+                <Icon className="h-4 w-4" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14.5px] font-semibold leading-5 text-ink">{label}</span>
+                <span className="mt-1 block text-[13.5px] leading-5 text-ink-3">{hint}</span>
+              </span>
+              <ChevronRight
+                className="h-4 w-4 shrink-0 text-ink-4 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink-2"
+                aria-hidden
+              />
             </Link>
-          );
-        })}
-      </div>
+          </li>
+        ))}
+      </ul>
+
+      <SetupStepFooter onBack={onBack}>
+        <Button variant="primary" onClick={onFinish}>
+          {t("dashboarda_git")}
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      </SetupStepFooter>
     </section>
   );
 }
