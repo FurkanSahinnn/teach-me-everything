@@ -26,10 +26,13 @@ import {
 } from "react";
 import { ChatBubble as ChatBubbleStandalone } from "@/components/notebook/ChatBubble";
 import { ContextBar } from "@/components/notebook/ContextBar";
+import { VaultConsentBanner, VaultScopePicker } from "@/components/obsidian/VaultChatScope";
+import { useOpenVaultExcerpt } from "@/components/obsidian/VaultExcerptList";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { ContextScope } from "@/lib/ai/context/types";
+import type { WorkspaceChatVault } from "@/lib/ai/obsidian";
 import type {
   ChatMessageRecord,
   ChatThreadRecord,
@@ -77,6 +80,8 @@ export type WorkspaceChatPanelProps = {
   /** Empty ⇒ all sources; non-empty ⇒ that subset is searched. */
   selectedSourceIds?: string[];
   setSelectedSourceIds?: (next: string[]) => void;
+  /** Obsidian vault scope and consent for this thread. */
+  vault?: WorkspaceChatVault;
 };
 
 // Stable identity for the "no explicit selection" case — see the matching
@@ -104,6 +109,7 @@ export function WorkspaceChatPanel({
   sources,
   selectedSourceIds,
   setSelectedSourceIds,
+  vault,
 }: WorkspaceChatPanelProps) {
   const t = useTranslations("workspace_chat");
   const pick = useLocalePick();
@@ -146,6 +152,8 @@ export function WorkspaceChatPanel({
     [router, workspaceId],
   );
 
+  const handleJumpVaultExcerpt = useOpenVaultExcerpt(workspaceId);
+
   // Toggle a single non-web scope on the thread. Membership add/remove keeps
   // the runner's `setContextScopes` as the single source of truth; we never
   // touch "web" here (the ContextBar wires that through `setWebSearchEnabled`).
@@ -159,13 +167,14 @@ export function WorkspaceChatPanel({
     [contextScopes, setContextScopes],
   );
 
+  const vaultBlocked = vault?.consentNeeded === true;
   const handleSend = useCallback(
     (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || isBusy) return;
+      if (!trimmed || isBusy || vaultBlocked) return;
       sendMessage(trimmed);
     },
-    [isBusy, sendMessage],
+    [isBusy, sendMessage, vaultBlocked],
   );
 
   return (
@@ -239,6 +248,20 @@ export function WorkspaceChatPanel({
             {...(setSelectedSourceIds
               ? { onChangeSelectedSources: setSelectedSourceIds }
               : {})}
+            {...(vault?.available
+              ? {
+                  vaultPicker: (
+                    <VaultScopePicker
+                      workspaceId={workspaceId}
+                      scope={vault.scope}
+                      onChange={vault.setScope}
+                      disabled={isBusy || !contextScopes.includes("vault")}
+                      locked={vault.locked}
+                      onNewChat={newThread}
+                    />
+                  ),
+                }
+              : {})}
           />
           <ThreadHistory
             threads={threads}
@@ -287,6 +310,7 @@ export function WorkspaceChatPanel({
                 chunks={chunks}
                 isStreaming={chatStatus.kind === "streaming" && message.id === chatStatus.messageId}
                 onJumpCitation={handleJumpCitation}
+                onJumpVaultExcerpt={handleJumpVaultExcerpt}
                 onRetry={retry}
                 onFork={fork}
                 wide
@@ -300,8 +324,21 @@ export function WorkspaceChatPanel({
           onSend={handleSend}
           onCancel={cancelStream}
           isBusy={isBusy}
+          blocked={vaultBlocked}
           messageCount={messages.length}
           contextFill={contextFill}
+          notice={vault && vaultBlocked ? (
+            <VaultConsentBanner
+              workspaceId={workspaceId}
+              scope={vault.scope}
+              historyOnly={vault.historyOnly}
+              locked={vault.locked}
+              onAllow={vault.grantConsent}
+              onDismiss={() => vault.historyOnly
+                ? newThread()
+                : setContextScopes(contextScopes.filter((scope) => scope !== "vault"))}
+            />
+          ) : null}
         />
       </div>
     </div>
@@ -435,29 +472,35 @@ function Composer({
   onSend,
   onCancel,
   isBusy,
+  blocked,
   messageCount,
   contextFill,
+  notice,
 }: {
   onSend: (text: string) => void;
   onCancel: () => void;
   isBusy: boolean;
+  /** Sending waits for an approval shown in `notice`; typing stays possible. */
+  blocked: boolean;
   messageCount: number;
   contextFill: ContextFill | null;
+  notice: ReactNode;
 }) {
   const t = useTranslations("workspace_chat");
   const pick = useLocalePick();
   const [draft, setDraft] = useState("");
-  const canSend = draft.trim().length > 0;
+  const canSend = draft.trim().length > 0 && !blocked;
 
   function submit(): void {
     const trimmed = draft.trim();
-    if (trimmed.length === 0 || isBusy) return;
+    if (trimmed.length === 0 || isBusy || blocked) return;
     onSend(trimmed);
     setDraft("");
   }
 
   return (
     <div className="col-start-1 row-start-3 bg-paper px-4 pt-1 pb-3 @lg:px-7 @lg:pb-5">
+      {notice}
       <form
         onSubmit={(e) => {
           e.preventDefault();

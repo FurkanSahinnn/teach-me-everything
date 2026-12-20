@@ -120,7 +120,7 @@ export async function renameNoteFolder(
   newName: string,
 ): Promise<void> {
   const folder = await db.noteFolders.get(id);
-  if (!folder) return;
+  if (!folder || (folder.obsidianVaultId && (await db.obsidianVaults.get(folder.obsidianVaultId))?.linked)) return;
   const sanitized = sanitizeName(newName);
   const newPath = await buildPath(folder.workspaceId, folder.parentId, sanitized);
   await db.noteFolders.update(id, { name: sanitized, path: newPath });
@@ -145,7 +145,7 @@ export async function moveNoteFolder(
   newParentId: string | null,
 ): Promise<void> {
   const folder = await db.noteFolders.get(id);
-  if (!folder) return;
+  if (!folder || (folder.obsidianVaultId && (await db.obsidianVaults.get(folder.obsidianVaultId))?.linked)) return;
   // Defend against forming a cycle (moving a folder into its own descendant).
   if (newParentId !== null) {
     const descendants = await listDescendants(id);
@@ -179,7 +179,7 @@ export async function deleteNoteFolder(
   mode: FolderDeleteMode = { kind: "move-to-root" },
 ): Promise<void> {
   const folder = await db.noteFolders.get(id);
-  if (!folder) return;
+  if (!folder || (folder.obsidianVaultId && (await db.obsidianVaults.get(folder.obsidianVaultId))?.linked)) return;
   const descendants = await listDescendants(id);
   const folderIdsToRemove = [id, ...descendants.map((d) => d.id)];
 

@@ -28,6 +28,8 @@ import { EmbedAsSourceButton } from "@/components/notes/EmbedAsSourceButton";
 import { EmbedAsSourceMenu } from "@/components/notes/EmbedAsSourceMenu";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { NoteReadingView } from "@/components/notes/NoteReadingView";
+import { ObsidianImport } from "@/components/obsidian/ObsidianImport";
+import { useVaultLinks } from "@/components/obsidian/VaultLinks";
 import { NoteTree } from "@/components/notes/NoteTree";
 import { OutlinePanel } from "@/components/notes/OutlinePanel";
 import { TagPanel } from "@/components/notes/TagPanel";
@@ -86,7 +88,9 @@ export default function NotesPage() {
   const allNotes = useNotesByWorkspace(workspaceId);
   const sources = useSources(workspaceId);
   const concepts = useConceptsByWorkspace(workspaceId);
-  const selectedNote = useNote(noteIdParam);
+  const loadedNote = useNote(noteIdParam);
+  const selectedNote = loadedNote && loadedNote.workspaceId !== workspaceId ? null : loadedNote;
+  const vaultLinks = useVaultLinks(selectedNote, allNotes);
 
   const editorPrefs = usePrefs((s) => s.noteEditor);
   const setEditorPrefs = usePrefs((s) => s.setNoteEditorPrefs);
@@ -95,7 +99,16 @@ export default function NotesPage() {
 
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [leftTab, setLeftTab] = useState<LeftTab>("tree");
-  const [viewMode, setViewMode] = useState<NoteViewMode>(editorPrefs.defaultViewMode);
+  const [mode, setViewMode] = useState<NoteViewMode>(editorPrefs.defaultViewMode);
+  const readOnly = !!selectedNote?.obsidian?.linked;
+  const locationKey = searchParams.toString();
+  const [lastNote, setLastNote] = useState("");
+  const current = selectedNote ? locationKey : "";
+  if (current !== lastNote) {
+    setLastNote(current);
+    if (selectedNote?.obsidian) setViewMode("reading");
+  }
+  const viewMode = readOnly ? "reading" : mode;
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   // Live widths while a resize handle is dragged; prefs get the final value.
@@ -150,6 +163,7 @@ export default function NotesPage() {
 
   const handleWikilinkClick = useCallback(
     (detail: WikilinkClickDetail) => {
+      if (vaultLinks && detail.kind === "note") return vaultLinks.follow(detail.target);
       const resolution = resolveWikilink(
         { target: detail.target, kind: detail.kind, alias: detail.alias ?? undefined },
         wikilinkLookups,
@@ -176,7 +190,7 @@ export default function NotesPage() {
         variant: "warn",
       });
     },
-    [wikilinkLookups, workspaceId, router, handleSelectNote, handleNoteCreated, t, toast],
+    [vaultLinks, wikilinkLookups, workspaceId, router, handleSelectNote, handleNoteCreated, t, toast],
   );
 
   const handleTagClick = useCallback((detail: TagClickDetail) => {
@@ -269,7 +283,7 @@ export default function NotesPage() {
 
   // Ctrl/⌘+E leaves reading view (inside the editor CM handles it).
   useEffect(() => {
-    if (viewMode !== "reading") return;
+    if (readOnly || viewMode !== "reading") return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
@@ -278,7 +292,7 @@ export default function NotesPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [viewMode]);
+  }, [viewMode, readOnly]);
 
   const toggleLeft = useCallback(() => {
     if (window.matchMedia(DESKTOP_QUERY).matches) {
@@ -377,6 +391,9 @@ export default function NotesPage() {
               />
             )}
           </div>
+          <div className="shrink-0 border-t border-rule p-2">
+            <ObsidianImport workspaceId={workspaceId}/>
+          </div>
           <PaneResizer
             side="right"
             width={leftWidth}
@@ -400,9 +417,10 @@ export default function NotesPage() {
         ) : null}
 
         {/* CENTER */}
-        <div className={cn("min-w-0 flex-1 flex-col bg-paper", hasNote ? "flex" : "hidden lg:flex")}>
+        <div data-vault-note={selectedNote?.obsidian ? "true" : undefined} className={cn("min-w-0 flex-1 flex-col bg-paper", hasNote ? "flex" : "hidden lg:flex")}>
           {selectedNote ? (
             <NoteHeader
+              readOnly={readOnly}
               folders={folders}
               title={selectedNote.title}
               mode={viewMode}
@@ -412,7 +430,7 @@ export default function NotesPage() {
               onToggleLeft={toggleLeft}
               onToggleRight={() => setEditorPrefs({ rightPanelOpen: !editorPrefs.rightPanelOpen })}
               onToggleFocus={toggleFocus}
-              actions={
+              actions={selectedNote.obsidian ? null :
                 <>
                   <EmbedAsSourceButton
                     noteId={selectedNote.id}
@@ -425,6 +443,7 @@ export default function NotesPage() {
               }
             />
           ) : null}
+          {vaultLinks?.bar}
           <CenterPane
             noteIdParam={noteIdParam}
             selectedNote={selectedNote}
@@ -442,6 +461,9 @@ export default function NotesPage() {
             {selectedNote ? (
               viewMode === "reading" ? (
                 <NoteReadingView
+                  vault={!!selectedNote.obsidian}
+                  location={searchParams.get("anchor")}
+                  line={searchParams.get("line")}
                   content={selectedNote.content}
                   width={readFrontmatterEditorWidth(selectedNote.content) ?? editorPrefs.editorWidth}
                   fontSize={editorPrefs.fontSize}

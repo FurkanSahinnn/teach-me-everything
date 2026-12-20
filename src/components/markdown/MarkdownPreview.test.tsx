@@ -1,5 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MarkdownPreview } from "./MarkdownPreview";
 import type { ChunkRecord } from "@/lib/db/types";
@@ -122,5 +123,16 @@ describe("MarkdownPreview citations", () => {
     const html = renderMd("See [§Nowhere] for details.", [chunk]);
     expect(html).toContain('data-citation-ref="Nowhere"');
     expect(html).toContain("disabled");
+  });
+});
+
+describe("MarkdownPreview DOM", () => {
+  it("leaves its rendered DOM alone when re-rendered with the same text", () => {
+    const { container, rerender } = render(createElement(MarkdownPreview, { text: "Foton enerjisi", labels: { copy: "Copy" } }));
+    container.querySelector("p")?.classList.add("ring-accent");
+
+    rerender(createElement(MarkdownPreview, { text: "Foton enerjisi", labels: { copy: "Copy" } }));
+
+    expect(container.querySelector("p")).toHaveClass("ring-accent");
   });
 });

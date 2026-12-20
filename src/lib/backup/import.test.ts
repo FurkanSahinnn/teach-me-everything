@@ -404,6 +404,36 @@ describe("backup/import round-trip", () => {
     expect(await db.notes.get(note.id)).toMatchObject({ readerSourceId: source.id });
   });
 
+  it("keeps vault citations pointing at the copied notes and drops the device-local vault scope", async () => {
+    const workspace = await createWorkspace({ name: "Vault", color: "terracotta", initials: "V" });
+    const note = await createNote({ workspaceId: workspace.id, content: "# Özet\n\nFoton enerjisi" });
+    await db.notes.update(note.id, {
+      obsidian: { vaultId: "ov_1", runId: "or_1", path: "Fizik/Giriş.md", hash: "h", aliases: [], refs: [], linked: true },
+    });
+    const passage = { id: note.id, path: "Fizik/Giriş.md", line: 2, text: "Foton enerjisi" };
+    await db.chatThreads.add({
+      id: "thread-vault", workspaceId: workspace.id, title: "Vault chat", pinned: false, scope: "workspace",
+      vaultScope: { vaultId: "ov_1", folder: "Fizik", ids: [] }, vaultConsent: { presetId: "openai", at: 1 },
+      createdAt: 1, updatedAt: 1,
+    });
+    await db.chatMessages.add({
+      id: "msg-vault", threadId: "thread-vault", workspaceId: workspace.id, role: "assistant",
+      content: "Foton [§vault:1]", vaultExcerpts: [passage], createdAt: 1,
+    });
+
+    await importBackup(blobToFile(await exportBackup()));
+
+    const copiedNote = (await db.notes.toArray()).find((row) => row.id !== note.id);
+    const copiedThread = (await db.chatThreads.toArray()).find((row) => row.id !== "thread-vault");
+    const copiedMessage = (await db.chatMessages.toArray()).find((row) => row.id !== "msg-vault");
+    if (!copiedNote || !copiedThread || !copiedMessage) throw new Error("The workspace was not copied");
+    expect(copiedNote.obsidian).toBeUndefined();
+    expect(copiedMessage.vaultExcerpts).toEqual([{ ...passage, id: copiedNote.id }]);
+    expect(copiedThread.vaultScope).toBeUndefined();
+    expect(copiedThread.vaultConsent).toBeUndefined();
+    expect(await db.chatThreads.get("thread-vault")).toMatchObject({ vaultConsent: { presetId: "openai", at: 1 } });
+  });
+
   it("restores all tables byte-for-byte (including Float32 embeddings)", async () => {
     const { wsId, src1Id, deckId } = await seedDataset();
     const file = await exportSnapshotAndWipe();

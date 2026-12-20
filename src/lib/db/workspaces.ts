@@ -81,6 +81,9 @@ export async function deleteWorkspace(id: string): Promise<void> {
       db.podcastBlobs,
       db.notes,
       db.noteFolders,
+      db.obsidianVaults,
+      db.obsidianAssets,
+      db.obsidianRuns,
       db.roadmaps,
       db.roadmapNodes,
       db.roadmapEdges,
@@ -115,6 +118,9 @@ export async function deleteWorkspace(id: string): Promise<void> {
         await db.roadmapEdges.where("roadmapId").anyOf(roadmapIds).delete();
       }
       await db.roadmaps.where("workspaceId").equals(id).delete();
+      await db.obsidianRuns.where("workspaceId").equals(id).delete();
+      await db.obsidianAssets.where("workspaceId").equals(id).delete();
+      await db.obsidianVaults.where("workspaceId").equals(id).delete();
       await db.notes.where("workspaceId").equals(id).delete();
       await db.noteFolders.where("workspaceId").equals(id).delete();
       await db.podcasts.where("workspaceId").equals(id).delete();

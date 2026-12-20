@@ -2,6 +2,7 @@ import katexPlugin from "@vscode/markdown-it-katex";
 import MarkdownIt from "markdown-it";
 import { findChunkForRef } from "@/components/notebook/CitationChip";
 import type { ChunkRecord } from "@/lib/db/types";
+import { markdownTarget } from "@/lib/obsidian/markdown";
 import { balanceCodeFences } from "./balance-code-fences";
 import { type CodeStylerLabels, renderStyledFence } from "./code-styler";
 import { inlineHtmlAllowlistPlugin } from "./inline-html-allowlist";
@@ -62,6 +63,22 @@ md.use(obsidianPlugin);
 // toolbar — exact shapes only, `html: false` still applies to everything else.
 md.use(inlineHtmlAllowlistPlugin);
 
+// Imported notes are untrusted. Never let an image fetch a remote URL
+// or resolve a local path against the app origin. The reader handles clicks.
+const defaultImage = md.renderer.rules.image!;
+md.renderer.rules.image = (tokens, idx, options, env: MarkdownEnv, self) => {
+  if (!env.vault) return defaultImage(tokens, idx, options, env, self);
+  const src = md.utils.escapeHtml(markdownTarget(tokens[idx]?.attrGet("src") ?? ""));
+  const label = md.utils.escapeHtml(tokens[idx]?.content ?? "") || src;
+  return '<button type="button" class="wikilink" data-wikilink="' + src + '">' + label + '</button>';
+};
+md.core.ruler.push("vault_lines", (state) => {
+  if (!(state.env as MarkdownEnv)?.vault) return;
+  for (const token of state.tokens) {
+    if (token.nesting === 1 && token.map) token.attrSet("data-vault-line", String(token.map[0]));
+  }
+});
+
 // Inline code: tag it so the existing .markdown-inline-code styling applies.
 // A Code Styler `{lang} ` prefix names the snippet's language; it is not shown.
 const INLINE_LANG_PREFIX = /^\{[A-Za-z0-9_+#.-]+\}[ \t]/;
@@ -111,6 +128,7 @@ md.renderer.rules.citation = (tokens, idx, _options, env: MarkdownEnv) => {
 };
 
 interface MarkdownEnv {
+  vault?: boolean;
   citationChunks?: ChunkRecord[];
   codeLabels?: Partial<CodeStylerLabels>;
 }
@@ -118,10 +136,11 @@ interface MarkdownEnv {
 export function renderMarkdownToHtml(
   text: string,
   citationChunks?: ChunkRecord[],
-  options: { labels?: Partial<CodeStylerLabels> } = {},
+  options: { labels?: Partial<CodeStylerLabels>; vault?: boolean } = {},
 ): string {
   const normalized = balanceCodeFences(text.replace(/\r\n/g, "\n"));
   const env: MarkdownEnv = {
+    vault: !!options.vault,
     citationChunks: citationChunks ?? [],
     ...(options.labels ? { codeLabels: options.labels } : {}),
   };

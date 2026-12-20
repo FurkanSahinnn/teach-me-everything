@@ -1,6 +1,7 @@
 "use client";
 
 import { useLiveQuery } from "dexie-react-hooks";
+import type { Vault } from "@/lib/obsidian/types";
 import {
   countDueFlashcards,
   countFlashcards,
@@ -694,6 +695,16 @@ export function useNotesByWorkspace(workspaceId: string | undefined) {
   );
 }
 
+// Imported Obsidian vaults of one workspace (device-local connection rows).
+export function useObsidianVaults(workspaceId: string | undefined): Vault[] {
+  return useLiveQuery(
+    (): Promise<Vault[]> =>
+      workspaceId ? db.obsidianVaults.where("workspaceId").equals(workspaceId).toArray() : Promise.resolve([]),
+    [workspaceId],
+    [],
+  );
+}
+
 export function useNoteFoldersByWorkspace(workspaceId: string | undefined) {
   return useLiveQuery(
     () => (workspaceId ? listFoldersByWorkspace(workspaceId) : Promise.resolve([])),
@@ -766,13 +777,14 @@ export function useNoteSourcesByWorkspace(
 export function useBacklinks(
   workspaceId: string | undefined,
   targetTitle: string | undefined,
+  targetId?: string,
 ) {
   return useLiveQuery(
     () =>
       workspaceId && targetTitle && targetTitle.length > 0
-        ? listBacklinks(workspaceId, targetTitle)
+        ? listBacklinks(workspaceId, targetTitle, targetId)
         : Promise.resolve([]),
-    [workspaceId, targetTitle],
+    [workspaceId, targetTitle, targetId],
     [],
   );
 }

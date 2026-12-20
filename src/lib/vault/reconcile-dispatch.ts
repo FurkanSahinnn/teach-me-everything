@@ -158,7 +158,7 @@ export async function dispatchVaultReconciler(
     ]);
     const foldersById = new Map(folders.map((f) => [f.id, f]));
     pathIndex = buildPathIndex({
-      notes,
+      notes: notes.filter((note) => !note.obsidian),
       foldersById,
       vaultRoot: input.vaultRoot,
     });

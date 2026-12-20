@@ -59,11 +59,12 @@ export async function exportVault(
     notes: listNotesByWorkspace,
   };
 
-  const [folders, notes] = await Promise.all([
+  const [folders, allNotes] = await Promise.all([
     loaders.folders(opts.workspaceId),
     loaders.notes(opts.workspaceId),
   ]);
 
+  const notes = allNotes.filter((note) => !note.obsidian);
   const foldersById = new Map(folders.map((f) => [f.id, f]));
 
   // Compute the set of folder paths we'll write into so we can mkdir each

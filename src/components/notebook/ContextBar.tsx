@@ -5,13 +5,14 @@ import {
   Check,
   FileText,
   Globe,
+  Library,
   Notebook,
   Route,
   SlidersHorizontal,
   Target,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useId, type ComponentType } from "react";
+import { useId, type ComponentType, type ReactNode } from "react";
 import {
   SourceScopePicker,
   type PickableSource,
@@ -33,6 +34,9 @@ type ContextBarProps = {
   /** Empty ⇒ all sources; non-empty ⇒ that subset. */
   selectedSourceIds?: string[];
   onChangeSelectedSources?: (next: string[]) => void;
+  /** Scope picker shown under the Vault chip. The chip is offered only when
+   *  this is provided, i.e. the workspace has an imported Obsidian vault. */
+  vaultPicker?: ReactNode;
   /** Disabled while a chat turn is in flight so toggling context mid-stream
    *  can't diverge from the value that turn actually used. */
   disabled?: boolean;
@@ -52,14 +56,16 @@ type ScopeItem = {
     | "ctx_concepts"
     | "ctx_roadmap"
     | "ctx_performance"
-    | "ctx_web";
+    | "ctx_web"
+    | "ctx_vault";
   hintKey:
     | "ctx_sources_hint"
     | "ctx_notes_hint"
     | "ctx_concepts_hint"
     | "ctx_roadmap_hint"
     | "ctx_performance_hint"
-    | "ctx_web_hint";
+    | "ctx_web_hint"
+    | "ctx_vault_hint";
 };
 
 const SCOPES: ScopeItem[] = [
@@ -74,6 +80,12 @@ const SCOPES: ScopeItem[] = [
     icon: Notebook,
     labelKey: "ctx_notes",
     hintKey: "ctx_notes_hint",
+  },
+  {
+    scope: "vault",
+    icon: Library,
+    labelKey: "ctx_vault",
+    hintKey: "ctx_vault_hint",
   },
   {
     scope: "concepts",
@@ -109,11 +121,13 @@ export function ContextBar({
   sources,
   selectedSourceIds,
   onChangeSelectedSources,
+  vaultPicker,
   disabled = false,
 }: ContextBarProps) {
   const t = useTranslations("workspace_chat");
   const headingId = useId();
   const active = new Set(scopes);
+  const items = vaultPicker === undefined ? SCOPES.filter((s) => s.scope !== "vault") : SCOPES;
 
   return (
     <section aria-labelledby={headingId}>
@@ -122,7 +136,7 @@ export function ContextBar({
         {t("context_label")}
       </h2>
       <ul className="space-y-1 rounded-xl border border-rule bg-paper p-1.5">
-        {SCOPES.map(({ scope, icon: Icon, labelKey, hintKey }) => {
+        {items.map(({ scope, icon: Icon, labelKey, hintKey }) => {
           const isOn = scope === "web" ? webEnabled : active.has(scope);
           const hint = t(hintKey);
           const hintId = `${headingId}-${scope}`;
@@ -166,6 +180,7 @@ export function ContextBar({
                   disabled={disabled || !isOn}
                 />
               ) : null}
+              {scope === "vault" ? vaultPicker : null}
             </li>
           );
         })}

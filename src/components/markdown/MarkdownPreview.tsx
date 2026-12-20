@@ -38,7 +38,9 @@ export function MarkdownPreview({
   citationChunks,
   onCitationClick,
   labels,
+  vault = false,
 }: {
+  vault?: boolean;
   text: string;
   className?: string;
   citationChunks?: ChunkRecord[] | undefined;
@@ -47,9 +49,14 @@ export function MarkdownPreview({
   labels?: Partial<CodeStylerLabels> | undefined;
 }) {
   const html = useMemo(
-    () => renderMarkdownToHtml(text, citationChunks, labels ? { labels } : {}),
-    [text, citationChunks, labels],
+    () => renderMarkdownToHtml(text, citationChunks, labels ? { labels, vault } : { vault }),
+    [text, citationChunks, labels, vault],
   );
+  // React 19 compares this prop by identity and rewrites innerHTML whenever
+  // the object changes. Keyed on the string, an unrelated re-render leaves the
+  // DOM alone, so classes added to it (a highlighted line) and open/copied
+  // states survive.
+  const innerHtml = useMemo(() => ({ __html: html }), [html]);
 
   const handleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -78,7 +85,7 @@ export function MarkdownPreview({
     <div
       className={cn("markdown-preview text-ink-2", className)}
       onClick={handleClick}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={innerHtml}
     />
   );
 }

@@ -1,7 +1,16 @@
 "use client";
 
 import { NotebookPen } from "lucide-react";
+import {
+  Children,
+  Fragment,
+  cloneElement,
+  isValidElement,
+  type ReactNode,
+} from "react";
 import type { ChunkRecord } from "@/lib/db/types";
+import { base } from "@/lib/obsidian/markdown";
+import type { Passage } from "@/lib/obsidian/types";
 
 const CITATION_RE = /\[(?:Â§|§)([^\]]+)\]/g;
 
@@ -73,13 +82,108 @@ export function findChunkForRef(
   return null;
 }
 
+// Workspace chat cites vault excerpts as `[§vault:N]`. N indexes the excerpts
+// saved on that message, never live chunks, so the chip still resolves after
+// the note changes or the vault is disconnected.
+const VAULT_REF = /^vault:(\d+)$/;
+
+export type VaultCitations = {
+  passages: readonly Passage[];
+  onOpen: (passage: Passage) => void;
+};
+
+/**
+ * Walk a React subtree produced by react-markdown and replace `[§ref]`
+ * patterns inside text leaves with interactive `<CitationChip />` elements.
+ * We do this *after* markdown parsing so chips can land inside paragraphs,
+ * list items, table cells, headings, strong/em runs — anywhere the model
+ * decided to cite. We deliberately skip recursing into `<code>` / `<pre>`
+ * because citations there are part of literal sample output, not references.
+ */
+export function transformCitationsInChildren(
+  children: ReactNode,
+  chunks: ChunkRecord[],
+  onJump: (chunk: ChunkRecord) => void,
+  noteSourceIds?: ReadonlySet<string>,
+  vault?: VaultCitations,
+): ReactNode {
+  return Children.map(children, (child, idx) => {
+    if (typeof child === "string") {
+      const tokens = parseCitations(child);
+      if (tokens.length === 0) return child;
+      if (tokens.length === 1 && tokens[0]?.kind === "text") return child;
+      return tokens.map((tok, i) => {
+        if (tok.kind === "text") {
+          return <Fragment key={`t-${idx}-${i}`}>{tok.text}</Fragment>;
+        }
+        const vaultNumber = vault ? VAULT_REF.exec(tok.ref)?.[1] : undefined;
+        if (vault && vaultNumber !== undefined) {
+          const passage = vault.passages[Number(vaultNumber) - 1];
+          return (
+            <CitationChip
+              key={`c-${idx}-${i}`}
+              citationRef={tok.ref}
+              {...(passage ? { label: `${vaultNumber} · ${base(passage.path)}` } : {})}
+              active={!!passage}
+              onActivate={() => passage && vault.onOpen(passage)}
+              tone="note"
+            />
+          );
+        }
+        const chunk = findChunkForRef(tok.ref, chunks);
+        // Phase 6.9.7 — emerald variant when the resolved chunk lives in a
+        // note-source. `noteSourceIds` is undefined for legacy hosts (e.g.
+        // unit-test stubs of ChatBubble that don't wire the new prop), so
+        // the chip falls back to the default § palette.
+        const tone =
+          chunk && noteSourceIds && noteSourceIds.has(chunk.sourceId)
+            ? "note"
+            : "default";
+        return (
+          <CitationChip
+            key={`c-${idx}-${i}`}
+            citationRef={tok.ref}
+            active={!!chunk}
+            onActivate={() => chunk && onJump(chunk)}
+            tone={tone}
+          />
+        );
+      });
+    }
+    if (isValidElement(child)) {
+      const elementType = child.type;
+      // Don't reach into code/pre — they hold literal source text and a
+      // stray `[§…]` there is intentional, not a citation reference.
+      if (elementType === "code" || elementType === "pre") return child;
+      const props = child.props as { children?: ReactNode };
+      if (props.children !== undefined) {
+        return cloneElement(
+          child,
+          {} as never,
+          transformCitationsInChildren(
+            props.children,
+            chunks,
+            onJump,
+            noteSourceIds,
+            vault,
+          ),
+        );
+      }
+    }
+    return child;
+  });
+}
+
 export function CitationChip({
   citationRef: ref,
+  label = ref,
   active,
   onActivate,
   tone = "default",
 }: {
   citationRef: string;
+  /** Visible text; defaults to the raw ref. */
+  label?: string;
   active: boolean;
   onActivate: () => void;
   tone?: CitationTone;
@@ -119,7 +223,7 @@ export function CitationChip({
       type="button"
       onClick={active ? onActivate : undefined}
       disabled={!active}
-      title={active ? (isNote ? `note · ${ref}` : `${marker}${ref}`) : undefined}
+      title={active ? (isNote ? `note · ${label}` : `${marker}${label}`) : undefined}
       data-citation-ref={ref}
       data-citation-tone={tone}
       className={active ? palette.active : palette.inactive}
@@ -129,7 +233,7 @@ export function CitationChip({
       ) : (
         <span aria-hidden>{marker}</span>
       )}
-      <span className="normal-case tracking-normal">{ref}</span>
+      <span className="normal-case tracking-normal">{label}</span>
     </button>
   );
 }

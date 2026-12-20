@@ -12,7 +12,7 @@ import { buildConceptsContext } from "./concepts";
 import { buildNotesContext } from "./notes";
 import { buildPerformanceContext } from "./performance";
 import { buildRoadmapContext } from "./roadmap";
-import type { ContextBlock, ContextScope } from "./types";
+import type { ContextBlock, ContextScope, RunnerScope } from "./types";
 
 export type { ContextBlock, ContextScope } from "./types";
 export { CONTEXT_TOKEN_BUDGETS, clampToBudget } from "./budget";
@@ -23,7 +23,7 @@ export { buildPerformanceContext } from "./performance";
 
 // Canonical render order for the prose blocks. Drives both the dispatch loop
 // and the prompt assembly so the cached prefix is deterministic.
-const BLOCK_ORDER: ReadonlyArray<Exclude<ContextScope, "sources" | "web">> = [
+const BLOCK_ORDER: ReadonlyArray<Exclude<ContextScope, RunnerScope>> = [
   "notes",
   "concepts",
   "roadmap",
@@ -31,7 +31,7 @@ const BLOCK_ORDER: ReadonlyArray<Exclude<ContextScope, "sources" | "web">> = [
 ];
 
 const BUILDERS: Record<
-  Exclude<ContextScope, "sources" | "web">,
+  Exclude<ContextScope, RunnerScope>,
   (workspaceId: string) => Promise<ContextBlock | null>
 > = {
   notes: buildNotesContext,

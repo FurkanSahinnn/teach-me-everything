@@ -39,6 +39,12 @@ describe("gatherContextBlocks", () => {
     expect(buildNotesContext).not.toHaveBeenCalled();
   });
 
+  it("never turns the vault scope into the generic notes block", async () => {
+    const blocks = await gatherContextBlocks("ws_1", ["vault"]);
+    expect(blocks).toEqual([]);
+    expect(buildNotesContext).not.toHaveBeenCalled();
+  });
+
   it("dispatches only the toggled scopes", async () => {
     const blocks = await gatherContextBlocks("ws_1", ["sources", "notes"]);
     expect(blocks.map((b) => b.kind)).toEqual(["notes"]);

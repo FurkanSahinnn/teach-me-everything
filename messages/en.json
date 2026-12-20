@@ -1086,6 +1086,8 @@
     "ctx_roadmap_hint": "Shares your learning roadmap — which steps are done and what's next — so answers fit where you are in the plan.",
     "ctx_performance_hint": "Brings in your weakest flashcards and quiz topics so the tutor focuses on what you're struggling with.",
     "ctx_web_hint": "Lets the tutor run a live web search and cite pages from the internet when your workspace doesn't have the answer.",
+    "ctx_vault": "Obsidian vault",
+    "ctx_vault_hint": "Searches the notes you imported from Obsidian on this device and sends up to 6 matching excerpts per question, only after you approve the scope and provider.",
     "source_scope_all": "All sources",
     "source_scope_count": "{selected} / {total} sources",
     "source_scope_title": "Sources to search",

@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   addMessage,
   createThread,
+  createWorkspaceThread,
   deleteThread,
   forkThread,
   listMessages,
   listThreadsByWorkspace,
   renameThread,
+  setThreadVaultConsent,
+  setThreadVaultScope,
   togglePin,
 } from "./chats";
 import { createWorkspace } from "./workspaces";
@@ -149,5 +152,48 @@ describe("chats repo — thread management", () => {
       content: "q1",
     });
     await expect(forkThread(thread.id, "msg_does_not_exist")).rejects.toThrow();
+  });
+});
+
+describe("chats repo — vault scope and consent", () => {
+  const scope = { vaultId: "ov_1", folder: "Fizik", ids: [] };
+  const passage = { id: "note_1", path: "Fizik/Giriş.md", line: 2, text: "Foton enerjisi" };
+
+  it("addMessage keeps the excerpts that were sent with the turn", async () => {
+    const ws = await createWorkspace({ name: "WS", color: "#000", initials: "W" });
+    const thread = await createWorkspaceThread(ws.id, "Vault");
+    const message = await addMessage({
+      threadId: thread.id, workspaceId: ws.id, role: "assistant", content: "a", vaultExcerpts: [passage],
+    });
+    expect((await db.chatMessages.get(message.id))?.vaultExcerpts).toEqual([passage]);
+  });
+
+  it("changing the scope withdraws the consent given for the previous scope", async () => {
+    const ws = await createWorkspace({ name: "WS", color: "#000", initials: "W" });
+    const thread = await createWorkspaceThread(ws.id, "Vault");
+    await setThreadVaultScope(thread.id, scope);
+    await setThreadVaultConsent(thread.id, { presetId: "openai", at: 1 });
+    expect((await db.chatThreads.get(thread.id))?.vaultConsent).toEqual({ presetId: "openai", at: 1 });
+
+    await setThreadVaultScope(thread.id, { ...scope, folder: "" });
+    const got = await db.chatThreads.get(thread.id);
+    expect(got?.vaultScope).toEqual({ ...scope, folder: "" });
+    expect(got?.vaultConsent).toBeUndefined();
+  });
+
+  it("forkThread carries the vault scope, consent and sent excerpts", async () => {
+    const ws = await createWorkspace({ name: "WS", color: "#000", initials: "W" });
+    const thread = await createWorkspaceThread(ws.id, "Vault");
+    await setThreadVaultScope(thread.id, scope);
+    await setThreadVaultConsent(thread.id, { presetId: "openai", at: 1 });
+    const answer = await addMessage({
+      threadId: thread.id, workspaceId: ws.id, role: "assistant", content: "a [§vault:1]", vaultExcerpts: [passage],
+    });
+
+    const { newThreadId } = await forkThread(thread.id, answer.id);
+    const forked = await db.chatThreads.get(newThreadId);
+    expect(forked?.vaultScope).toEqual(scope);
+    expect(forked?.vaultConsent).toEqual({ presetId: "openai", at: 1 });
+    expect((await listMessages(newThreadId))[0]?.vaultExcerpts).toEqual([passage]);
   });
 });

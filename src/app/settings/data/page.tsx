@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { SettingsPage, SettingsSection } from "@/components/settings/layout/SettingsPrimitives";
 import { BackupSection } from "@/components/settings/BackupSection";
+import { ObsidianImport } from "@/components/obsidian/ObsidianImport";
 import { QuotaSection } from "@/components/settings/QuotaSection";
 
 export default function DataSettingsPage() {
@@ -18,6 +19,7 @@ export default function DataSettingsPage() {
       )}
     >
       <SettingsSection>
+        <ObsidianImport />
         <BackupSection />
         <QuotaSection />
       </SettingsSection>

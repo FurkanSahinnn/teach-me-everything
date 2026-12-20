@@ -1,7 +1,9 @@
 import { buildChatGuidance } from "./chat-guidance";
+import { vaultExcerptsBlock } from "./obsidian";
 import type { ContextBlock } from "@/lib/ai/context/types";
 import type { SystemBlock } from "@/lib/ai/providers/types";
 import type { ChunkRecord } from "@/lib/db/types";
+import type { Passage } from "@/lib/obsidian/types";
 
 // The workspace-chat system prompt. Distinct from `buildNotebookSystem`
 // (single-source reader chat) — this is a SUBJECT-level tutor that spans ALL
@@ -30,6 +32,8 @@ export type WorkspaceChatSystemInput = {
   contextBlocks: ContextBlock[];
   locale: "tr" | "en";
   aiResponseLocale?: AiResponseLocaleInput | undefined;
+  /** This turn's approved vault excerpts; numbered as the model must cite them. */
+  vaultExcerpts?: readonly Passage[] | undefined;
 };
 
 // Human-readable label for a context block kind, in the active UI locale. Used
@@ -120,6 +124,11 @@ export function buildWorkspaceChatSystem(
   for (const block of input.contextBlocks) {
     const heading = contextBlockHeading(block.kind, input.locale);
     blocks.push({ type: "text", text: `### ${heading}\n${block.text}` });
+  }
+
+  // Vault excerpts change with every question, so they go last.
+  if (input.vaultExcerpts && input.vaultExcerpts.length > 0) {
+    blocks.push({ type: "text", text: vaultExcerptsBlock(input.vaultExcerpts) });
   }
 
   return blocks;

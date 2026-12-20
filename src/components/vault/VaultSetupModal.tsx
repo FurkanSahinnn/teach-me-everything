@@ -23,6 +23,9 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { usePrefs } from "@/stores/prefs";
+import { db } from "@/lib/db/schema";
+import { overlaps } from "@/lib/obsidian/scan";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import { VAULT_DEFAULT_FOLDER_NAME } from "@/lib/vault/paths";
 import {
   mkdirRecursive,
@@ -53,6 +56,7 @@ export function VaultSetupModal({
   onClose,
   forceMacOsPermissionStep,
 }: Props) {
+  const pick = useLocalePick();
   const t = useTranslations("vault_sync");
   const setVaultRootPath = usePrefs((s) => s.setVaultRootPath);
   const setVaultSetupCompleted = usePrefs((s) => s.setVaultSetupCompleted);
@@ -104,6 +108,10 @@ export function VaultSetupModal({
       // is idempotent — already-exists is a no-op. Failure here is
       // non-fatal; the reconciler will retry mkdir on first sync.
       if (path !== null) {
+        if ((await db.obsidianVaults.toArray()).some((v) => overlaps(path, v.root))) {
+          toast({ variant: "error", title: pick("Bağlı Obsidian kasasından ayrı bir klasör seç.", "Choose a folder outside linked Obsidian vaults.") });
+          return;
+        }
         try {
           await mkdirRecursive(path);
         } catch {
@@ -114,7 +122,7 @@ export function VaultSetupModal({
       setVaultSetupCompleted(true);
       onClose();
     },
-    [onClose, setVaultRootPath, setVaultSetupCompleted],
+    [onClose, setVaultRootPath, setVaultSetupCompleted, pick, toast],
   );
 
   const commitPath = useCallback(

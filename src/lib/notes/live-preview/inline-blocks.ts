@@ -84,6 +84,11 @@ class ImageWidget extends WidgetType {
     );
   }
   override toDOM(view: EditorView): HTMLElement {
+    if (view.dom.closest("[data-vault-note]")) {
+      const text = document.createElement("span");
+      text.textContent = this.m.alt || this.m.url;
+      return text;
+    }
     const img = document.createElement("img");
     img.className = "cm-tme-image";
     img.loading = "lazy";

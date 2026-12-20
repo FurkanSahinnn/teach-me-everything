@@ -142,6 +142,11 @@ export function NoteTree({
     id: "",
     label: "",
   });
+  const locked = useMemo(() => {
+    const vaults = new Set(notes.flatMap((n) => n.obsidian?.linked ? [n.obsidian.vaultId] : []));
+    return new Set(folders.filter((f) => f.obsidianVaultId && vaults.has(f.obsidianVaultId)).map((f) => f.id)
+      .concat(notes.filter((n) => n.obsidian?.linked).map((n) => n.id)));
+  }, [notes, folders]);
   const [renameTarget, setRenameTarget] = useState<RenameTarget>(null);
   const [deleteFolderTarget, setDeleteFolderTarget] =
     useState<DeleteFolderTarget>(null);
@@ -564,7 +569,7 @@ export function NoteTree({
           initialRenameValue={renameTarget?.initial}
           labels={itemLabels}
           onClick={() => toggleExpanded(node.id)}
-          onContextMenu={(e) => openContextMenu("folder", node.id, node.name, e)}
+          onContextMenu={(e) => locked.has(node.id) ? e.preventDefault() : openContextMenu("folder", node.id, node.name, e)}
           onMenuButtonClick={(e) =>
             openContextMenu("folder", node.id, node.name, e)
           }
@@ -600,7 +605,7 @@ export function NoteTree({
         embedded={noteSourceMap.has(node.id)}
         labels={itemLabels}
         onClick={() => onSelectNote(node.id)}
-        onContextMenu={(e) => openContextMenu("note", node.id, node.title, e)}
+        onContextMenu={(e) => locked.has(node.id) ? e.preventDefault() : openContextMenu("note", node.id, node.title, e)}
         onMenuButtonClick={(e) =>
           openContextMenu("note", node.id, node.title, e)
         }

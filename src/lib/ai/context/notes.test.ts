@@ -30,6 +30,12 @@ beforeEach(() => {
 });
 
 describe("buildNotesContext", () => {
+  it("keeps imported vaults outside general workspace chat", async () => {
+    listNotesByWorkspace.mockResolvedValue([note({ title:"private", content:"secret",
+      obsidian: { linked:false, vaultId:"v", path:"a.md", hash:"h", runId:"r", aliases:[], refs:[] } })]);
+    await expect(buildNotesContext("ws_1")).resolves.toBeNull();
+  });
+
   it("returns null on an empty workspace (no throw)", async () => {
     listNotesByWorkspace.mockResolvedValue([]);
     await expect(buildNotesContext("ws_1")).resolves.toBeNull();

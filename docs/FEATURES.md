@@ -46,7 +46,7 @@ Solda gruplu menü (`SettingsSidebarNav`, arama kutulu), sağda başlık + kart 
 - `/settings/usage` **Kullanım** (`UsageView`): Maliyet / Token / Limitler sekmeleri, 24 saat–90 gün aralığı. Bu bilgisayardaki Claude Code ve Codex günlüklerini yalnız okuyarak (`usage_scan`) toplam, sağlayıcı ve model dökümü, günlük grafik, türe göre dağılım ve önbellek tasarrufu gösterir; maliyet liste fiyatlarıyla API tahminidir. Limitler sekmesi oturum / haftalık / model bazlı pencereleri ve sıfırlanma süresini gösterir. Altında uygulama içi maliyet tercihleri (`CostSection`).
 - `/settings/research` araştırma anahtarları, `SearchProvidersSection`, `WebSearchSection` · `/settings/audio` `TtsProviderSection`, `PodcastFeatureSection`.
 - `/settings/concepts` `ConceptsSection` · `/settings/notes` `NoteEditorSection`, `VaultSection`, `DailyNotesSection`.
-- `/settings/data` `BackupSection`, `QuotaSection` · `/settings/updates` `UpdatesSection` · `/settings/about`.
+- `/settings/data` `ObsidianImport`, `BackupSection`, `QuotaSection` · `/settings/updates` `UpdatesSection` · `/settings/about`.
 
 ## Kurulum sihirbazı (`/setup/[step]`)
 
@@ -75,6 +75,14 @@ Kaynak okuyucu ve kaynağa bağlı sohbet. Masaüstünde yan yana, mobilde Kayna
 
 Çok kaynaklı sohbet: `WorkspaceChatPanel`, `useWorkspaceChat` (`lib/ai/runners/workspace-chat-runner.ts`). `ContextBar` bağlam çipleri (Kaynaklar, Notlar, Kavramlar, Roadmap, Performans) ve web araması anahtarı; `SourceScopePicker` ile kaynak kapsamı. Bağlam blokları `lib/ai/context/` altında token bütçesiyle eklenir. Araç: yalnız `add_flashcard` (`generate_flashcards` / `generate_quiz` tanımlı ama bilerek sunulmuyor). Okur/yazar: `sources`, `chunks`, `chatThreads`, `chatMessages`. AI: `chat` binding'i.
 
+**Obsidian kasası çipi** yalnız içe aktarılmış kasası olan alanda görünür. `VaultScopePicker` ile kasa, klasör veya tek tek notlar seçilir. Kapsam seçilince besteci üstünde `VaultConsentBanner` çıkar: sağlayıcı ve modeli, kapsamı ve not sayısını gösterir. **Bu sohbet için izin ver** onayı o sohbete ve o sağlayıcıya bağlanır (`chatThreads.vaultScope` / `vaultConsent`). Onay yoksa veya sağlayıcı değiştiyse runner hiçbir mesaj yazmadan ve sağlayıcıyı çağırmadan durur. Kasa çipi kapalı olsa da önceki yanıtları kasaya dayanan bir sohbet yeni sağlayıcıya ancak yeni onayla gider.
+
+- Her soruda kapsamdaki notlar Dexie’den o an okunur ve oturumluk `LocalIndex` ile en çok altı alıntı seçilir. Vektör modeli ve kalıcı dizin yoktur. Modele yalnız numaralı alıntı metni gider, not yolları gitmez.
+- Gönderilen alıntılar yanıtla birlikte `chatMessages.vaultExcerpts` alanına kaydedilir. Yanıtın altındaki **Kasandan gönderilenler** listesi tam metni gösterir. `[§vault:N]` atıfı notu ilgili satırda açar. Not değiştiyse kayıtlı satırda açılır. Not silindiyse bir uyarı çıkar, alıntı listede kalır.
+- Eşleşen not yoksa yanıt “kasandan hiçbir şey gönderilmedi” notuyla başlar. Gönderilen alıntılardan hiçbiri geçerli numarayla atıf almazsa yanıtın sonuna “notlarındaki alıntılara dayanmıyor” notu eklenir.
+- Kapsam, sohbette ilk kasa yanıtından sonra sabitlenir; değiştirmek için yeni sohbet açılır. Önceki turların atıf numaraları geçmişten çıkarılarak gönderilir.
+- Yedek geri yüklenince sohbetlerin kasa kapsamı ve onayı kaldırılır. Alıntılar kopyalanan notlara yeniden bağlanır.
+
 ## Notlar (`/w/[id]/notes`)
 
 Obsidian tarzı üç bölmeli çalışma alanı. Sol: `NoteTree` / `TagPanel` (yeniden boyutlanır, gizlenir; mobilde çekmece). Orta: `NoteHeader` (klasör yolu, Canlı / Kaynak / Okuma anahtarı, odak modu, `EmbedAsSourceButton` / `EmbedAsSourceMenu`) ve `NoteEditor` ya da `NoteReadingView`. Sağ: `OutlinePanel` üstte, `BacklinksPanel` altta. Bölme genişlikleri ve açık/kapalı durumu `prefs.noteEditor` içinde.
@@ -87,6 +95,17 @@ Obsidian tarzı üç bölmeli çalışma alanı. Sol: `NoteTree` / `TagPanel` (y
 - Kısayollar: Ctrl+B/I/U, Ctrl+Shift+X üstü çizili, Ctrl+Shift+H vurgu, Ctrl+. / Ctrl+, üst/alt simge, Ctrl+K bağlantı, Ctrl+Enter görev, Ctrl+Alt+1-6 başlık, Ctrl+E okuma görünümü (web'de tarayıcı kısayolu öne geçebilir). Boş liste maddesinde Enter Obsidian gibi girintiyi azaltır ya da listeyi bitirir (`list-keymap.ts`).
 
 Tablolar: `notes`, `noteFolders`, `sources`, `concepts`. Gömme `embedPresetId` ile; üretken AI çağrısı yok.
+
+### Obsidian kasasından geçiş
+
+**Notlar → Obsidian’dan içe aktar** veya **Ayarlar → Veri ve depolama → Obsidian’dan içe aktar** yolunu izle. Kasa klasörünü seç, alt klasörleri ve ekleri gözden geçir, hedef çalışma alanını belirle. Varsayılan hedef kasa adıyla yeni bir alandır. Obsidian kurulumu yalnızca **Obsidian’da aç** eylemi için gerekir.
+
+- **Bir kez içe aktar** düzenlenebilir kopyalar oluşturur. Aynı klasörü aynı alana tekrar aktarmak mevcut kopyaların üzerine yazmaz. Yarım kalan işlem için aynı kaynağı ve hedefi seç. **Aktarım geçmişi** üzerinden raporu inceleyebilir, düzenlenmemiş kopyaları geri alabilirsin.
+- **Salt okunur bağla** masaüstünde çalışır. Çalışma alanı açılınca ve açıkken dosya değişiklikleri taranır. Bulunamayan notlar işaretlenir ve aramadan çıkarılır. Klasör izni kaybolursa geçmişten aynı klasöre yeniden izin ver. Bağlantıyı keserken yerel kopyaları tutabilir veya kaldırabilirsin. Kaynak kasayı TME’nin iki yönlü eşitleme klasöründen ayrı tut.
+- Dosya başına sınır Markdown için 5 MiB, desteklenen görsel veya PDF için 50 MiB. Gizli klasörler ve sembolik bağlantılar izlenmez. Notlar kaynak metniyle saklanır. Dataview sorguları çalıştırılmaz. Okuma görünümünde aynı adlı hedefler arasında seçim yapabilir, bir bağlantıdan başlığa, bloğa veya eke gidebilirsin.
+- İçe aktarılan notlarla sohbet, çalışma alanı sohbetindeki **Obsidian kasası** çipiyle yapılır (yukarıya bak). İçe aktarılan notlar genel sohbetin otomatik not bağlamına eklenmez.
+
+İçe aktarma kodu `src/lib/obsidian/`, `src/lib/db/obsidian.ts` ve `src/components/obsidian/` altında. Dexie v31 ile `obsidianVaults`, `obsidianAssets` ve `obsidianRuns` eklenir. Standart yedek not metnini ve klasörleri taşır. Ek dosyalar, bağlantı izinleri ve aktarım geçmişi cihazda kalır. Yedek geri yüklenince kaynak klasöre otomatik bağlanılmaz.
 
 ## Kartlar (`/w/[id]/cards`)
 

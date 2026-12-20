@@ -12,13 +12,18 @@ export type ContextScope =
   | "concepts"
   | "roadmap"
   | "performance"
-  | "web";
+  | "web"
+  | "vault";
+
+// Scopes the runner handles itself rather than through a prose builder.
+export type RunnerScope = "sources" | "web" | "vault";
 
 // A rendered context block ready to drop into the system prompt as a plain
 // text segment after the (cache-controlled) sources block. `kind` excludes
-// `"sources"` and `"web"` because those scopes never produce a prose block:
-// sources ride the RAG chunk wrapper, web rides the provider's search tool.
+// the runner scopes because they never produce a prose block: sources ride
+// the RAG chunk wrapper, web rides the provider's search tool, and vault
+// excerpts are retrieved per question under an explicit, scoped consent.
 export type ContextBlock = {
-  kind: Exclude<ContextScope, "sources" | "web">;
+  kind: Exclude<ContextScope, RunnerScope>;
   text: string;
 };

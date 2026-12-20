@@ -1,4 +1,5 @@
 import { newId } from "@/lib/utils/id";
+import type { Passage, Scope, VaultConsent } from "@/lib/obsidian/types";
 import { db } from "./schema";
 import type {
   ChatMessageRecord,
@@ -38,6 +39,7 @@ export type MessageInput = {
   model?: string;
   stopReason?: string;
   interrupted?: boolean;
+  vaultExcerpts?: Passage[];
 };
 
 export type MessageUsagePatch = {
@@ -142,6 +144,30 @@ export async function setThreadSelectedSources(
   });
 }
 
+// Workspace Chat — the Obsidian notes this thread may search. A consent names
+// one scope, so changing the scope always withdraws it (Dexie deletes a key
+// updated to undefined).
+export async function setThreadVaultScope(
+  threadId: string,
+  scope: Scope | null,
+): Promise<void> {
+  await db.chatThreads.update(threadId, {
+    vaultScope: scope ?? undefined,
+    vaultConsent: undefined,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function setThreadVaultConsent(
+  threadId: string,
+  consent: VaultConsent | null,
+): Promise<void> {
+  await db.chatThreads.update(threadId, {
+    vaultConsent: consent ?? undefined,
+    updatedAt: Date.now(),
+  });
+}
+
 export async function getThread(
   id: string,
 ): Promise<ChatThreadRecord | undefined> {
@@ -224,6 +250,10 @@ export async function forkThread(
         (source.sourceId !== undefined ? "source" : "workspace"),
       contextScopes: source.contextScopes,
       selectedSourceIds: source.selectedSourceIds,
+      // The copied answers were grounded in this scope under this consent;
+      // the fork keeps both so its history never moves silently.
+      ...(source.vaultScope ? { vaultScope: source.vaultScope } : {}),
+      ...(source.vaultConsent ? { vaultConsent: source.vaultConsent } : {}),
       title: forkedTitle,
       titleEn: source.titleEn ? `${source.titleEn} ↗` : undefined,
       pinned: false,
@@ -307,6 +337,7 @@ export async function addMessage(
     model: input.model,
     stopReason: input.stopReason,
     interrupted: input.interrupted,
+    ...(input.vaultExcerpts ? { vaultExcerpts: input.vaultExcerpts } : {}),
     createdAt: now,
   };
   await db.transaction("rw", [db.chatMessages, db.chatThreads], async () => {

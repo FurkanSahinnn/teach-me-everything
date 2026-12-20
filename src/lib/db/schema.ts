@@ -1,3 +1,4 @@
+import type { Asset, ImportRun, Vault } from "@/lib/obsidian/types";
 import Dexie, { type Table } from "dexie";
 import type {
   ChatMessageRecord,
@@ -126,6 +127,9 @@ export class TmeDb extends Dexie {
   roadmapEdges!: Table<RoadmapEdgeRecord, string>;
   articleAnalyses!: Table<ArticleAnalysisRecord, string>;
   crossAnalyses!: Table<CrossAnalysisRecord, string>;
+  obsidianVaults!: Table<Vault, string>;
+  obsidianAssets!: Table<Asset, string>;
+  obsidianRuns!: Table<ImportRun, string>;
   seedFlags!: Table<SeedFlagRecord, string>;
 
   constructor() {
@@ -1089,6 +1093,13 @@ export class TmeDb extends Dexie {
     this.version(30).stores({
       crossAnalyses:
         "id, workspaceId, createdAt, *analysisIds, [workspaceId+createdAt]",
+    });
+
+    // Local connection state and binary attachments are device-specific.
+    this.version(31).stores({
+      obsidianVaults: "id, workspaceId, &[workspaceId+sourceKey]",
+      obsidianAssets: "id, workspaceId, vaultId, &[vaultId+path]",
+      obsidianRuns: "id, workspaceId, vaultId, startedAt",
     });
   }
 }

@@ -261,6 +261,11 @@ export type ChatThreadRecord = {
   // backward-compatible). A non-empty array restricts RAG to just those
   // sources. Optional + non-indexed, like `contextScopes`; no Dexie migration.
   selectedSourceIds?: string[] | undefined;
+  // Workspace Chat — which imported Obsidian notes this thread may search, and
+  // the user's approval to send matching excerpts to one provider. Device
+  // local: dropped on backup restore because vault rows and bindings are.
+  vaultScope?: import("@/lib/obsidian/types").Scope | undefined;
+  vaultConsent?: import("@/lib/obsidian/types").VaultConsent | undefined;
   createdAt: number;
   updatedAt: number;
 };
@@ -301,6 +306,10 @@ export type ChatMessageRecord = {
   // nothing" to the reader UI.
   webSearchUsed?: boolean | undefined;
   webCitations?: WebCitation[] | undefined;
+  // Workspace Chat — the exact vault excerpts sent with this turn, numbered as
+  // the model cites them (`[§vault:N]`). `[]` means the vault was searched and
+  // nothing was sent.
+  vaultExcerpts?: import("@/lib/obsidian/types").Passage[] | undefined;
   createdAt: number;
 };
 
@@ -329,6 +338,9 @@ export type WikilinkRef = {
 // denormalised at write time so the multiEntry indexes on the table can
 // answer backlink + tag-panel queries in O(matches) without a full scan.
 export type NoteRecord = {
+  obsidian?: import("@/lib/obsidian/types").Origin;
+  /** A restored copy must not join generic chat just because it lost its device binding. */
+  excludeFromChatContext?: boolean;
   id: string;
   workspaceId: string;
   /** Source open in the reader when this note was created. */
@@ -364,6 +376,7 @@ export type NoteRecord = {
 // "Reading/2026"); the repo recomputes it on every move/rename so the
 // `[workspaceId+path]` index stays consistent without callers tracking it.
 export type NoteFolderRecord = {
+  obsidianVaultId?: string;
   id: string;
   workspaceId: string;
   parentId: string | null;

@@ -1,3 +1,4 @@
+import { buildVaultIndex, parseMarkdown } from "@/lib/obsidian/markdown";
 // Notes repo (Phase 6.1). Workspace-bound markdown notes. Wikilinks and
 // tags are denormalised onto every row at write time so the multiEntry
 // indexes on the table answer backlink and tag-panel queries without a full
@@ -140,7 +141,7 @@ export async function updateNote(
   patch: NotePatch,
 ): Promise<void> {
   const existing = await db.notes.get(id);
-  if (!existing) return;
+  if (!existing || existing.obsidian?.linked) return;
   const nextContent = patch.content ?? existing.content;
   const nextFolderId =
     patch.folderId === undefined ? existing.folderId : patch.folderId;
@@ -150,7 +151,17 @@ export async function updateNote(
     fallbackTitle,
     nextFolderId,
   );
+  const meta = existing.obsidian && parseMarkdown(nextContent);
+  if (existing.obsidian && meta) {
+    projected.title = fallbackTitle;
+    projected.path = await computePath(nextFolderId, fallbackTitle);
+    projected.tags = meta.tags;
+    projected.wikilinks = meta.refs.map((ref) => ref.split("#")[0] ?? ref);
+  }
   await db.notes.update(id, {
+    ...(existing.obsidian && meta ? { obsidian: {
+      ...existing.obsidian, refs: meta.refs, aliases: meta.aliases, edited: true,
+    } } : {}),
     content: nextContent,
     folderId: nextFolderId,
     title: projected.title,
@@ -199,6 +210,7 @@ export async function deleteNote(id: string): Promise<void> {
   // getNoteSourceByNoteId(id) returns an orphan that any future sweep can
   // collect. We accept both windows rather than rewrite the wider
   // delete-source transaction to also touch the notes table.
+  if ((await getNote(id))?.obsidian?.linked) return;
   const linkedSource = await getNoteSourceByNoteId(id);
   if (linkedSource) {
     await deleteSource(linkedSource.id);
@@ -209,6 +221,7 @@ export async function deleteNote(id: string): Promise<void> {
 export async function listBacklinks(
   workspaceId: string,
   targetTitle: string,
+  targetId?: string,
 ): Promise<NoteRecord[]> {
   // The `wikilinks` multiEntry index is case-sensitive, but wikilink
   // resolution is case-insensitive — an index equality query silently misses
@@ -220,8 +233,19 @@ export async function listBacklinks(
     .where("workspaceId")
     .equals(workspaceId)
     .toArray();
+  const target = targetId && rows.find((n) => n.id === targetId)?.obsidian;
+  if (target) {
+    const members = rows.flatMap(({ id, obsidian }) =>
+      obsidian?.vaultId === target.vaultId && !obsidian.missing ? [{ ...obsidian, id }] : []);
+    const resolve = buildVaultIndex(members);
+    return rows.filter(({ obsidian: o }) =>
+      o?.vaultId === target.vaultId && !o.missing && o.refs.some((ref) => {
+        const hits = resolve(o.path, ref);
+        return hits.length === 1 && hits[0]?.id === targetId;
+      })).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
   return rows
-    .filter((n) =>
+    .filter((n) => !n.obsidian &&
       (n.wikilinks ?? []).some((w) => w.toLowerCase() === targetLower),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);

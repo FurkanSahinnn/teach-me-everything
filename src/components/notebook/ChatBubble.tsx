@@ -14,10 +14,6 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import {
-  Children,
-  Fragment,
-  cloneElement,
-  isValidElement,
   memo,
   useEffect,
   useMemo,
@@ -29,17 +25,15 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import {
-  CitationChip,
-  findChunkForRef,
-  parseCitations,
-} from "@/components/notebook/CitationChip";
+import { transformCitationsInChildren } from "@/components/notebook/CitationChip";
 import { WebCitationChip } from "@/components/notebook/WebCitationChip";
+import { VaultExcerptList } from "@/components/obsidian/VaultExcerptList";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { findChatOption } from "@/lib/ai/model-options";
 import type { WebCitation } from "@/lib/ai/web-search/types";
 import type { ChatMessageRecord, ChunkRecord } from "@/lib/db/types";
+import type { Passage } from "@/lib/obsidian/types";
 import { balanceCodeFences } from "@/lib/markdown/balance-code-fences";
 import { remarkNoIndentedCode } from "@/lib/markdown/remark-no-indented-code";
 import { cn } from "@/lib/utils/cn";
@@ -69,75 +63,12 @@ type ChatBubbleProps = {
    *  through `onJumpCitation`; the host inspects the chunk's source and
    *  routes to `/notes` when appropriate. */
   noteSourceIds?: ReadonlySet<string>;
+  /** Opens a vault excerpt saved on this message (`[§vault:N]` chips and the
+   *  "sent from your vault" list). Without it, vault refs render as plain refs. */
+  onJumpVaultExcerpt?: (passage: Passage) => void;
   /** Use the workspace transcript layout within a centered reading column. */
   wide?: boolean;
 };
-
-/**
- * Walk a React subtree produced by react-markdown and replace `[§ref]`
- * patterns inside text leaves with interactive `<CitationChip />` elements.
- * We do this *after* markdown parsing so chips can land inside paragraphs,
- * list items, table cells, headings, strong/em runs — anywhere the model
- * decided to cite. We deliberately skip recursing into `<code>` / `<pre>`
- * because citations there are part of literal sample output, not references.
- */
-function transformCitationsInChildren(
-  children: ReactNode,
-  chunks: ChunkRecord[],
-  onJump: (chunk: ChunkRecord) => void,
-  noteSourceIds?: ReadonlySet<string>,
-): ReactNode {
-  return Children.map(children, (child, idx) => {
-    if (typeof child === "string") {
-      const tokens = parseCitations(child);
-      if (tokens.length === 0) return child;
-      if (tokens.length === 1 && tokens[0]?.kind === "text") return child;
-      return tokens.map((tok, i) => {
-        if (tok.kind === "text") {
-          return <Fragment key={`t-${idx}-${i}`}>{tok.text}</Fragment>;
-        }
-        const chunk = findChunkForRef(tok.ref, chunks);
-        // Phase 6.9.7 — emerald variant when the resolved chunk lives in a
-        // note-source. `noteSourceIds` is undefined for legacy hosts (e.g.
-        // unit-test stubs of ChatBubble that don't wire the new prop), so
-        // the chip falls back to the default § palette.
-        const tone =
-          chunk && noteSourceIds && noteSourceIds.has(chunk.sourceId)
-            ? "note"
-            : "default";
-        return (
-          <CitationChip
-            key={`c-${idx}-${i}`}
-            citationRef={tok.ref}
-            active={!!chunk}
-            onActivate={() => chunk && onJump(chunk)}
-            tone={tone}
-          />
-        );
-      });
-    }
-    if (isValidElement(child)) {
-      const elementType = child.type;
-      // Don't reach into code/pre — they hold literal source text and a
-      // stray `[§…]` there is intentional, not a citation reference.
-      if (elementType === "code" || elementType === "pre") return child;
-      const props = child.props as { children?: ReactNode };
-      if (props.children !== undefined) {
-        return cloneElement(
-          child,
-          {} as never,
-          transformCitationsInChildren(
-            props.children,
-            chunks,
-            onJump,
-            noteSourceIds,
-          ),
-        );
-      }
-    }
-    return child;
-  });
-}
 
 function ChatBubbleImpl({
   message,
@@ -150,6 +81,7 @@ function ChatBubbleImpl({
   onSaveJournalEntry,
   onWebCitationClick,
   noteSourceIds,
+  onJumpVaultExcerpt,
   wide = false,
 }: ChatBubbleProps) {
   const t = useTranslations("reader");
@@ -181,13 +113,18 @@ function ChatBubbleImpl({
   // bubble; scales fine at the wider workspace-chat measure too. Memoized on
   // chunks/onJumpCitation/noteSourceIds so child overrides don't churn on
   // every assistant streaming tick.
+  const vaultExcerpts = message.vaultExcerpts;
   const markdownComponents = useMemo<Components>(() => {
+    const vault = vaultExcerpts && onJumpVaultExcerpt
+      ? { passages: vaultExcerpts, onOpen: onJumpVaultExcerpt }
+      : undefined;
     const wrap = (children: ReactNode) =>
       transformCitationsInChildren(
         children,
         chunks,
         onJumpCitation,
         noteSourceIds,
+        vault,
       );
     return {
       p: ({ children }) => (
@@ -300,7 +237,7 @@ function ChatBubbleImpl({
         </td>
       ),
     };
-  }, [chunks, onJumpCitation, noteSourceIds, wide]);
+  }, [chunks, onJumpCitation, noteSourceIds, wide, vaultExcerpts, onJumpVaultExcerpt]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -595,6 +532,13 @@ function ChatBubbleImpl({
           ) : null}
         </div>
       ) : null}
+      {!isUser && vaultExcerpts && vaultExcerpts.length > 0 ? (
+        <VaultExcerptList
+          passages={vaultExcerpts}
+          className={cn("w-full", bubbleMaxWidth)}
+          {...(onJumpVaultExcerpt ? { onOpen: onJumpVaultExcerpt } : {})}
+        />
+      ) : null}
       {showMeta ? (
         <div className={wide ? "mt-1 text-[11px] tabular-nums text-ink-3" : "font-mono text-[10px] uppercase tracking-[0.08em] text-ink-4"}>
           {message.tokensIn ?? 0}↓ · {message.tokensOut ?? 0}↑{" · "}
@@ -636,6 +580,7 @@ function chatBubbleEqual(
     a.interrupted === b.interrupted &&
     a.webSearchUsed === b.webSearchUsed &&
     a.webCitations === b.webCitations &&
+    a.vaultExcerpts === b.vaultExcerpts &&
     a.toolName === b.toolName &&
     a.toolStatus === b.toolStatus &&
     a.toolArgs === b.toolArgs &&

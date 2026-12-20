@@ -2,10 +2,21 @@
 
 import { useChatSession } from "@/lib/ai/runners/chat-session";
 import { createStreamWriter } from "@/lib/ai/runners/stream-writer";
+import {
+  findVaultExcerpts,
+  hasVaultAnswers,
+  stripVaultCitations,
+  vaultAnswerUnsupported,
+  vaultConsentValid,
+  vaultIndexFor,
+  type WorkspaceChatVault,
+} from "@/lib/ai/obsidian";
+import type { Passage, Scope, VaultConsent } from "@/lib/obsidian/types";
 
 import { useCallback, useMemo, useState } from "react";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { getChatProvider, getEmbedProvider } from "@/lib/ai/providers/registry";
+import { friendlyChatError, parseEventCode } from "@/lib/ai/runners/chat-errors";
 import { getAnthropicOAuthChatProvider } from "@/lib/ai/providers/anthropic-oauth";
 import { DEFAULT_EMBED_MODEL } from "@/lib/ai/providers/embed-openai";
 import { ProviderError, type ProviderId } from "@/lib/ai/providers/types";
@@ -45,6 +56,8 @@ import {
   setMessageWebCitations,
   setThreadContextScopes,
   setThreadSelectedSources,
+  setThreadVaultConsent,
+  setThreadVaultScope,
   setToolStatus,
 } from "@/lib/db/chats";
 import { deleteFlashcard } from "@/lib/db/flashcards";
@@ -52,6 +65,7 @@ import { useToast } from "@/components/ui/Toast";
 import {
   useChunksByWorkspace,
   useMessages,
+  useObsidianVaults,
   useSources,
   useWorkspaceChatThreads,
 } from "@/lib/db/hooks";
@@ -101,87 +115,12 @@ export type UseWorkspaceChatResult = {
   setSelectedSourceIds: (next: string[]) => void;
   webSearchEnabled: boolean;
   setWebSearchEnabled: (b: boolean) => void;
+  vault: WorkspaceChatVault;
   sendMessage: (text: string) => void;
   cancelStream: () => void;
   retry: (messageId: string) => void;
   fork: (messageId: string) => void;
 };
-
-// The proxy + provider wrap upstream errors as `${code}: ${message}` (the
-// legacy StreamEvent error shape has no separate code field). Pull the code
-// back out so the UI can pick a friendly localized message. Mirrors the
-// reader's parseEventCode verbatim.
-function parseEventCode(message: string): { code: string | null; clean: string } {
-  const match = /^([a-z_][a-z0-9_]*):\s*(.+)$/i.exec(message);
-  if (match && match[1] && match[2]) {
-    return { code: match[1], clean: match[2] };
-  }
-  return { code: null, clean: message };
-}
-
-function friendlyChatError(
-  code: string,
-  fallback: string,
-  pick: (tr: string, en: string) => string,
-  context?: {
-    presetLabel?: string;
-    modelId?: string;
-    authKind?: "oauth" | "api-key";
-    fellBackFromOAuth?: boolean;
-    upstreamDetail?: string;
-  },
-): string {
-  const tag = context?.presetLabel
-    ? context.modelId
-      ? ` (${context.presetLabel} · ${context.modelId})`
-      : ` (${context.presetLabel})`
-    : "";
-  const detail =
-    context?.upstreamDetail && context.upstreamDetail.trim().length > 0
-      ? ` — ${context.upstreamDetail.trim()}`
-      : "";
-  switch (code) {
-    case "rate_limited":
-      return pick(
-        `Sağlayıcı oran sınırına ulaştı${tag}${detail}. Birkaç dakika bekle ya da Ayarlar → Models'tan farklı bir model seç.`,
-        `Provider rate limit reached${tag}${detail}. Wait a few minutes or pick a different model in Settings → Models.`,
-      );
-    case "unauthorized":
-      if (context?.authKind === "oauth") {
-        return pick(
-          `Claude Code OAuth token reddedildi${tag}${detail}. Terminalde \`claude setup-token\` ile yenisini üret, sonra Ayarlar → API anahtarlarından güncelle. Eğer Anthropic "direct browser access" engellemesi söylüyorsa Anthropic konsolunda "Direct browser access" izinini aç.`,
-          `Claude Code OAuth token was rejected${tag}${detail}. Generate a new one with \`claude setup-token\` in your terminal, then update Settings → API keys. If Anthropic says "direct browser access" is blocked, enable that toggle in your Anthropic console.`,
-        );
-      }
-      if (context?.fellBackFromOAuth) {
-        return pick(
-          `OAuth tercih ettin ama Claude Code OAuth token yok — yedek olarak API anahtarı denendi, o da reddedildi${tag}${detail}. Ayarlar → API anahtarlarından OAuth token ekle ya da geçerli bir API key gir.`,
-          `OAuth was preferred but no Claude Code OAuth token is set — fell back to the Anthropic API key, which was also rejected${tag}${detail}. Add an OAuth token or a valid API key in Settings → API keys.`,
-        );
-      }
-      return pick(
-        `API anahtarı reddedildi${tag}${detail}. Ayarlar → API anahtarlarından kontrol et.`,
-        `API key was rejected${tag}${detail}. Check Settings → API keys.`,
-      );
-    case "missing_key":
-      return pick(
-        `API anahtarı yok${tag}. Ayarlar → API anahtarlarından ekle.`,
-        `No API key configured${tag}. Add one in Settings → API keys.`,
-      );
-    case "network":
-      return pick(
-        `Ağ hatası${tag}. Bağlantını kontrol edip tekrar dene.`,
-        `Network error${tag}. Check your connection and try again.`,
-      );
-    case "upstream_error":
-      return pick(
-        `Sağlayıcı geçici bir hata döndürdü${tag}. Tekrar dene.`,
-        `Provider returned a transient error${tag}. Try again.`,
-      );
-    default:
-      return fallback;
-  }
-}
 
 // Group a flat list of retrieved chunks back into per-source WorkspaceSource
 // records, preserving the chunks' in-document order (the chunks already arrive
@@ -271,6 +210,9 @@ export function useWorkspaceChat(
     useState<ContextScope[]>(DEFAULT_CONTEXT_SCOPES);
   // Source-scope narrowing for the active thread. Empty ⇒ all sources.
   const [selectedSourceIds, setSelectedSourceIdsState] = useState<string[]>([]);
+  // Vault scope and the consent bound to it, persisted per thread like the chips.
+  const [vaultScope, setVaultScopeState] = useState<Scope | null>(null);
+  const [vaultConsent, setVaultConsentState] = useState<VaultConsent | null>(null);
   // True after the user manually toggles a chip in the current session — gates
   // the thread-sync effect so reselecting a thread re-seeds from persistence
   // but in-session edits aren't clobbered by the live-query echo.
@@ -290,6 +232,8 @@ export function useWorkspaceChat(
     setSelectedSourceIdsState(
       persistedSources && persistedSources.length > 0 ? persistedSources : [],
     );
+    setVaultScopeState(activeThread?.vaultScope ?? null);
+    setVaultConsentState(activeThread?.vaultConsent ?? null);
   }
 
   const setContextScopes = useCallback(
@@ -318,6 +262,48 @@ export function useWorkspaceChat(
     [activeThreadId],
   );
 
+  // Once an answer was grounded in sent excerpts, the scope is fixed: a
+  // narrower scope could otherwise resend out-of-scope text through history.
+  const vaultLocked = hasVaultAnswers(messages);
+  const vaultActive = contextScopes.includes("vault") && vaultScope !== null;
+  const chatBindingNow = usePrefs((s) => s.modelBindings.chat);
+  const chatPresetIdNow = findChatOption(chatBindingNow)?.presetId;
+  const vaultConsentNeeded =
+    (vaultActive || vaultLocked) && !vaultConsentValid(vaultConsent, chatPresetIdNow);
+  const vaultRows = useObsidianVaults(workspaceId);
+
+  const setVaultScope = useCallback(
+    (next: Scope | null) => {
+      if (vaultLocked) return;
+      setVaultScopeState(next);
+      setVaultConsentState(null);
+      if (activeThreadId) void setThreadVaultScope(activeThreadId, next);
+    },
+    [activeThreadId, vaultLocked],
+  );
+
+  const grantVaultConsent = useCallback(() => {
+    const presetId = findChatOption(usePrefs.getState().modelBindings.chat)?.presetId;
+    if (!presetId) return;
+    const consent: VaultConsent = { presetId, at: Date.now() };
+    setVaultConsentState(consent);
+    if (activeThreadId) void setThreadVaultConsent(activeThreadId, consent);
+  }, [activeThreadId]);
+
+  const vault = useMemo<WorkspaceChatVault>(
+    () => ({
+      // A scope whose vault was removed still shows, so it can be turned off.
+      available: vaultRows.length > 0 || vaultScope !== null,
+      scope: vaultScope,
+      setScope: setVaultScope,
+      locked: vaultLocked,
+      consentNeeded: vaultConsentNeeded,
+      historyOnly: vaultConsentNeeded && !vaultActive,
+      grantConsent: grantVaultConsent,
+    }),
+    [vaultRows, vaultScope, setVaultScope, vaultLocked, vaultConsentNeeded, vaultActive, grantVaultConsent],
+  );
+
   // Web-search toggle. Sticky-in-session, seeded from the user's stored
   // default (same pattern as the reader). After the first manual toggle the
   // per-message state owns the value.
@@ -340,6 +326,8 @@ export function useWorkspaceChat(
     setExplicitThreadId(null);
     setContextScopesState(DEFAULT_CONTEXT_SCOPES);
     setSelectedSourceIdsState([]);
+    // The scope stays as a starting point for the new chat; its approval does not.
+    setVaultConsentState(null);
     setSyncedThreadId(undefined);
   }, [session]);
 
@@ -362,8 +350,28 @@ export function useWorkspaceChat(
         // hand back the most recent thread and "New chat" would be a no-op
         // whenever the workspace already had a thread.
         forceNew?: boolean;
+        vault?: { scope: Scope | null; consent: VaultConsent | null };
       },
     ) => session.run(async () => {
+      const history = opts?.historyOverride ?? messages;
+      const vaultScopeForTurn = activeScopes.includes("vault") ? opts?.vault?.scope ?? null : null;
+      // Enforcement point for vault privacy, ahead of every write and provider
+      // call: excerpts, and answers already grounded in them, only go to the
+      // provider the user approved for this chat.
+      if (
+        (vaultScopeForTurn || hasVaultAnswers(history)) &&
+        !vaultConsentValid(opts?.vault?.consent, findChatOption(usePrefs.getState().modelBindings.chat)?.presetId)
+      ) {
+        setChatStatus({
+          kind: "error",
+          code: "vault_consent",
+          message: pick(
+            "Kasa alıntıları için bu sohbette seçili sağlayıcıya onay ver.",
+            "Approve sending vault excerpts to the selected provider in this chat first.",
+          ),
+        });
+        return;
+      }
       if (opts?.deleteMessageIds) {
         await Promise.all(opts.deleteMessageIds.map((id) => deleteMessage(id)));
       }
@@ -493,6 +501,9 @@ export function useWorkspaceChat(
       setSyncedThreadId(thread.id);
       void setThreadContextScopes(thread.id, activeScopes);
       void setThreadSelectedSources(thread.id, sourceSelection);
+      // Scope first: writing it withdraws the old consent, then this turn's applies.
+      await setThreadVaultScope(thread.id, opts?.vault?.scope ?? null);
+      await setThreadVaultConsent(thread.id, opts?.vault?.consent ?? null);
 
       session.bindThread(thread.id);
       if (session.cancelled) return;
@@ -631,11 +642,17 @@ export function useWorkspaceChat(
         contextBlocks = [];
       }
 
+      // Notes are read at send time, so edits and deletions apply to this turn.
+      const vaultExcerpts: Passage[] | undefined = vaultScopeForTurn
+        ? await findVaultExcerpts(workspaceId, vaultScopeForTurn, userMessage, vaultIndexFor(session))
+        : undefined;
+
       const system = buildWorkspaceChatSystem({
         sources: promptSources,
         contextBlocks,
         locale,
         aiResponseLocale,
+        vaultExcerpts,
       });
 
       // Workspace tool: add_flashcard. Explanation is handled directly. The
@@ -657,7 +674,7 @@ export function useWorkspaceChat(
       }
 
       const apiMessages: AnthropicMessage[] = [
-        ...(opts?.historyOverride ?? messages)
+        ...history
           .filter(
             (m) =>
               (m.role === "user" || m.role === "assistant") &&
@@ -666,7 +683,8 @@ export function useWorkspaceChat(
           )
           .map((m) => ({
             role: m.role as "user" | "assistant",
-            content: m.content,
+            // Excerpt numbers belong to their own turn; this turn's list differs.
+            content: m.role === "assistant" ? stripVaultCitations(m.content) : m.content,
           })),
         { role: "user", content: userMessage },
       ];
@@ -677,24 +695,30 @@ export function useWorkspaceChat(
       // notice to it once the turn settles cleanly (see below).
       let lastAssistantId: string | undefined;
       let lastAssistantBuffer = "";
+      let turnText = "";
 
       const isOAuth = chatPresetId === "anthropic" && authKind === "oauth";
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (session.cancelled) { interrupted = true; break; }
-        const initialAssistantContent =
-          round === 0 && retrievalEmpty
-            ? pick(
-                "Kaynaklarında soruyla doğrudan eşleşen bir pasaj bulamadım — genel bilgiyle yanıtlıyorum.\n\n",
-                "I couldn't find a passage in your sources that matches this — answering from general knowledge instead.\n\n",
-              )
-            : "";
+        const initialAssistantContent = round > 0 ? "" : [
+          ...(vaultExcerpts?.length === 0 ? [pick(
+            "Seçili kasa kapsamında bu soruyla eşleşen bir not bulunamadı; kasandan hiçbir şey gönderilmedi.\n\n",
+            "No note in the selected vault scope matched this question; nothing from your vault was sent.\n\n",
+          )] : []),
+          ...(retrievalEmpty ? [pick(
+            "Kaynaklarında soruyla doğrudan eşleşen bir pasaj bulamadım — genel bilgiyle yanıtlıyorum.\n\n",
+            "I couldn't find a passage in your sources that matches this — answering from general knowledge instead.\n\n",
+          )] : []),
+        ].join("");
         const assistant = await addMessage({
           threadId: thread.id,
           workspaceId,
           role: "assistant",
           content: initialAssistantContent,
           model: chatModelId,
+          // Every answer of the turn may cite the same numbered excerpts.
+          ...(vaultExcerpts ? { vaultExcerpts } : {}),
         });
 
         setChatStatus({ kind: "streaming", messageId: assistant.id });
@@ -800,6 +824,7 @@ export function useWorkspaceChat(
         await writer.finish();
         interrupted ||= session.cancelled;
         lastAssistantBuffer = buffer;
+        turnText += buffer;
         await patchMessageUsage(assistant.id, {
           tokensIn: tokensIn || undefined,
           tokensOut: tokensOut || undefined,
@@ -970,22 +995,29 @@ export function useWorkspaceChat(
       // skips chunks whose embedding dim doesn't match the query's (sources
       // indexed under a different embedder) — when that happened on a clean
       // turn, append a one-line italic note to the answer so the user knows
-      // some material was excluded. Appended to the settled buffer (we run
+      // some material was excluded. Likewise when excerpts were sent but the
+      // answer cites none of them. Appended to the settled buffer (we run
       // after the final flush) so it never races the streaming writer.
-      if (
-        !streamError &&
-        !interrupted &&
-        skippedCount > 0 &&
-        lastAssistantId !== undefined
-      ) {
-        const notice = pick(
-          "Bazı kaynaklar farklı bir embedding modeliyle indexlenmiş ve bu yanıt için atlandı.",
-          "Some sources were indexed with a different embedding model and were skipped for this answer.",
-        );
-        await setMessageContent(
-          lastAssistantId,
-          `${lastAssistantBuffer}\n\n_${notice}_`,
-        );
+      if (!streamError && !interrupted && lastAssistantId !== undefined) {
+        const notices: string[] = [];
+        if (skippedCount > 0) {
+          notices.push(pick(
+            "Bazı kaynaklar farklı bir embedding modeliyle indexlenmiş ve bu yanıt için atlandı.",
+            "Some sources were indexed with a different embedding model and were skipped for this answer.",
+          ));
+        }
+        if (vaultExcerpts && vaultAnswerUnsupported(turnText, vaultExcerpts.length)) {
+          notices.push(pick(
+            "Bu yanıt notlarındaki alıntılara dayanmıyor.",
+            "This answer is not supported by your notes.",
+          ));
+        }
+        if (notices.length > 0) {
+          await setMessageContent(
+            lastAssistantId,
+            lastAssistantBuffer + notices.map((notice) => `\n\n_${notice}_`).join(""),
+          );
+        }
       }
 
       if (streamError) {
@@ -1047,6 +1079,7 @@ export function useWorkspaceChat(
         // runChat clears the sentinel once the thread exists so follow-up
         // turns in that fresh thread reuse it.
         ...(forceNewThread ? { forceNew: true } : {}),
+        vault: { scope: vaultScope, consent: vaultConsent },
       });
     },
     [
@@ -1056,6 +1089,8 @@ export function useWorkspaceChat(
       forceNewThread,
       runChat,
       selectedSourceIds,
+      vaultConsent,
+      vaultScope,
       webSearchEnabled,
     ],
   );
@@ -1095,6 +1130,7 @@ export function useWorkspaceChat(
           webSearchEnabled,
           historyOverride,
           deleteMessageIds: toDelete.map((m) => m.id),
+          vault: { scope: vaultScope, consent: vaultConsent },
         });
       })();
     },
@@ -1105,6 +1141,8 @@ export function useWorkspaceChat(
       messages,
       runChat,
       selectedSourceIds,
+      vaultConsent,
+      vaultScope,
       webSearchEnabled,
     ],
   );
@@ -1148,6 +1186,7 @@ export function useWorkspaceChat(
     setSelectedSourceIds,
     webSearchEnabled,
     setWebSearchEnabled,
+    vault,
     sendMessage,
     cancelStream,
     retry,

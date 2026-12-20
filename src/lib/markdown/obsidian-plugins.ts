@@ -20,7 +20,7 @@ const TASK_RE = /^\[( |x|X)\]\s+/;
 const CALLOUT_RE = /^\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*([^\n]*)(?:\n|$)/;
 const FOOTNOTE_DEF_RE = /^\[\^([^\]\s]+)\]:\s*/;
 const FOOTNOTE_REF_RE = /^\[\^([^\]\s]+)\]/;
-const WIKILINK_RE = /^(!?)\[\[([^\[\]|#]+)(?:#([^\[\]|]+))?(?:\|([^\[\]]+))?\]\]/;
+const WIKILINK_RE = /^(!?)\[\[([^\[\]|#]*)(?:#([^\[\]|]+))?(?:\|([^\[\]]+))?\]\]/;
 
 export function obsidianPlugin(md: MarkdownIt): void {
   const esc = md.utils.escapeHtml;
@@ -196,7 +196,7 @@ export function obsidianPlugin(md: MarkdownIt): void {
       const token = state.push(isBang ? "wikilink_embed" : "wikilink", "", 0);
       token.attrSet("target", (m[2] ?? "").trim());
       if (m[3]) token.attrSet("heading", m[3].trim());
-      token.content = (m[4] ?? m[2] ?? "").trim();
+      token.content = (m[4] ?? (m[2] || m[3]) ?? "").trim();
     }
     state.pos += m[0].length;
     return true;
@@ -213,7 +213,8 @@ export function obsidianPlugin(md: MarkdownIt): void {
   md.renderer.rules.wikilink_embed = (tokens: Token[], idx: number) => {
     const t = tokens[idx];
     const target = esc(t?.attrGet("target") ?? "");
-    return `<span class="wikilink-embed" data-wikilink="${target}">${esc(
+    const heading = t?.attrGet("heading");
+    return `<span class="wikilink-embed" data-wikilink="${target}"${heading ? ` data-wikilink-heading="${esc(heading)}"` : ""}>${esc(
       t?.content ?? "",
     )}</span>`;
   };

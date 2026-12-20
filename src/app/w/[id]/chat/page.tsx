@@ -81,6 +81,7 @@ export default function WorkspaceChatPage() {
           setSelectedSourceIds={chat.setSelectedSourceIds}
           webSearchEnabled={chat.webSearchEnabled}
           setWebSearchEnabled={chat.setWebSearchEnabled}
+          vault={chat.vault}
           sendMessage={chat.sendMessage}
           cancelStream={chat.cancelStream}
           retry={chat.retry}

@@ -22,6 +22,7 @@ type Props = {
   /** Folder segments above the note, root first. */
   folders: string[];
   title: string;
+  readOnly?: boolean;
   mode: NoteViewMode;
   onModeChange: (mode: NoteViewMode) => void;
   leftOpen: boolean;
@@ -80,6 +81,7 @@ export function NoteHeader({
   folders,
   title,
   mode,
+  readOnly,
   onModeChange,
   leftOpen,
   rightOpen,
@@ -116,7 +118,7 @@ export function NoteHeader({
         aria-label={t("view_mode")}
         className="flex items-center rounded-[8px] border border-rule bg-paper-2 p-0.5"
       >
-        {MODES.map(({ mode: m, icon: Icon }) => (
+        {MODES.filter((m) => !readOnly || m.mode === "reading").map(({ mode: m, icon: Icon }) => (
           <button
             key={m}
             type="button"

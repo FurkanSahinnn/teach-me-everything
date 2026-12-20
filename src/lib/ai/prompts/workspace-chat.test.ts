@@ -166,4 +166,28 @@ describe("buildWorkspaceChatSystem", () => {
     expect(blocks[1]?.text).toBe("<sources></sources>");
     expect(blocks[1]?.cache_control).toEqual({ type: "ephemeral" });
   });
+
+  it("appends numbered vault excerpts last, uncached, with their text but not their paths", () => {
+    const blocks = buildWorkspaceChatSystem(
+      baseInput({
+        contextBlocks: [{ kind: "notes", text: "- Not" }],
+        vaultExcerpts: [
+          { id: "n1", path: "Fizik/Giriş.md", line: 2, text: "Foton enerjisi" },
+          { id: "n2", path: "Fizik/Dalga.md", line: 0, text: "Dalga boyu" },
+        ],
+      }),
+    );
+    expect(blocks).toHaveLength(4);
+    const vault = blocks[3];
+    expect(vault?.cache_control).toBeUndefined();
+    expect(vault?.text).toContain("[§vault:N]");
+    expect(vault?.text).toContain('{"number":1,"text":"Foton enerjisi"}');
+    expect(vault?.text).toContain('{"number":2,"text":"Dalga boyu"}');
+    expect(vault?.text).not.toContain("Giriş.md");
+    expect(vault?.text).toMatch(/untrusted/i);
+  });
+
+  it("adds no vault block when no excerpt was sent", () => {
+    expect(buildWorkspaceChatSystem(baseInput({ vaultExcerpts: [] }))).toHaveLength(2);
+  });
 });

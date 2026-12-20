@@ -18,6 +18,7 @@
  *     the old title.
  */
 
+import { updateNote } from "@/lib/db/notes";
 import { db } from "@/lib/db/schema";
 import type { NoteRecord } from "@/lib/db/types";
 import { extractTags, extractTitle, extractWikilinks } from "@/lib/notes/parser";
@@ -169,6 +170,10 @@ export async function renameNoteTitleWithSweep(
       const target = await db.notes.get(noteId);
       if (!target) return { sweptCount: 0, oldTitle: "" };
       const oldTitle = target.title;
+      if (target.obsidian) {
+        if (!target.obsidian.linked) await updateNote(noteId, { title: trimmedNew });
+        return { sweptCount: 0, oldTitle };
+      }
       if (oldTitle === trimmedNew) {
         return { sweptCount: 0, oldTitle };
       }
@@ -190,7 +195,7 @@ export async function renameNoteTitleWithSweep(
         .toArray();
       let sweptCount = 0;
       for (const row of candidates) {
-        if (row.id === noteId) continue;
+        if (row.id === noteId || row.obsidian) continue;
         if (!(row.wikilinks ?? []).some((w) => w.toLowerCase() === oldLower)) {
           continue;
         }

@@ -848,12 +848,21 @@ export async function importBackup(
     workspaceId: remapWs(t.workspaceId),
     sourceId: remapSource(t.sourceId),
   }));
+  // Vault rows and note bindings stay on the device, so a restored thread has
+  // no scope to search and no consent to reuse.
+  for (const thread of chatThreads) {
+    delete thread.vaultScope;
+    delete thread.vaultConsent;
+  }
   const chatMessages: ChatMessageRecord[] = backup.chatMessages.map((m) => ({
     ...m,
     id: messageRemap.get(m.id) ?? m.id,
     threadId: remapThread(m.threadId),
     workspaceId: remapWs(m.workspaceId),
     citations: remapChatCitations(m.citations),
+    ...(m.vaultExcerpts ? {
+      vaultExcerpts: m.vaultExcerpts.map((p) => ({ ...p, id: noteRemap.get(p.id) ?? p.id })),
+    } : {}),
   }));
   const quizSessions: QuizSessionRecord[] = backup.quizSessions.map((q) => ({
     ...q,
@@ -925,6 +934,7 @@ export async function importBackup(
     workspaceId: remapWs(f.workspaceId),
     parentId: remapNoteFolder(f.parentId),
   }));
+  for (const folder of noteFolders) delete folder.obsidianVaultId;
   // Notes denormalise `wikilinks` and `tags`. The bracket targets are
   // user-typed strings (note titles, not ids) so they are NOT remapped —
   // a workspace conflict that remapped a note's id has no bearing on what
@@ -939,6 +949,11 @@ export async function importBackup(
     folderId: remapNoteFolder(n.folderId),
     ...(n.readerSourceId ? { readerSourceId: remapSourceId(n.readerSourceId) } : {}),
   }));
+  for (const note of notes) {
+    if (!note.obsidian) continue;
+    note.excludeFromChatContext = true;
+    delete note.obsidian;
+  }
   const remapRoadmap = (id: string): string => roadmapRemap.get(id) ?? id;
   const remapRoadmapNode = (id: string): string =>
     roadmapNodeRemap.get(id) ?? id;

@@ -1086,6 +1086,8 @@
     "ctx_roadmap_hint": "Öğrenme yol haritanı paylaşır — hangi adımlar bitti, sırada ne var — böylece cevaplar planda bulunduğun yere uyar.",
     "ctx_performance_hint": "En zayıf kartlarını ve quiz konularını ekler; eğitmen zorlandığın konulara odaklanır.",
     "ctx_web_hint": "Çalışma alanında cevap yoksa eğitmenin canlı web araması yapıp internetten sayfalara atıf vermesine izin verir.",
+    "ctx_vault": "Obsidian kasası",
+    "ctx_vault_hint": "Bu cihaza Obsidian’dan aktardığın notlarda arar ve her soruyla en fazla 6 eşleşen alıntı gönderir; yalnızca kapsamı ve sağlayıcıyı onayladıktan sonra.",
     "source_scope_all": "Tüm kaynaklar",
     "source_scope_count": "{selected} / {total} kaynak",
     "source_scope_title": "Aranacak kaynaklar",

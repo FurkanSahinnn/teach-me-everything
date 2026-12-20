@@ -35,7 +35,8 @@ function excerpt(note: NoteRecord): string {
 export async function buildNotesContext(
   workspaceId: string,
 ): Promise<ContextBlock | null> {
-  const notes = await listNotesByWorkspace(workspaceId);
+  // Imported vaults have their own explicit, scoped chat consent.
+  const notes = (await listNotesByWorkspace(workspaceId)).filter((note) => !note.obsidian && !note.excludeFromChatContext);
   if (notes.length === 0) return null;
 
   const lines: string[] = [
