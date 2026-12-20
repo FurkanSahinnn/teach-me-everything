@@ -3,6 +3,7 @@ import {
   buildNoteTree,
   DND_MIME_FOLDER,
   DND_MIME_NOTE,
+  folderSubtree,
   isDropForbidden,
   isTreeEmpty,
   normalizeSearch,
@@ -47,6 +48,24 @@ function note(
     updatedAt: 0,
   };
 }
+
+describe("folderSubtree", () => {
+  const folders = [
+    folder("kasa", null, "Kasa"),
+    folder("fizik", "kasa", "Fizik"),
+    folder("optik", "fizik", "Optik"),
+    folder("kimya", "kasa", "Kimya"),
+    folder("fizik2", null, "Fizik2"),
+  ];
+
+  it("returns the folder and every nested folder, never a sibling", () => {
+    expect([...folderSubtree("fizik", folders)].sort()).toEqual(["fizik", "optik"]);
+  });
+
+  it("returns only the folder itself when it has no children", () => {
+    expect([...folderSubtree("kimya", folders)]).toEqual(["kimya"]);
+  });
+});
 
 describe("normalizeSearch", () => {
   it("lowercases and trims", () => {

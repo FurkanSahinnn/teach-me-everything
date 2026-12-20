@@ -209,6 +209,34 @@ export function isTreeEmpty(bucket: RootBucket): boolean {
   return bucket.folders.length === 0 && bucket.notes.length === 0;
 }
 
+/** The folder's id plus every folder nested under it, at any depth. */
+export function folderSubtree(
+  folderId: string,
+  folders: ReadonlyArray<{ id: string; parentId: string | null }>,
+): Set<string> {
+  const childrenByParent = new Map<string, string[]>();
+  for (const f of folders) {
+    if (f.parentId === null) continue;
+    const bucket = childrenByParent.get(f.parentId);
+    if (bucket) bucket.push(f.id);
+    else childrenByParent.set(f.parentId, [f.id]);
+  }
+  const allFolders = new Set<string>([folderId]);
+  const queue = [folderId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const kids = childrenByParent.get(cur);
+    if (!kids) continue;
+    for (const k of kids) {
+      if (!allFolders.has(k)) {
+        allFolders.add(k);
+        queue.push(k);
+      }
+    }
+  }
+  return allFolders;
+}
+
 // ---------------------------------------------------------------------------
 // DnD payload helpers
 //

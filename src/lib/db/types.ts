@@ -202,15 +202,22 @@ export type FlashcardRecord = {
   // "Karta çevir" action on a chat message; `"batch"` came from
   // GenerateBatchModal over a chunk selection; `"manual"` rows leave this
   // field undefined (Schema v10 type-only — no index, no migration body).
+  // `"notes"` came from a notes folder (FolderStudyModal); `notes` records
+  // which notes were sent and to which provider.
   generatedFrom?:
     | {
-        kind: "chat" | "batch";
+        kind: "chat" | "batch" | "notes";
         chunkIds?: string[];
         threadId?: string;
         model?: string;
+        notes?: import("@/lib/folder-study/types").NotesOrigin;
         generatedAt: number;
       }
     | undefined;
+
+  // Notes-generated cards: the passages the card is based on, exactly as
+  // sent. Kept when the note changes or disappears. Optional + non-indexed.
+  notePassages?: import("@/lib/obsidian/types").Passage[] | undefined;
 
   // Content-language provenance (Phase: content language). `"both"` means the
   // card carries parallel `*En` fields and the cards view should offer the

@@ -1,4 +1,5 @@
 import type { NoteRecord } from "@/lib/db/types";
+import { frontmatterLineCount } from "./markdown";
 import type { Passage, Scope } from "./types";
 
 export type { Passage, Scope } from "./types";
@@ -15,15 +16,24 @@ function words(text: string) {
 
 const stop = new Set("ne nasıl nedir neden mı mi olan ile ve bir için hangi hakkında bana bu the for what how why does did is to of in an and are this that".split(" "));
 
-function split(n: NoteRecord): Passage[] {
+export type PassageOptions = {
+  /** Leave out the YAML properties block; the remaining lines keep their numbers. */
+  skipFrontmatter?: boolean;
+};
+
+/** Splits a note into ~1000-character passages with their 0-based starting line. */
+export function notePassages(n: NoteRecord, { skipFrontmatter = false }: PassageOptions = {}): Passage[] {
   const out: Passage[] = [];
+  const path = n.obsidian?.path ?? n.path;
+  const skip = skipFrontmatter ? frontmatterLineCount(n.content) : 0;
   let text = "";
   let line = 0;
   function flush() {
-    if (text.trim()) out.push({ id: n.id, path: n.obsidian!.path, line, text: text.trim() });
+    if (text.trim()) out.push({ id: n.id, path, line, text: text.trim() });
     text = "";
   }
   for (const [i, raw] of n.content.split(/\r?\n/).entries()) {
+    if (i < skip) continue;
     if (!raw.trim() || text.length + raw.length > 1000 || /^#\s/.test(raw)) flush();
     for (let j = 0; j < raw.length; j += 1000) {
       if (!text) line = i;
@@ -45,7 +55,7 @@ export class LocalIndex {
     const hits: { p: Passage; score: number }[] = [];
     for (const n of notes) {
       if (!inScope(n, scope)) continue;
-      for (const p of split(n)) {
+      for (const p of notePassages(n)) {
         const terms = this.terms.get(p.text) ?? words(p.text);
         next.set(p.text, terms);
         let score = 0;

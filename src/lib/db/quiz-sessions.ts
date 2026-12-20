@@ -1,6 +1,7 @@
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
 import type { ContentLangMode } from "@/lib/ai/content-language";
+import type { NotesOrigin } from "@/lib/folder-study/types";
 import { answerForIndex, applyOpenEval, computeScore, nextItem, submitAnswer } from "@/lib/quiz/session";
 import type {
   QuizItem,
@@ -13,6 +14,7 @@ export type CreateQuizSessionInput = {
   items: QuizItem[];
   model?: string;
   langMode?: ContentLangMode;
+  notesOrigin?: NotesOrigin;
 };
 
 export async function createQuizSession(
@@ -28,6 +30,7 @@ export async function createQuizSession(
     startedAt: now,
     ...(input.model ? { model: input.model } : {}),
     ...(input.langMode ? { langMode: input.langMode } : {}),
+    ...(input.notesOrigin ? { notesOrigin: input.notesOrigin } : {}),
   };
   await db.quizSessions.add(record);
   return record;

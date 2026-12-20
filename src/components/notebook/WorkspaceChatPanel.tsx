@@ -27,7 +27,7 @@ import {
 import { ChatBubble as ChatBubbleStandalone } from "@/components/notebook/ChatBubble";
 import { ContextBar } from "@/components/notebook/ContextBar";
 import { VaultConsentBanner, VaultScopePicker } from "@/components/obsidian/VaultChatScope";
-import { useOpenVaultExcerpt } from "@/components/obsidian/VaultExcerptList";
+import { useOpenPassage } from "@/components/obsidian/useOpenPassage";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
 import { useLocalePick } from "@/i18n/IntlProvider";
@@ -152,7 +152,7 @@ export function WorkspaceChatPanel({
     [router, workspaceId],
   );
 
-  const handleJumpVaultExcerpt = useOpenVaultExcerpt(workspaceId);
+  const handleJumpVaultExcerpt = useOpenPassage(workspaceId);
 
   // Toggle a single non-web scope on the thread. Membership add/remove keeps
   // the runner's `setContextScopes` as the single source of truth; we never

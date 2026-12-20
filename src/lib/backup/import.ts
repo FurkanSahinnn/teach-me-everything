@@ -17,6 +17,8 @@ import type {
   ConceptRecord,
 } from "@/lib/concepts/types";
 import type { QuizItem, QuizSessionRecord } from "@/lib/quiz/types";
+import type { NotesOrigin } from "@/lib/folder-study/types";
+import type { Passage } from "@/lib/obsidian/types";
 import type {
   CurriculumItemRecord,
   CurriculumRecord,
@@ -750,9 +752,22 @@ export async function importBackup(
     return next;
   };
 
+  // Material made from notes points at notes and a folder by id.
+  const remapPassage = (passage: Passage): Passage => ({
+    ...passage,
+    id: noteRemap.get(passage.id) ?? passage.id,
+  });
+  const remapNotesOrigin = (origin: NotesOrigin): NotesOrigin => ({
+    ...origin,
+    folderId: noteFolderRemap.get(origin.folderId) ?? origin.folderId,
+    noteIds: origin.noteIds.map((id) => noteRemap.get(id) ?? id),
+  });
+
   const remapQuizItem = (item: QuizItem): QuizItem => {
-    if (item.sourceChunkId === undefined) return item;
-    return { ...item, sourceChunkId: remapChunkId(item.sourceChunkId) };
+    const next: QuizItem = { ...item };
+    if (item.sourceChunkId !== undefined) next.sourceChunkId = remapChunkId(item.sourceChunkId);
+    if (item.notePassage) next.notePassage = remapPassage(item.notePassage);
+    return next;
   };
   const remapFlashcardCitations = (
     citations: FlashcardRecord["citations"],
@@ -788,6 +803,7 @@ export async function importBackup(
             ),
           }
         : {}),
+      ...(generatedFrom.notes ? { notes: remapNotesOrigin(generatedFrom.notes) } : {}),
     };
   };
 
@@ -830,6 +846,7 @@ export async function importBackup(
       chunkId: remapChunk(f.chunkId),
       citations: remapFlashcardCitations(f.citations),
       generatedFrom: remapGeneratedFrom(f.generatedFrom),
+      ...(f.notePassages ? { notePassages: f.notePassages.map(remapPassage) } : {}),
     };
     if (f.deckId !== undefined) {
       next.deckId = remapDeck(f.deckId);
@@ -870,6 +887,7 @@ export async function importBackup(
     workspaceId: remapWs(q.workspaceId),
     sourceId: remapSource(q.sourceId),
     items: q.items.map(remapQuizItem),
+    ...(q.notesOrigin ? { notesOrigin: remapNotesOrigin(q.notesOrigin) } : {}),
   }));
   const concepts: ConceptRecord[] = backup.concepts.map((c) => ({
     ...c,

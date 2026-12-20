@@ -115,6 +115,73 @@ for (const locale of ["tr","en"]) {
   });
 }
 
+test("study cards from one vault folder send only that folder and link back to the note line", async ({ page }, info) => {
+  test.setTimeout(100000);
+  page.setDefaultTimeout(12000);
+  const root = info.outputPath("Kasa");
+  await mkdir(join(root, "Fizik"), { recursive: true });
+  await mkdir(join(root, "Kimya"), { recursive: true });
+  await writeFile(join(root, "Fizik", "Giriş.md"), "---\ngizli: PROPS_PRIVATE\n---\n# Özet\n\nFoton enerjisi frekans ile artar.");
+  await writeFile(join(root, "Kimya", "Giriş.md"), "Foton CHEMISTRY_PRIVATE");
+  const outside: string[] = [];
+  await page.route("**/*", (route) => {
+    const u = new URL(route.request().url());
+    if (["localhost", "127.0.0.1"].includes(u.hostname) || u.protocol === "blob:") return route.continue();
+    outside.push(u.host);
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("tme:prefs", JSON.stringify({ state:{locale:"tr"},version:26 }));
+  });
+  const {workspaceId} = await seedUnlockedVault(page);
+  await page.goto("/w/" + workspaceId + "/notes");
+  const button = (name: RegExp) => page.getByRole("button", {name});
+  await button(/Obsidian’dan içe aktar|Import from Obsidian/).click();
+  await page.locator("input[webkitdirectory]").setInputFiles(root);
+  await page.locator("#obsidian-target").selectOption(workspaceId);
+  await button(/^(İçe aktar|Import)$/).click();
+  await button(/Notları aç|Open notes/).click();
+
+  // The model cites passage #2: the Fizik paragraph on line 6 (index 5).
+  const chatBodies: string[] = [];
+  await page.route("**/api/ai/chat", async (route) => {
+    chatBodies.push(route.request().postData() ?? "");
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" },
+      body: anthropicStream(JSON.stringify({ cards: [{ question: "Foton enerjisi neye bağlı?", answer: "Frekansa", sourceChunkId: "#2" }] })),
+    });
+  });
+  const tree = page.getByTestId("note-tree");
+  const fizik = tree.getByText("Fizik", { exact: true });
+  if (!(await fizik.isVisible())) await tree.getByText("Kasa", { exact: true }).click();
+  await fizik.click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Bu klasörden çalış|Study from this folder/ }).click();
+  const review = page.getByRole("region", { name: /Gönderilecekler|What will be sent/ });
+  await expect(review).toContainText("Fizik/Giriş.md");
+  await expect(review).not.toContainText("Kimya");
+  await expect(review).toContainText(/YAML/);
+  expect(chatBodies).toEqual([]);
+  await page.screenshot({ path: info.outputPath("folder-study-review.png") });
+  await button(/Onayla ve gönder|Approve and send/).click();
+  await expect(button(/Notta aç: Fizik\/Giriş\.md, satır 6|Open in note: Fizik\/Giriş\.md, line 6/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("folder-study.png") });
+  await button(/Seçili 1 kartı kaydet|Save 1 card/).click();
+  expect(chatBodies).toHaveLength(1);
+  expect(chatBodies[0]).toContain("Foton enerjisi frekans ile artar.");
+  expect(chatBodies[0]).not.toContain("CHEMISTRY_PRIVATE");
+  expect(chatBodies[0]).not.toContain("PROPS_PRIVATE");
+
+  // The saved card, read back on a fresh page load, opens its note at the cited line.
+  await page.goto("/w/" + workspaceId + "/cards");
+  await button(/Tekrarı başlat: Fizik|Start review: Fizik/).click();
+  await button(/Cevabı göster|Show answer/).click();
+  await button(/Notta aç: Fizik\/Giriş\.md, satır 6|Open in note: Fizik\/Giriş\.md, line 6/).click();
+  await expect(page).toHaveURL(/\/notes\?id=.+&line=5$/);
+  await expect(page.getByTestId("note-reading-view").locator("[data-vault-line='5']")).toHaveClass(/ring-accent/);
+  expect(outside).toEqual([]);
+});
+
 test("connected vault uses read-only Tauri calls and refreshes the same note", async ({ page }) => {
   test.setTimeout(60000);
   page.setDefaultTimeout(12000);

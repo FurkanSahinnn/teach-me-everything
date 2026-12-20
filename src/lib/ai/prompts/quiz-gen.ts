@@ -20,6 +20,9 @@ export type QuizGenInput = {
   // but technical terms are kept in their original English form. Only meaningful
   // with a Turkish locale (the extra rule is spliced into the TR rule list).
   keepEnglishTerms?: boolean | undefined;
+  /** Every item must name the chunk it is based on (`sourceChunkId`), so the
+   *  caller can link the question back to that passage. */
+  requireCitations?: boolean | undefined;
 };
 
 export type QuizGenResult = {
@@ -49,10 +52,19 @@ function modeTaskEn(count: number, mode: QuizMode): string {
   return `Task: Produce exactly ${count} quiz items, roughly half MCQ and half open-ended (use the \`kind\` field).`;
 }
 
+const CITE_OPTIONAL_TR = "- `sourceSection` mümkünse chunk başlığıyla doldur; chunk numarası `sourceChunkId` (örn. '#3').";
+const CITE_REQUIRED_TR =
+  "- Her soruda `sourceChunkId` zorunlu: sorunun dayandığı chunk numarasını yaz (örn. '#3'). `sourceSection` alanını chunk başlığıyla doldur.";
+const CITE_OPTIONAL_EN =
+  "- Fill `sourceSection` with the chunk heading when possible; you may add a chunk id like '#3' in `sourceChunkId`.";
+const CITE_REQUIRED_EN =
+  "- `sourceChunkId` is required on every item: write the number of the chunk the question is based on (e.g. '#3'). Fill `sourceSection` with the chunk heading.";
+
 const RULES_TR = (
   count: number,
   mode: QuizMode,
   keepEnglishTerms: boolean,
+  requireCitations: boolean,
 ): string =>
   [
     "Rol: <source> kaynağındaki içerikten kullanıcıyı sınamak için quiz üreten bir öğretim asistanısın.",
@@ -79,12 +91,12 @@ const RULES_TR = (
           "- MCQ `explanation` opsiyonel ama önerilir — neden doğru olduğunu 1 cümleyle açıkla.",
         ]
       : []),
-    "- `sourceSection` mümkünse chunk başlığıyla doldur; chunk numarası `sourceChunkId` (örn. '#3').",
+    requireCitations ? CITE_REQUIRED_TR : CITE_OPTIONAL_TR,
     "",
     "Çıkış formatı: SADECE aşağıdaki şemada geçerli JSON döndür. Markdown kod fence'i kullanma, ek açıklama ekleme.",
   ].join("\n");
 
-const RULES_EN = (count: number, mode: QuizMode): string =>
+const RULES_EN = (count: number, mode: QuizMode, requireCitations: boolean): string =>
   [
     "Role: You are a tutoring assistant that produces quiz items to test the user on the <source> content.",
     modeTaskEn(count, mode),
@@ -109,16 +121,17 @@ const RULES_EN = (count: number, mode: QuizMode): string =>
           "- MCQ `explanation` optional but recommended — one sentence on why the answer is correct.",
         ]
       : []),
-    "- Fill `sourceSection` with the chunk heading when possible; you may add a chunk id like '#3' in `sourceChunkId`.",
+    requireCitations ? CITE_REQUIRED_EN : CITE_OPTIONAL_EN,
     "",
     "Output format: Return ONLY valid JSON in the schema below. No markdown fences, no commentary.",
   ].join("\n");
 
-function schemaBlock(locale: "tr" | "en", mode: QuizMode): string {
+function schemaBlock(locale: "tr" | "en", mode: QuizMode, requireCitations: boolean): string {
   const tr = locale === "tr";
   const header = tr ? "Şema:" : "Schema:";
   const opt = tr ? "opsiyonel" : "optional";
   const req = tr ? "zorunlu" : "required";
+  const cite = requireCitations ? req : opt;
   const exact4 = tr ? "tam 4" : "exactly 4";
   const lines: string[] = [header, "{", '  "items": ['];
   if (mode !== "open") {
@@ -130,7 +143,7 @@ function schemaBlock(locale: "tr" | "en", mode: QuizMode): string {
       '      "correctIndex": 0,                                       // 0..3',
       `      "explanation": "string",                                  // ${opt}`,
       `      "sourceSection": "string",                                // ${opt}`,
-      `      "sourceChunkId": "string"                                 // ${opt}`,
+      `      "sourceChunkId": "string"                                 // ${cite}`,
       mode === "mixed" ? "    }," : "    }",
     );
   }
@@ -141,7 +154,7 @@ function schemaBlock(locale: "tr" | "en", mode: QuizMode): string {
       `      "q": "string (${req})",`,
       `      "rubric": "string (${req})",`,
       `      "sourceSection": "string",                                // ${opt}`,
-      `      "sourceChunkId": "string"                                 // ${opt}`,
+      `      "sourceChunkId": "string"                                 // ${cite}`,
       "    }",
     );
   }
@@ -152,11 +165,12 @@ function schemaBlock(locale: "tr" | "en", mode: QuizMode): string {
 export function buildQuizGenSystem(input: QuizGenInput): SystemBlock[] {
   const count = clampQuizCount(input.count);
   const mode: QuizMode = input.mode ?? "mcq";
+  const requireCitations = input.requireCitations ?? false;
   const rules =
     input.locale === "tr"
-      ? RULES_TR(count, mode, input.keepEnglishTerms ?? false)
-      : RULES_EN(count, mode);
-  const schema = schemaBlock(input.locale, mode);
+      ? RULES_TR(count, mode, input.keepEnglishTerms ?? false, requireCitations)
+      : RULES_EN(count, mode, requireCitations);
+  const schema = schemaBlock(input.locale, mode, requireCitations);
 
   const title = input.source.titleEn ?? input.source.title;
   const authorAttr = input.source.author ? ` author=${JSON.stringify(input.source.author)}` : "";

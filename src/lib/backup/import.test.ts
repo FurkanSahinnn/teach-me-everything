@@ -3,6 +3,7 @@ import { db } from "@/lib/db/schema";
 import { createWorkspace } from "@/lib/db/workspaces";
 import { createSource } from "@/lib/db/sources";
 import { createNote } from "@/lib/db/notes";
+import { createNoteFolder } from "@/lib/db/note-folders";
 import { bulkAddChunks } from "@/lib/db/chunks";
 import { createDeck, createFlashcard } from "@/lib/db/flashcards";
 import { createConcept, createEdge } from "@/lib/db/concepts";
@@ -432,6 +433,36 @@ describe("backup/import round-trip", () => {
     expect(copiedThread.vaultScope).toBeUndefined();
     expect(copiedThread.vaultConsent).toBeUndefined();
     expect(await db.chatThreads.get("thread-vault")).toMatchObject({ vaultConsent: { presetId: "openai", at: 1 } });
+  });
+
+  it("keeps cards and quizzes made from notes linked to the copied notes and folder", async () => {
+    const workspace = await createWorkspace({ name: "Notes", color: "terracotta", initials: "N" });
+    const folder = await createNoteFolder({ workspaceId: workspace.id, name: "Fizik" });
+    const note = await createNote({ workspaceId: workspace.id, folderId: folder.id, content: "Foton enerjisi" });
+    const passage = { id: note.id, path: "Fizik/Giriş.md", line: 0, text: "Foton enerjisi" };
+    const notes = { folderId: folder.id, folderPath: "Fizik", noteIds: [note.id], presetId: "anthropic" };
+    const card = await createFlashcard({
+      workspaceId: workspace.id, question: "Foton?", answer: "Enerji", notePassages: [passage],
+      generatedFrom: { kind: "notes", notes, model: "m", generatedAt: 1 },
+    });
+    const quiz = await createQuizSession({
+      workspaceId: workspace.id, notesOrigin: notes,
+      items: [{ kind: "mcq", q: "Foton?", choices: ["a", "b", "c", "d"], correctIndex: 0, notePassage: passage }],
+    });
+
+    await importBackup(blobToFile(await exportBackup()));
+
+    const copiedNote = (await db.notes.toArray()).find((row) => row.id !== note.id);
+    const copiedFolder = (await db.noteFolders.toArray()).find((row) => row.id !== folder.id);
+    const copiedCard = (await db.flashcards.toArray()).find((row) => row.id !== card.id);
+    const copiedQuiz = (await db.quizSessions.toArray()).find((row) => row.id !== quiz.id);
+    if (!copiedNote || !copiedFolder || !copiedCard || !copiedQuiz) throw new Error("The workspace was not copied");
+    const copiedOrigin = { ...notes, folderId: copiedFolder.id, noteIds: [copiedNote.id] };
+    expect(copiedCard.notePassages).toEqual([{ ...passage, id: copiedNote.id }]);
+    expect(copiedCard.generatedFrom?.notes).toEqual(copiedOrigin);
+    expect(copiedQuiz.notesOrigin).toEqual(copiedOrigin);
+    expect(copiedQuiz.items[0]?.notePassage).toEqual({ ...passage, id: copiedNote.id });
+    expect((await db.flashcards.get(card.id))?.notePassages).toEqual([passage]);
   });
 
   it("restores all tables byte-for-byte (including Float32 embeddings)", async () => {

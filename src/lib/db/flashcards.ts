@@ -1,4 +1,6 @@
 import type { ContentLangMode } from "@/lib/ai/content-language";
+import type { NotesOrigin } from "@/lib/folder-study/types";
+import type { Passage } from "@/lib/obsidian/types";
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
 import type {
@@ -32,12 +34,14 @@ export type FlashcardInput = {
   tags?: string[];
   citations?: { sourceId?: string; section?: string; quote?: string }[];
   generatedFrom?: {
-    kind: "chat" | "batch";
+    kind: "chat" | "batch" | "notes";
     chunkIds?: string[];
     threadId?: string;
     model?: string;
+    notes?: NotesOrigin;
     generatedAt: number;
   };
+  notePassages?: Passage[];
   langMode?: ContentLangMode;
 };
 
@@ -118,6 +122,7 @@ export async function createFlashcard(
     tags: input.tags ?? [],
     citations: input.citations,
     generatedFrom: input.generatedFrom,
+    ...(input.notePassages ? { notePassages: input.notePassages } : {}),
     langMode: input.langMode,
     ease: SM2_DEFAULTS.ease,
     interval: SM2_DEFAULTS.interval,

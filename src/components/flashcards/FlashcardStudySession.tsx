@@ -2,6 +2,7 @@
 
 import { ArrowLeft, Check, Layers, Pencil, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { PassageLink } from "@/components/obsidian/PassageLink";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -175,6 +176,9 @@ export function FlashcardStudySession({
                   <p className="text-base leading-7 break-words whitespace-pre-wrap text-ink-2">
                     {view === "en" ? card.answerEn ?? card.answer : card.answer}
                   </p>
+                  {card.notePassages?.map((passage) => (
+                    <PassageLink key={`${passage.id}:${passage.line}`} workspaceId={card.workspaceId} passage={passage} className="mt-3" />
+                  ))}
                 </div>
               ) : (
                 <p className="mt-4 text-sm text-ink-3">{pick("Cevabı açmadan önce hatırlamaya çalış.", "Try to recall the answer before revealing it.")}</p>

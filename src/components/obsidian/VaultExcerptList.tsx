@@ -1,51 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback, useId, useState } from "react";
+import { useId, useState } from "react";
 import { NotebookPen } from "@/components/icons";
-import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { locateExcerpt } from "@/lib/ai/obsidian";
-import { getNote } from "@/lib/db/notes";
 import type { Passage } from "@/lib/obsidian/types";
-
-/**
- * Opens a saved vault excerpt in the notes page. The note may have changed,
- * lost its vault binding (backup restore) or been deleted: open what still
- * exists, otherwise explain. Never throws.
- */
-export function useOpenVaultExcerpt(workspaceId: string): (passage: Passage) => void {
-  const pick = useLocalePick();
-  const router = useRouter();
-  const { toast } = useToast();
-  return useCallback((passage: Passage) => {
-    const missing = () => toast({
-      variant: "info",
-      title: pick(
-        "Bu not artık çalışma alanında yok. Gönderilen alıntı yanıtın altında listelenmeye devam ediyor.",
-        "This note is no longer in the workspace. The excerpt that was sent is still listed under the answer.",
-      ),
-    });
-    void (async () => {
-      try {
-        const target = locateExcerpt(await getNote(passage.id), passage, workspaceId);
-        if (target.kind === "missing") return missing();
-        if (target.kind === "changed") {
-          toast({
-            variant: "info",
-            title: pick(
-              "Not bu yanıttan sonra değişti; kayıtlı satırda açılıyor.",
-              "The note changed after this answer, so it opens at the saved line.",
-            ),
-          });
-        }
-        router.push(`/w/${workspaceId}/notes?id=${encodeURIComponent(passage.id)}&line=${target.line}`);
-      } catch {
-        missing();
-      }
-    })();
-  }, [pick, router, toast, workspaceId]);
-}
 
 type Props = {
   passages: readonly Passage[];

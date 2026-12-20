@@ -872,6 +872,7 @@
       "actions": {
         "new_note": "Yeni not",
         "new_folder": "Yeni klasör",
+        "study": "Bu klasörden çalış…",
         "rename": "Yeniden adlandır",
         "delete": "Sil",
         "today": "Bugün",

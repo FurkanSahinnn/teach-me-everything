@@ -91,3 +91,23 @@ describe("quiz answer persistence", () => {
     expect(latest?.answers[0]).toMatchObject({ text: "Updated draft", correct: null });
   });
 });
+
+describe("notes quizzes", () => {
+  afterEach(async () => db.quizSessions.clear());
+
+  it("stores which notes were sent and the passage behind each question", async () => {
+    const notePassage = { id: "note-1", path: "Fizik/Giriş.md", line: 2, text: "Foton enerjisi" };
+    const notesOrigin = { folderId: "f", folderPath: "Kasa/Fizik", noteIds: ["note-1"], presetId: "anthropic" };
+    const created = await createQuizSession({
+      workspaceId: "ws",
+      items: [{ ...mcq("Foton nedir?"), notePassage }],
+      notesOrigin,
+    });
+
+    const stored = await getQuizSession(created.id);
+
+    expect(stored?.notesOrigin).toEqual(notesOrigin);
+    expect(stored?.items[0]?.notePassage).toEqual(notePassage);
+    expect(stored?.sourceId).toBeUndefined();
+  });
+});

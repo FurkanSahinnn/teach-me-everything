@@ -94,7 +94,21 @@ Obsidian tarzı üç bölmeli çalışma alanı. Sol: `NoteTree` / `TagPanel` (y
 - **Durum çubuğu** (`editor/EditorStatusBar.tsx`): kelime, karakter, okuma süresi, kayıt durumu, editör genişliği kaydırıcısı (not bazında `editor-width: 0-100` frontmatter'ı geçersiz kılar).
 - Kısayollar: Ctrl+B/I/U, Ctrl+Shift+X üstü çizili, Ctrl+Shift+H vurgu, Ctrl+. / Ctrl+, üst/alt simge, Ctrl+K bağlantı, Ctrl+Enter görev, Ctrl+Alt+1-6 başlık, Ctrl+E okuma görünümü (web'de tarayıcı kısayolu öne geçebilir). Boş liste maddesinde Enter Obsidian gibi girintiyi azaltır ya da listeyi bitirir (`list-keymap.ts`).
 
-Tablolar: `notes`, `noteFolders`, `sources`, `concepts`. Gömme `embedPresetId` ile; üretken AI çağrısı yok.
+Tablolar: `notes`, `noteFolders`, `sources`, `concepts`. Gömme `embedPresetId` ile. Üretken AI çağrısı yalnızca klasörden çalışma akışında ve kullanıcı onayından sonra yapılır (aşağıya bak).
+
+### Klasörden çalışma materyali
+
+Not ağacında bir klasörün menüsündeki **Bu klasörden çalış…** eylemi kart veya quiz üretir. Eylem her klasörde vardır. Salt okunur bağlı kasa klasörlerinin menüsünde yalnızca bu eylem bulunur. Bağlı kasa notlarının menüsü açılmaz.
+
+- Klasör ve alt klasörlerindeki notlar o anda okunur ve sohbetteki kasa aramasıyla aynı bölümlere ayrılır. YAML özellikleri ve ekler gönderilmez. Satır numaraları notun kendi satırlarıdır.
+- Onay penceresi gönderilecekleri gösterir: klasör, not ve bölüm sayısı, tahmini token, alıcı sağlayıcı ve model, model sınırı ve fiyat tablosu modeli tanıyorsa tahmini maliyet. Kasada bulunamayan ve boş notlar nedeniyle listelenir. Notlar tek tek veya alt klasör olarak çıkarılabilir.
+- Sınır bağlam penceresinin yarısıdır, en fazla 100 bin token. Penceresi bilinmeyen modelde 16 bin tokendir. Tek başına sınırı aşan not seçilemez, toplamı aşan seçim onaylanamaz. Hiçbir not kırpılmaz.
+- Onay her üretim için ayrıdır ve saklanmaz. Sağlayıcıya, klasöre ve gözden geçirilen metnin özetine bağlıdır. `src/lib/folder-study/run.ts` sağlayıcı çağrısından ve kayıttan önce notları yeniden okur. Sağlayıcı, klasör veya metin değiştiyse ya da seçimde klasör dışı not varsa gönderim yapılmaz.
+- Kartlar `flashcardGen`, quiz `chat` modeliyle üretilir. Kartlar klasör adıyla bir desteye önerilir. Kart `notePassages`, quiz sorusu `notePassage` alanında dayandığı bölümü aynen saklar. `generatedFrom.notes` ve `notesOrigin` hangi notların hangi sağlayıcıya gittiğini kaydeder. Bölüm göstermeyen kart önerilerde işaretlenir.
+- Bağlantı notu ilgili satırda açar. Not değiştiyse kayıtlı satırda açar ve bunu söyler. Not silindiyse veya aktarım geri alındıysa saklanan alıntı kalır. Yedekten geri yüklemede not ve klasör kimlikleri yeniden eşlenir. Yeni tablo ve şema sürümü yoktur.
+- Kaynaktan üretimde olduğu gibi, pencere kapanınca veya sayfadan çıkılınca devam eden üretim iptal edilir. İki dilli ("İkisi") içerik seçeneği bu akışta yoktur.
+
+Kod `src/lib/folder-study/` ve `src/components/folder-study/` altında. Menü `src/components/notes/NoteTreeMenu.tsx` içinde.
 
 ### Obsidian kasasından geçiş
 
@@ -109,11 +123,11 @@ Tablolar: `notes`, `noteFolders`, `sources`, `concepts`. Gömme `embedPresetId` 
 
 ## Kartlar (`/w/[id]/cards`)
 
-SM-2 aralıklı tekrar (`lib/srs/sm2`). Desteler, vadesi gelenler ve deste bazlı tekrar oturumu; günlük yeni/tekrar sınırları tercihlerden gelir. Klavye: 1-4 derecelendirme, Boşluk çevir, E düzenle, Ctrl/Cmd+Z geri al. Bileşenler: `FlashcardEditModal`, `GenerateBatchModal` (`flashcardGen`), `FlashcardProposalModal`, `LeechBadge`, `IntervalHistogram` (`srs/`). Tablolar: `decks`, `flashcards`, `reviewLogs`.
+SM-2 aralıklı tekrar (`lib/srs/sm2`). Desteler, vadesi gelenler ve deste bazlı tekrar oturumu; günlük yeni/tekrar sınırları tercihlerden gelir. Klavye: 1-4 derecelendirme, Boşluk çevir, E düzenle, Ctrl/Cmd+Z geri al. Bileşenler: `FlashcardEditModal`, `GenerateBatchModal` (`flashcardGen`), `FlashcardProposalModal`, `LeechBadge`, `IntervalHistogram` (`srs/`). Not klasöründen üretilen kartlarda cevap açılınca kaynak notun bağlantısı (`PassageLink`) görünür. Tablolar: `decks`, `flashcards`, `reviewLogs`.
 
 ## Quiz (`/w/[id]/quiz`)
 
-Kaynaktan çoktan seçmeli (`mcq`), açık uçlu (`open`) veya karışık (`mixed`) oturum üretir; açık uçlu cevapları AI değerlendirir. `SessionReportModal` oturum raporu, `GenerateBatchModal` kart üretimi. Modüller: `quiz-gen`, `quiz-eval`, `translate`, `content-language`. Binding'ler: `chat` (üretim), `summary` (değerlendirme). Tablolar: `quizSessions`, `chunks`, `sources`.
+Kaynaktan çoktan seçmeli (`mcq`), açık uçlu (`open`) veya karışık (`mixed`) oturum üretir; açık uçlu cevapları AI değerlendirir. `SessionReportModal` oturum raporu, `GenerateBatchModal` kart üretimi. Modüller: `quiz-gen`, `quiz-eval`, `translate`, `content-language`. Binding'ler: `chat` (üretim), `summary` (değerlendirme). Not klasöründen üretilen quiz `?session=<id>` ile doğrudan açılır, geçmişte klasör yoluyla listelenir. Yanıt kontrol edilince sorunun dayandığı notun bağlantısı görünür. Tablolar: `quizSessions`, `chunks`, `sources`.
 
 ## Zihin haritası (`/w/[id]/map`)
 

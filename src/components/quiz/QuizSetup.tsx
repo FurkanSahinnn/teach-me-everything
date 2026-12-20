@@ -351,7 +351,8 @@ export function QuizSetup({
                   <li key={session.id}>
                     <button type="button" onClick={() => onResume(session.id, finished)} className="flex min-h-16 w-full items-center justify-between gap-3 rounded-xl border border-rule bg-paper-2 px-3 py-2 text-left hover:border-accent focus-visible:outline-2 focus-visible:outline-accent">
                       <span className="min-w-0">
-                        {source ? <span className="block truncate text-sm font-semibold text-ink">{pick(source.title, source.titleEn ?? source.title)}</span> : null}
+                        {source ? <span className="block truncate text-sm font-semibold text-ink">{pick(source.title, source.titleEn ?? source.title)}</span>
+                          : session.notesOrigin ? <span className="block truncate text-sm font-semibold text-ink">{session.notesOrigin.folderPath}</span> : null}
                         <span className="block text-sm text-ink-2">
                           {pick(`${session.items.length} soru`, `${session.items.length} questions`)} · {finished ? `%${Math.round((session.score ?? 0) * 100)}` : pick("Devam ediyor", "In progress")}
                         </span>

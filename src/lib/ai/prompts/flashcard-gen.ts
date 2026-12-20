@@ -29,6 +29,9 @@ export type FlashcardGenInput = {
    *  `en_terms_tr` content-language mode. Splices the shared rule into the TR
    *  rule list. */
   keepEnglishTerms?: boolean;
+  /** Every card must name the chunk it is based on (`sourceChunkId`), so the
+   *  caller can link the card back to that passage. */
+  requireCitations?: boolean;
 };
 
 export type FlashcardGenCard = {
@@ -60,10 +63,20 @@ export function clampCount(n: number): number {
   return Math.round(n);
 }
 
+const CITE_OPTIONAL_TR =
+  "- Mümkünse `sourceSection` alanını chunk başlığıyla doldur; chunk numarasını `sourceChunkId` olarak yazabilirsin (örn. '#3').";
+const CITE_REQUIRED_TR =
+  "- Her kartta `sourceChunkId` zorunlu: kartın dayandığı chunk numarasını yaz (örn. '#3'). `sourceSection` alanını chunk başlığıyla doldur.";
+const CITE_OPTIONAL_EN =
+  "- Fill `sourceSection` with the chunk heading when possible; you may also include a chunk id like '#3' in `sourceChunkId`.";
+const CITE_REQUIRED_EN =
+  "- `sourceChunkId` is required on every card: write the number of the chunk the card is based on (e.g. '#3'). Fill `sourceSection` with the chunk heading.";
+
 const RULES_TR = (
   count: number,
   mode: FlashcardGenMode,
   keepEnglishTerms: boolean,
+  requireCitations: boolean,
 ): string =>
   [
     "Rol: Aralıklı tekrar (SM-2) için yüksek kaliteli flashcard üreten bir öğretim asistanısın.",
@@ -73,7 +86,7 @@ const RULES_TR = (
     "- Soru kısa ve nettir; cevap doğrudan, mümkünse tek-iki cümle.",
     "- Soru içinde cevabı sızdırma; 'açıkla', 'tartış' gibi açık uçlular yerine 'tanımla', 'hangi', 'ne zaman'.",
     "- Cevaplar yalnızca <source> içeriğine dayansın. Spekülasyon, harici bilgi yok.",
-    "- Mümkünse `sourceSection` alanını chunk başlığıyla doldur; chunk numarasını `sourceChunkId` olarak yazabilirsin (örn. '#3').",
+    requireCitations ? CITE_REQUIRED_TR : CITE_OPTIONAL_TR,
     "- Aynı kavramı iki ayrı şekilde sorma; varyasyon ekle (tanım / örnek / karşılaştırma).",
     "- Tag listesi opsiyonel; varsa kısa sözcükler (1-2 kelime, küçük harf).",
     ...(keepEnglishTerms ? [KEEP_EN_TERMS_RULE_TR] : []),
@@ -84,7 +97,11 @@ const RULES_TR = (
     "Çıkış formatı: SADECE aşağıdaki şemada geçerli JSON döndür. Markdown kod fence'i kullanma, ek açıklama ekleme.",
   ].join("\n");
 
-const RULES_EN = (count: number, mode: FlashcardGenMode): string =>
+const RULES_EN = (
+  count: number,
+  mode: FlashcardGenMode,
+  requireCitations: boolean,
+): string =>
   [
     "Role: You are a tutoring assistant that produces high-quality spaced-repetition (SM-2) flashcards.",
     `Task: Produce ${count} question/answer cards from the content inside <source>.`,
@@ -93,7 +110,7 @@ const RULES_EN = (count: number, mode: FlashcardGenMode): string =>
     "- Question is short and unambiguous; answer is direct, ideally one or two sentences.",
     "- Don't leak the answer in the question; prefer 'define', 'which', 'when' over 'discuss'.",
     "- Ground every answer in the <source> content only — no outside knowledge or speculation.",
-    "- Fill `sourceSection` with the chunk heading when possible; you may also include a chunk id like '#3' in `sourceChunkId`.",
+    requireCitations ? CITE_REQUIRED_EN : CITE_OPTIONAL_EN,
     "- Don't ask the same concept twice; vary forms (definition / example / contrast).",
     "- Tag list is optional; if present, short lowercase words (1-2 each).",
     mode === "single"
@@ -103,7 +120,7 @@ const RULES_EN = (count: number, mode: FlashcardGenMode): string =>
     "Output format: Return ONLY valid JSON in the schema below. No markdown fences, no commentary.",
   ].join("\n");
 
-const SCHEMA_BLOCK_TR = [
+const schemaBlockTr = (requireCitations: boolean): string => [
   "Şema:",
   "{",
   '  "cards": [',
@@ -112,13 +129,15 @@ const SCHEMA_BLOCK_TR = [
   '      "answer": "string (zorunlu)",',
   '      "tags": ["string", "..."],          // opsiyonel',
   '      "sourceSection": "string",            // opsiyonel',
-  '      "sourceChunkId": "string"             // opsiyonel, örn. \'#3\'',
+  requireCitations
+    ? '      "sourceChunkId": "string"             // zorunlu, örn. \'#3\''
+    : '      "sourceChunkId": "string"             // opsiyonel, örn. \'#3\'',
   "    }",
   "  ]",
   "}",
 ].join("\n");
 
-const SCHEMA_BLOCK_EN = [
+const schemaBlockEn = (requireCitations: boolean): string => [
   "Schema:",
   "{",
   '  "cards": [',
@@ -127,7 +146,9 @@ const SCHEMA_BLOCK_EN = [
   '      "answer": "string (required)",',
   '      "tags": ["string", "..."],          // optional',
   '      "sourceSection": "string",            // optional',
-  '      "sourceChunkId": "string"             // optional, e.g. \'#3\'',
+  requireCitations
+    ? '      "sourceChunkId": "string"             // required, e.g. \'#3\''
+    : '      "sourceChunkId": "string"             // optional, e.g. \'#3\'',
   "    }",
   "  ]",
   "}",
@@ -137,11 +158,13 @@ export function buildFlashcardGenSystem(
   input: FlashcardGenInput,
 ): SystemBlock[] {
   const count = clampCount(input.count);
+  const requireCitations = input.requireCitations ?? false;
   const rules =
     input.locale === "tr"
-      ? RULES_TR(count, input.mode, input.keepEnglishTerms ?? false)
-      : RULES_EN(count, input.mode);
-  const schema = input.locale === "tr" ? SCHEMA_BLOCK_TR : SCHEMA_BLOCK_EN;
+      ? RULES_TR(count, input.mode, input.keepEnglishTerms ?? false, requireCitations)
+      : RULES_EN(count, input.mode, requireCitations);
+  const schema =
+    input.locale === "tr" ? schemaBlockTr(requireCitations) : schemaBlockEn(requireCitations);
 
   const title = input.source.titleEn ?? input.source.title;
   const authorAttr = input.source.author ? ` author=${JSON.stringify(input.source.author)}` : "";

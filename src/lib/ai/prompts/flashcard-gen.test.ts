@@ -153,4 +153,20 @@ describe("clampCount + buildFlashcardGenSystem (smoke)", () => {
     });
     expect(batch).toHaveLength(2);
   });
+
+  it("makes the chunk citation mandatory only when citations are required", () => {
+    const base = {
+      source: { title: "Fizik", type: "note" as const },
+      chunks: [{ index: 1, section: "Fizik/Giriş.md", text: "Foton" }],
+      count: 5,
+      mode: "batch" as const,
+    };
+    for (const locale of ["tr", "en"] as const) {
+      const required = buildFlashcardGenSystem({ ...base, locale, requireCitations: true })[0]?.text ?? "";
+      const optional = buildFlashcardGenSystem({ ...base, locale })[0]?.text ?? "";
+      expect(required).toMatch(/sourceChunkId[^\n]*(zorunlu|required)/i);
+      expect(required).not.toMatch(/"sourceChunkId"[^\n]*(opsiyonel|optional)/);
+      expect(optional).toMatch(/"sourceChunkId"[^\n]*(opsiyonel|optional)/);
+    }
+  });
 });

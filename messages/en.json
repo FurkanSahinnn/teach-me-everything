@@ -872,6 +872,7 @@
       "actions": {
         "new_note": "New note",
         "new_folder": "New folder",
+        "study": "Study from this folder…",
         "rename": "Rename",
         "delete": "Delete",
         "today": "Today",

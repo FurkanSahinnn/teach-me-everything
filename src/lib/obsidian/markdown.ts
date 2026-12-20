@@ -32,8 +32,16 @@ export function markdownTarget(href: string) {
   return !href || /^(?:[a-z][a-z0-9+.-]*:|[./#])/i.test(href) ? href : "./" + href;
 }
 
+const PROPERTIES = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m;
+
+/** Lines taken by a leading properties block, matched exactly as `parseMarkdown` reads it; 0 when there is none. */
+export function frontmatterLineCount(content: string): number {
+  const header = PROPERTIES.exec(content);
+  return header?.index === 0 ? header[0].split("\n").length : 0;
+}
+
 export function parseMarkdown(content: string) {
-  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(content);
+  const header = PROPERTIES.exec(content);
   let props: Record<string, unknown> = {};
   let invalidYaml = false;
   if (header?.index === 0 && header[1]) {

@@ -3,6 +3,7 @@
 import {
   FilePlus,
   FolderPlus,
+  GraduationCap,
   Pencil,
   Trash2,
   type LucideIcon,
@@ -22,6 +23,7 @@ export type ContextMenuKind = "folder" | "note";
 export type ContextMenuAction =
   | "new_note"
   | "new_folder"
+  | "study"
   | "rename"
   | "delete";
 
@@ -30,6 +32,8 @@ export type NoteTreeContextMenuProps = {
   /** Viewport-relative coordinates of the right-click. */
   anchor: { x: number; y: number } | null;
   kind: ContextMenuKind;
+  /** A read-only (linked vault) folder: nothing that would change it. */
+  readOnly?: boolean;
   labels: Record<ContextMenuAction, string>;
   onSelect: (action: ContextMenuAction) => void;
   onClose: () => void;
@@ -44,9 +48,12 @@ type Item = {
 const FOLDER_ITEMS: Item[] = [
   { action: "new_note", icon: FilePlus },
   { action: "new_folder", icon: FolderPlus },
+  { action: "study", icon: GraduationCap },
   { action: "rename", icon: Pencil },
   { action: "delete", icon: Trash2, destructive: true },
 ];
+
+const READ_ONLY_FOLDER_ITEMS: Item[] = FOLDER_ITEMS.filter((item) => item.action === "study");
 
 const NOTE_ITEMS: Item[] = [
   { action: "rename", icon: Pencil },
@@ -60,11 +67,12 @@ export function NoteTreeContextMenu({
   open,
   anchor,
   kind,
+  readOnly = false,
   labels,
   onSelect,
   onClose,
 }: NoteTreeContextMenuProps): ReactNode {
-  const items = kind === "folder" ? FOLDER_ITEMS : NOTE_ITEMS;
+  const items = kind === "folder" ? (readOnly ? READ_ONLY_FOLDER_ITEMS : FOLDER_ITEMS) : NOTE_ITEMS;
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(
     null,

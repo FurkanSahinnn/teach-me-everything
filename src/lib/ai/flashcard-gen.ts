@@ -105,6 +105,9 @@ export async function runFlashcardGen(
     ...(args.keepEnglishTerms !== undefined
       ? { keepEnglishTerms: args.keepEnglishTerms }
       : {}),
+    ...(args.requireCitations !== undefined
+      ? { requireCitations: args.requireCitations }
+      : {}),
   });
 
   const request: ChatRequest = {

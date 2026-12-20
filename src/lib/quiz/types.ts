@@ -1,4 +1,6 @@
 import type { ContentLangMode } from "@/lib/ai/content-language";
+import type { NotesOrigin } from "@/lib/folder-study/types";
+import type { Passage } from "@/lib/obsidian/types";
 
 // Discriminated union so the UI can switch render paths off `kind` while
 // the persistence layer stores the same shape used by the LLM. `open` items
@@ -18,6 +20,8 @@ export type QuizMcqItem = {
   explanation?: string | undefined;
   sourceSection?: string | undefined;
   sourceChunkId?: string | undefined;
+  /** Notes quizzes: the passage the question is based on, exactly as sent. */
+  notePassage?: Passage | undefined;
   /** English siblings, populated only for "both"-language sessions. `qEn` and
    *  `explanationEn` mirror their base fields; `choicesEn` is index-aligned
    *  with `choices` so `correctIndex` (shared) stays valid for either view. */
@@ -34,6 +38,8 @@ export type QuizOpenItem = {
   rubric: string;
   sourceSection?: string | undefined;
   sourceChunkId?: string | undefined;
+  /** Notes quizzes: the passage the question is based on, exactly as sent. */
+  notePassage?: Passage | undefined;
   /** English siblings, populated only for "both"-language sessions. */
   qEn?: string | undefined;
   rubricEn?: string | undefined;
@@ -84,4 +90,6 @@ export type QuizSessionRecord = {
   /** Content-language mode captured at generation time. Only `"both"` gates
    *  the per-view TR/EN render toggle (items carry parallel `*En` fields). */
   langMode?: ContentLangMode | undefined;
+  /** Generated from a notes folder: which notes went to which provider. */
+  notesOrigin?: NotesOrigin | undefined;
 };

@@ -94,6 +94,9 @@ export async function runQuizGen(
     ...(args.keepEnglishTerms !== undefined
       ? { keepEnglishTerms: args.keepEnglishTerms }
       : {}),
+    ...(args.requireCitations !== undefined
+      ? { requireCitations: args.requireCitations }
+      : {}),
   });
 
   const userMsgTr =

@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef, useState } from "react";
+import { PassageLink } from "@/components/obsidian/PassageLink";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -157,6 +158,9 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
         <Link href={`/w/${session.workspaceId}/read/${session.sourceId}`} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-accent-ink underline underline-offset-4">
           {item.sourceSection} <ArrowRight className="size-3.5" aria-hidden />
         </Link>
+      ) : null}
+      {item.notePassage ? (
+        <PassageLink workspaceId={session.workspaceId} passage={item.notePassage} className="mt-3" />
       ) : null}
     </div>
   ) : null;

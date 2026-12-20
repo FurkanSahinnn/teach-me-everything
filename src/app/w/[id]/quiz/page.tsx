@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { notFound } from "next/navigation";
+import { notFound, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { QuizSession } from "@/components/quiz/QuizSession";
@@ -19,7 +19,9 @@ export default function QuizPage() {
   const workspace = useWorkspace(workspaceId);
   const sources = useSources(workspaceId) ?? NO_SOURCES;
   const pick = useLocalePick();
-  const [view, setView] = useState<View>({ kind: "setup" });
+  // `?session=<id>` opens a quiz created elsewhere (study material from a notes folder).
+  const requested = useSearchParams().get("session");
+  const [view, setView] = useState<View>(() => requested ? { kind: "session", id: requested } : { kind: "setup" });
   if (workspace === null) notFound();
 
   function start(id: string) {

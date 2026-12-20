@@ -7,7 +7,6 @@ import {
   useMemo,
   useState,
   type DragEvent as ReactDragEvent,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -18,14 +17,11 @@ import {
 } from "@/lib/db/hooks";
 import {
   createNoteFolder,
-  deleteNoteFolder,
   renameNoteFolder,
   moveNoteFolder,
-  type FolderDeleteMode,
 } from "@/lib/db/note-folders";
 import {
   createNote,
-  deleteNote,
   moveNote,
 } from "@/lib/db/notes";
 import { renameNoteTitleWithSweep } from "@/lib/notes/wikilink-rename";
@@ -53,16 +49,8 @@ import {
   NoteTreeItem,
   type DropPosition,
 } from "./NoteTreeItem";
-import {
-  NoteTreeContextMenu,
-  type ContextMenuAction,
-  type ContextMenuKind,
-} from "./NoteTreeContextMenu";
-import {
-  DeleteFolderModal,
-  type FolderDeleteChoice,
-} from "./DeleteFolderModal";
-import { DeleteNoteModal } from "./DeleteNoteModal";
+import type { ContextMenuKind } from "./NoteTreeContextMenu";
+import { NoteTreeMenuLayer, useNoteTreeMenu } from "./NoteTreeMenu";
 
 export type NoteTreeProps = {
   workspaceId: string;
@@ -81,29 +69,11 @@ export type NoteTreeProps = {
   onClearTagFilter?: () => void;
 };
 
-type ContextTarget = {
-  open: boolean;
-  anchor: { x: number; y: number } | null;
-  kind: ContextMenuKind;
-  id: string;
-  /** Folder name / note title for delete-modal hand-off. */
-  label: string;
-};
-
 type RenameTarget = {
   kind: ContextMenuKind;
   id: string;
   initial: string;
 } | null;
-
-type DeleteFolderTarget = {
-  id: string;
-  name: string;
-  noteCount: number;
-  folderCount: number;
-} | null;
-
-type DeleteNoteTarget = { id: string; title: string } | null;
 
 type DropTarget =
   | { kind: "folder"; id: string; position: DropPosition }
@@ -135,23 +105,12 @@ export function NoteTree({
   const dailyFolderName = usePrefs((s) => s.notesUi.dailyFolderName);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [contextMenu, setContextMenu] = useState<ContextTarget>({
-    open: false,
-    anchor: null,
-    kind: "folder",
-    id: "",
-    label: "",
-  });
   const locked = useMemo(() => {
     const vaults = new Set(notes.flatMap((n) => n.obsidian?.linked ? [n.obsidian.vaultId] : []));
     return new Set(folders.filter((f) => f.obsidianVaultId && vaults.has(f.obsidianVaultId)).map((f) => f.id)
       .concat(notes.filter((n) => n.obsidian?.linked).map((n) => n.id)));
   }, [notes, folders]);
   const [renameTarget, setRenameTarget] = useState<RenameTarget>(null);
-  const [deleteFolderTarget, setDeleteFolderTarget] =
-    useState<DeleteFolderTarget>(null);
-  const [deleteNoteTarget, setDeleteNoteTarget] =
-    useState<DeleteNoteTarget>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
 
   const expandedSet = useMemo(() => new Set(expandedIds), [expandedIds]);
@@ -311,108 +270,21 @@ export function NoteTree({
     [],
   );
 
-  const promptDelete = useCallback(
-    (kind: ContextMenuKind, id: string, label: string) => {
-      if (kind === "note") {
-        setDeleteNoteTarget({ id, title: label });
-        return;
-      }
-      const counts = countFolderContents(id, folders, notes);
-      setDeleteFolderTarget({
-        id,
-        name: label,
-        noteCount: counts.noteCount,
-        folderCount: counts.folderCount,
-      });
-    },
-    [folders, notes],
-  );
+  // ─── Context menu and its dialogs (NoteTreeMenu.tsx) ─────────────────────
 
-  const handleDeleteFolder = useCallback(
-    async (choice: FolderDeleteChoice) => {
-      const target = deleteFolderTarget;
-      if (!target) return;
-      const mode: FolderDeleteMode = { kind: choice };
-      // If the editor is open on a note inside the doomed folder, clear
-      // selection so the parent doesn't keep loading a deleted record.
-      if (choice === "cascade" && selectedNoteId) {
-        const cur = notes.find((n) => n.id === selectedNoteId);
-        const cascadeIds = new Set([
-          target.id,
-          ...descendantsByFolder(target.id),
-        ]);
-        if (cur && cur.folderId !== null && cascadeIds.has(cur.folderId)) {
-          // Selection moves to "no selection" — caller (NoteTree consumer)
-          // owns the note id state, but we still drop the folder id from
-          // prefs.expandedFolders below so the tree doesn't carry orphans.
-        }
-      }
-      await deleteNoteFolder(target.id, mode);
-      // Drop the folder + its descendants from the prefs expanded list so
-      // a re-created folder with the same id (rare, but possible if a
-      // backup is restored) doesn't auto-open.
-      const stale = new Set([target.id, ...descendantsByFolder(target.id)]);
-      const cleaned = expandedIds.filter((id) => !stale.has(id));
-      if (cleaned.length !== expandedIds.length) {
-        setExpandedFolders(cleaned);
-      }
-    },
-    [
-      deleteFolderTarget,
-      selectedNoteId,
-      notes,
-      descendantsByFolder,
-      expandedIds,
-      setExpandedFolders,
-    ],
-  );
-
-  const handleDeleteNote = useCallback(async () => {
-    const target = deleteNoteTarget;
-    if (!target) return;
-    await deleteNote(target.id);
-  }, [deleteNoteTarget]);
-
-  // ─── Context menu dispatch ──────────────────────────────────────────────
-
-  const handleMenuSelect = useCallback(
-    (action: ContextMenuAction) => {
-      const target = contextMenu;
-      if (!target.id) return;
-      if (action === "new_note") {
-        void handleCreateNote(target.id);
-      } else if (action === "new_folder") {
-        void handleCreateFolder(target.id);
-      } else if (action === "rename") {
-        startRename(target.kind, target.id, target.label);
-      } else if (action === "delete") {
-        promptDelete(target.kind, target.id, target.label);
-      }
-    },
-    [contextMenu, handleCreateNote, handleCreateFolder, startRename, promptDelete],
-  );
-
-  const openContextMenu = useCallback(
-    (
-      kind: ContextMenuKind,
-      id: string,
-      label: string,
-      event: ReactMouseEvent,
-    ) => {
-      setContextMenu({
-        open: true,
-        anchor: { x: event.clientX, y: event.clientY },
-        kind,
-        id,
-        label,
-      });
-    },
-    [],
-  );
-
-  const closeContextMenu = useCallback(() => {
-    setContextMenu((c) => ({ ...c, open: false }));
-  }, []);
+  const { openContextMenu, layerProps: menuLayerProps } = useNoteTreeMenu({
+    workspaceId,
+    folders,
+    notes,
+    locked,
+    selectedNoteId,
+    descendantsByFolder,
+    expandedIds,
+    setExpandedFolders,
+    onCreateNote: handleCreateNote,
+    onCreateFolder: handleCreateFolder,
+    onStartRename: startRename,
+  });
 
   // ─── DnD ────────────────────────────────────────────────────────────────
 
@@ -541,16 +413,6 @@ export function NoteTree({
   // O(1) per workspace.
   const noteSourceMap = useNoteSourcesByWorkspace(workspaceId);
 
-  const menuLabels = useMemo(
-    () => ({
-      new_note: tActions("new_note"),
-      new_folder: tActions("new_folder"),
-      rename: tActions("rename"),
-      delete: tActions("delete"),
-    }),
-    [tActions],
-  );
-
   function renderFolder(node: FolderNode): ReactNode {
     const indicator: DropPosition | null =
       dropTarget?.kind === "folder" && dropTarget.id === node.id
@@ -569,7 +431,7 @@ export function NoteTree({
           initialRenameValue={renameTarget?.initial}
           labels={itemLabels}
           onClick={() => toggleExpanded(node.id)}
-          onContextMenu={(e) => locked.has(node.id) ? e.preventDefault() : openContextMenu("folder", node.id, node.name, e)}
+          onContextMenu={(e) => openContextMenu("folder", node.id, node.name, e)}
           onMenuButtonClick={(e) =>
             openContextMenu("folder", node.id, node.name, e)
           }
@@ -605,7 +467,7 @@ export function NoteTree({
         embedded={noteSourceMap.has(node.id)}
         labels={itemLabels}
         onClick={() => onSelectNote(node.id)}
-        onContextMenu={(e) => locked.has(node.id) ? e.preventDefault() : openContextMenu("note", node.id, node.title, e)}
+        onContextMenu={(e) => openContextMenu("note", node.id, node.title, e)}
         onMenuButtonClick={(e) =>
           openContextMenu("note", node.id, node.title, e)
         }
@@ -769,31 +631,7 @@ export function NoteTree({
         )}
       </div>
 
-      {/* Context menu */}
-      <NoteTreeContextMenu
-        open={contextMenu.open}
-        anchor={contextMenu.anchor}
-        kind={contextMenu.kind}
-        labels={menuLabels}
-        onSelect={handleMenuSelect}
-        onClose={closeContextMenu}
-      />
-
-      {/* Delete modals */}
-      <DeleteFolderModal
-        open={deleteFolderTarget !== null}
-        folderName={deleteFolderTarget?.name ?? ""}
-        noteCount={deleteFolderTarget?.noteCount ?? 0}
-        folderCount={deleteFolderTarget?.folderCount ?? 0}
-        onClose={() => setDeleteFolderTarget(null)}
-        onConfirm={handleDeleteFolder}
-      />
-      <DeleteNoteModal
-        open={deleteNoteTarget !== null}
-        noteTitle={deleteNoteTarget?.title ?? ""}
-        onClose={() => setDeleteNoteTarget(null)}
-        onConfirm={handleDeleteNote}
-      />
+      <NoteTreeMenuLayer {...menuLayerProps} />
     </div>
   );
 }
@@ -827,38 +665,4 @@ function TreeIconButton({
       {children}
     </button>
   );
-}
-
-// Walk the folder tree to count direct + descendant notes inside a folder.
-// Used to populate the "X notes, Y subfolders" copy in DeleteFolderModal.
-function countFolderContents(
-  folderId: string,
-  folders: Array<{ id: string; parentId: string | null }>,
-  notes: Array<{ folderId: string | null }>,
-): { noteCount: number; folderCount: number } {
-  const childrenByParent = new Map<string, string[]>();
-  for (const f of folders) {
-    if (f.parentId === null) continue;
-    const bucket = childrenByParent.get(f.parentId);
-    if (bucket) bucket.push(f.id);
-    else childrenByParent.set(f.parentId, [f.id]);
-  }
-  const allFolders = new Set<string>([folderId]);
-  const queue = [folderId];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    const kids = childrenByParent.get(cur);
-    if (!kids) continue;
-    for (const k of kids) {
-      if (!allFolders.has(k)) {
-        allFolders.add(k);
-        queue.push(k);
-      }
-    }
-  }
-  let noteCount = 0;
-  for (const n of notes) {
-    if (n.folderId !== null && allFolders.has(n.folderId)) noteCount++;
-  }
-  return { noteCount, folderCount: allFolders.size - 1 };
 }

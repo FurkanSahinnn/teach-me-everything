@@ -2,6 +2,7 @@
 
 import { Check, Loader2, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
+import { PassageLink } from "@/components/obsidian/PassageLink";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
@@ -10,13 +11,20 @@ import type { ContentLangMode } from "@/lib/ai/content-language";
 import type { FlashcardGenCard } from "@/lib/ai/prompts/flashcard-gen";
 import { saveGeneratedFlashcards, type FlashcardInput } from "@/lib/db/flashcards";
 import { useDecks } from "@/lib/db/hooks";
+import type { NotesOrigin } from "@/lib/folder-study/types";
+import type { Passage } from "@/lib/obsidian/types";
 
 type Provenance = {
-  kind: "chat" | "batch";
+  kind: "chat" | "batch" | "notes";
   chunkIds?: string[];
   threadId?: string;
+  /** Cards made from a notes folder: which notes went to which provider. */
+  notes?: NotesOrigin;
   model: string;
 };
+
+/** A generated card; cards made from notes carry the passages they cite. */
+export type ProposalCard = FlashcardGenCard & { notePassages?: Passage[] };
 
 export type FlashcardProposalModalProps = {
   open: boolean;
@@ -25,7 +33,9 @@ export type FlashcardProposalModalProps = {
   /** Optional sourceId to attach to every saved card; falls back to undefined
    *  when proposals span multiple sources (batch over a workspace). */
   sourceId?: string;
-  cards: FlashcardGenCard[];
+  cards: ProposalCard[];
+  /** Deck created when no deck is picked; defaults to "AI suggestions". */
+  fallbackDeck?: { name: string; nameEn: string };
   /** Content-language mode the batch was generated under. `"both"` means each
    *  card carries parallel `questionEn`/`answerEn` and the deck/cards land as
    *  bilingual so the cards view offers the local TR/EN toggle. */
@@ -37,11 +47,12 @@ export type FlashcardProposalModalProps = {
   onSaved?: (count: number) => void;
 };
 
-type Editable = FlashcardGenCard & { id: string; selected: boolean };
+type Editable = ProposalCard & { id: string; selected: boolean };
 
 const DEFAULT_DECK_NAME_TR = "AI önerileri";
 const DEFAULT_DECK_NAME_EN = "AI suggestions";
 const DEFAULT_DECK_COLOR = "var(--color-accent)";
+const DEFAULT_DECK = { name: DEFAULT_DECK_NAME_TR, nameEn: DEFAULT_DECK_NAME_EN };
 
 export function FlashcardProposalModal({
   open,
@@ -49,6 +60,7 @@ export function FlashcardProposalModal({
   workspaceId,
   sourceId,
   cards,
+  fallbackDeck = DEFAULT_DECK,
   langMode,
   estimatedCostUsd,
   provenance,
@@ -107,10 +119,12 @@ export function FlashcardProposalModal({
           ...(card.sourceSection
             ? { citations: [{ section: card.sourceSection }] }
             : {}),
+          ...(card.notePassages?.length ? { notePassages: card.notePassages } : {}),
           generatedFrom: {
             kind: provenance.kind,
             ...(provenance.chunkIds ? { chunkIds: provenance.chunkIds } : {}),
             ...(provenance.threadId ? { threadId: provenance.threadId } : {}),
+            ...(provenance.notes ? { notes: provenance.notes } : {}),
             model: provenance.model,
             generatedAt,
           },
@@ -118,8 +132,8 @@ export function FlashcardProposalModal({
       });
       const saved = await saveGeneratedFlashcards({
         workspaceId,
-        name: DEFAULT_DECK_NAME_TR,
-        nameEn: DEFAULT_DECK_NAME_EN,
+        name: fallbackDeck.name,
+        nameEn: fallbackDeck.nameEn,
         color: DEFAULT_DECK_COLOR,
         ...(langMode ? { langMode } : {}),
       }, target || undefined, payload);
@@ -201,8 +215,8 @@ export function FlashcardProposalModal({
           <select id={targetId} value={target} onChange={(event) => setTarget(event.target.value)} disabled={saving}
             className="min-h-10 w-full rounded-lg border border-rule-strong bg-paper px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent"
           >
-            <option value="">{pick(DEFAULT_DECK_NAME_TR, DEFAULT_DECK_NAME_EN)}</option>
-            {decks?.filter((deck) => deck.name !== DEFAULT_DECK_NAME_TR || deck.nameEn !== DEFAULT_DECK_NAME_EN).map((deck) => (
+            <option value="">{pick(fallbackDeck.name, fallbackDeck.nameEn)}</option>
+            {decks?.filter((deck) => deck.name !== fallbackDeck.name || deck.nameEn !== fallbackDeck.nameEn).map((deck) => (
               <option key={deck.id} value={deck.id}>{pick(deck.name, deck.nameEn ?? deck.name)}</option>
             ))}
           </select>
@@ -242,6 +256,20 @@ export function FlashcardProposalModal({
                     placeholder={pick("Cevap…", "Answer…")}
                     className="w-full resize-y rounded-md border border-rule bg-paper px-2 py-1.5 text-[13.5px] leading-[1.55] text-ink-2 focus:border-ink-5 focus:outline-none"
                   />
+                  {card.notePassages?.map((passage) => (
+                    <PassageLink key={`${passage.id}:${passage.line}`} workspaceId={workspaceId} passage={passage} showQuote />
+                  ))}
+                  {provenance.kind === "notes" && !card.notePassages?.length ? (
+                    <p className="text-xs text-ink-3">
+                      <span className="rounded border border-rule bg-paper px-1.5 py-0.5 font-mono text-[10.5px] text-ink-3">
+                        {pick("Not bağlantısı yok", "No note link")}
+                      </span>{" "}
+                      {pick(
+                        "Model bu kart için gönderilen bir bölümü göstermedi; kaydetmeden önce kontrol et.",
+                        "The model did not point to a sent passage for this card; check it before saving.",
+                      )}
+                    </p>
+                  ) : null}
                   {card.sourceSection || (card.tags && card.tags.length > 0) ? (
                     <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-ink-4">
                       {card.sourceSection ? (
