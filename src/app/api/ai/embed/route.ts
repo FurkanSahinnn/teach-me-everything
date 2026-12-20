@@ -1,4 +1,4 @@
-// Edge proxy for embedding providers. Forwards the user's BYOK key from
+// Proxy for embedding providers. Forwards the user's BYOK key from
 // `Authorization: Bearer <key>` to the upstream provider's auth header.
 // The key is read from the request and used inline only — never logged,
 // never echoed, never persisted.
@@ -10,7 +10,6 @@
 // it. Local provider ids (ollama / lm-studio / llama-cpp) are rejected here
 // — they bypass the proxy in adapter code via isLocalUrl().
 
-export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 type EmbedFamilyKey =
@@ -194,7 +193,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   // Stream-through the JSON response. Don't read the body server-side — that
-  // would buffer the (potentially large) embedding payload through our edge.
+  // would buffer the (potentially large) embedding payload in the proxy.
   return new Response(upstream.body, {
     status: 200,
     headers: {

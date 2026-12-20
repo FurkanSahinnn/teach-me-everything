@@ -1,7 +1,6 @@
 import { getPreset } from "@/lib/ai/providers/presets";
 import type { CloudProviderId } from "@/lib/ai/providers/types";
 
-export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 const ANTHROPIC_VERSION = "2023-06-01";

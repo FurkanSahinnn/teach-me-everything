@@ -11,7 +11,6 @@
 // the client. Body translation lives in `OpenAIResponsesChatProvider` on
 // the client side so this endpoint never has to know about prefs/models.
 
-export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 type ProxyBody = {
