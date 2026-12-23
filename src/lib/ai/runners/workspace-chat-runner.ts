@@ -628,7 +628,7 @@ export function useWorkspaceChat(
             const rawMessage =
               err instanceof Error
                 ? err.message
-                : pick("Embedding hatası.", "Embedding error.");
+                : pick("Arama dizini hatası.", "Search index error.");
             setChatStatus({
               kind: "error",
               code,

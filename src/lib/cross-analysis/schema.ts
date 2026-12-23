@@ -120,6 +120,7 @@ export const CrossAnalysisPayloadSchema = z.object({
   divergences: z.array(z.string()),
   readingOrder: z.array(z.object({ analysisId: z.string(), why: z.string() })),
   synthesis: z.string(),
+  missing: z.array(z.enum(["contradictions", "synthesis"])).optional(),
 });
 
 // ---------------------------------------------------------------------------

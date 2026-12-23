@@ -32,8 +32,10 @@ import {
   type AnalysisTargetLang,
   type AnalysisUsage,
   type ComparedPaper,
+  CROSS_STAGES,
   type Contradiction,
   type CrossAnalysisPayload,
+  type CrossStage,
   type ReadingStep,
 } from "@/lib/cross-analysis/types";
 import type { ArticleAnalysisPayload } from "@/lib/article-analysis/types";
@@ -74,7 +76,14 @@ const SYNTHESIS_MAX_TOKENS = 8192;
 export type CrossAnalysisStageEvent =
   | { stage: "matrix" }
   | { stage: "compare" }
+  | { stage: "part"; part: CrossStage; ok: boolean }
   | { stage: "done" };
+
+export type CrossAnalysisDraft = {
+  payload: CrossAnalysisPayload;
+  papers: ComparedPaper[];
+  usage: AnalysisUsage;
+};
 
 export type RunCrossAnalysisArgs = {
   workspaceId: string;
@@ -85,6 +94,11 @@ export type RunCrossAnalysisArgs = {
   models: { critique: string; synthesize: string };
   signal?: AbortSignal | undefined;
   onStage?: ((ev: CrossAnalysisStageEvent) => void) | undefined;
+  // Called with the table before any AI call and again after each finished
+  // stage, so a cancelled or interrupted run keeps what was already paid for.
+  onDraft?: ((draft: CrossAnalysisDraft) => void | Promise<void>) | undefined;
+  // An earlier draft of the same papers: only its missing stages run again.
+  resume?: CrossAnalysisPayload | undefined;
 };
 
 export type RunCrossAnalysisResult = {
@@ -188,7 +202,8 @@ export async function runCrossAnalysis(
 
   // ---- Stage 1 — MATRIX (pure code, no model, cannot fail) -----------------
   onStage?.({ stage: "matrix" });
-  const matrix = buildComparisonMatrix(papers, payloads);
+  const { resume } = args;
+  const matrix = resume?.matrix ?? buildComparisonMatrix(papers, payloads);
 
   // Shared, cached prefix for both AI stages.
   const claimTable = renderClaimTable(
@@ -198,98 +213,134 @@ export async function runCrossAnalysis(
   const table = buildClaimTable(payloads);
   const userText = buildCrossStageUserMessage(targetLang);
 
+  const wanted: readonly CrossStage[] = resume ? (resume.missing ?? []) : CROSS_STAGES;
+  const pending = new Set<CrossStage>(wanted);
+  let contradictions: Contradiction[] = resume?.contradictions ?? [];
+  let consensus: string[] = resume?.consensus ?? [];
+  let divergences: string[] = resume?.divergences ?? [];
+  let readingOrder: ReadingStep[] = resume?.readingOrder ?? resolveReadingOrder([], papers);
+  let synthesis = resume?.synthesis ?? "";
   let usage: Usage = {};
   let costUsd = 0;
   const failedStages: string[] = [];
-  const accrue = (out: { usage: Usage; model: string }): void => {
-    usage = mergeUsage(usage, out.usage);
-    costUsd += computeCostUsd(out.model, out.usage);
+
+  const snapshot = (): CrossAnalysisDraft => ({
+    payload: {
+      matrix,
+      contradictions,
+      consensus,
+      divergences,
+      readingOrder,
+      synthesis,
+      ...(pending.size > 0 ? { missing: CROSS_STAGES.filter((s) => pending.has(s)) } : {}),
+    },
+    papers,
+    usage: toAnalysisUsage(usage, costUsd),
+  });
+
+  // Saves are chained so a slow earlier write cannot land over a newer one.
+  let saving: Promise<void> = Promise.resolve();
+  const saveDraft = (): void => {
+    const draft = snapshot();
+    saving = saving
+      .then(() => args.onDraft?.(draft))
+      .catch((err: unknown) => {
+        // The finished result is saved again by the caller, which reports a
+        // failing database; losing a checkpoint must not discard the run.
+        console.warn("Comparison draft could not be saved", err);
+      });
   };
+
+  async function runStage<T>(
+    part: CrossStage,
+    call: () => Promise<{ value: T; usage: Usage; model: string }>,
+    apply: (value: T) => void,
+  ): Promise<void> {
+    if (!pending.has(part)) return;
+    try {
+      const out = await call();
+      usage = mergeUsage(usage, out.usage);
+      costUsd += computeCostUsd(out.model, out.usage);
+      apply(out.value);
+      pending.delete(part);
+      saveDraft();
+      onStage?.({ stage: "part", part, ok: true });
+    } catch (err) {
+      if (err instanceof StageAbortError) {
+        throw new CrossAnalysisError("aborted", "Comparison aborted");
+      }
+      failedStages.push(`${part} (${stageFailureDetail(err)})`);
+      onStage?.({ stage: "part", part, ok: false });
+    }
+  }
+
+  saveDraft();
 
   // ---- Stage 2 — contradictions + synthesis (parallel) ---------------------
   onStage?.({ stage: "compare" });
-  const [contradictionSettled, synthesisSettled] = await Promise.allSettled([
-    callStage<ContradictionStageOutput>(
-      models.critique,
-      buildContradictionSystem({ claimTable, targetLang }),
-      userText,
-      parseContradictionStage,
-      signal,
-      CONTRADICTION_MAX_TOKENS,
+  const settled = await Promise.allSettled([
+    runStage(
+      "contradictions",
+      () =>
+        callStage<ContradictionStageOutput>(
+          models.critique,
+          buildContradictionSystem({ claimTable, targetLang }),
+          userText,
+          parseContradictionStage,
+          signal,
+          CONTRADICTION_MAX_TOKENS,
+        ),
+      (value) => {
+        // The gate: model refs → real claims, with citations that already verified
+        // against chunk text. Anything unresolvable is dropped here, not rendered.
+        const usable = groundContradictions(value.contradictions, table);
+        // Reading as "no contradictions" would be a wrong finding, not an empty one.
+        if (value.contradictions.length > 0 && usable.length === 0) {
+          throw new Error("None of the contradictions pointed at real claims of two papers");
+        }
+        contradictions = usable;
+      },
     ),
-    callStage<SynthesisStageOutput>(
-      models.synthesize,
-      buildSynthesisSystem({
-        claimTable,
-        targetLang,
-        titles: papers.map((p) => p.title),
-      }),
-      userText,
-      parseSynthesisStage,
-      signal,
-      SYNTHESIS_MAX_TOKENS,
+    runStage(
+      "synthesis",
+      () =>
+        callStage<SynthesisStageOutput>(
+          models.synthesize,
+          buildSynthesisSystem({
+            claimTable,
+            targetLang,
+            titles: papers.map((p) => p.title),
+          }),
+          userText,
+          parseSynthesisStage,
+          signal,
+          SYNTHESIS_MAX_TOKENS,
+        ),
+      (value) => {
+        consensus = value.consensus;
+        divergences = value.divergences;
+        readingOrder = resolveReadingOrder(value.readingOrder, papers);
+        synthesis = value.synthesis;
+      },
     ),
   ]);
+  await saving;
 
-  const rethrowIfFatal = (err: unknown): void => {
-    if (err instanceof StageAbortError) {
-      throw new CrossAnalysisError("aborted", "Comparison aborted");
-    }
-    if (err instanceof CrossAnalysisError) throw err;
-  };
-
-  let contradictions: Contradiction[] = [];
-  if (contradictionSettled.status === "fulfilled") {
-    accrue(contradictionSettled.value);
-    // The gate: model refs → real claims, with citations that already verified
-    // against chunk text. Anything unresolvable is dropped here, not rendered.
-    contradictions = groundContradictions(
-      contradictionSettled.value.value.contradictions,
-      table,
-    );
-  } else {
-    rethrowIfFatal(contradictionSettled.reason);
-    failedStages.push(
-      `contradictions (${stageFailureDetail(contradictionSettled.reason)})`,
-    );
+  for (const result of settled) {
+    if (result.status === "rejected") throw result.reason;
   }
-
-  let consensus: string[] = [];
-  let divergences: string[] = [];
-  let readingOrder: ReadingStep[] = resolveReadingOrder([], papers);
-  let synthesis = "";
-  if (synthesisSettled.status === "fulfilled") {
-    accrue(synthesisSettled.value);
-    const value = synthesisSettled.value.value;
-    consensus = value.consensus;
-    divergences = value.divergences;
-    readingOrder = resolveReadingOrder(value.readingOrder, papers);
-    synthesis = value.synthesis;
-  } else {
-    rethrowIfFatal(synthesisSettled.reason);
-    failedStages.push(
-      `synthesis (${stageFailureDetail(synthesisSettled.reason)})`,
-    );
+  // A provider may report a cancel as an ordinary failure.
+  if (signal?.aborted) {
+    throw new CrossAnalysisError("aborted", "Comparison aborted");
   }
 
   onStage?.({ stage: "done" });
 
-  const payload: CrossAnalysisPayload = {
-    matrix,
-    contradictions,
-    consensus,
-    divergences,
-    readingOrder,
-    synthesis,
-  };
-
   return {
-    payload,
-    papers,
-    usage: toAnalysisUsage(usage, costUsd),
+    ...snapshot(),
     // Never "error": the code-built matrix is always a usable result, so a
     // total AI failure is a draft, not a dead row.
-    status: failedStages.length > 0 ? "draft" : "ready",
+    status: pending.size > 0 ? "draft" : "ready",
     ...(failedStages.length > 0
       ? { fallbackReason: failedStages.join("; ") }
       : {}),
