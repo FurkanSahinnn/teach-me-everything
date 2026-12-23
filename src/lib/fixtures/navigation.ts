@@ -1,6 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  CalendarCheck,
   FileSearch,
+  GraduationCap,
   Settings,
   Headphones,
   Home,
@@ -21,7 +23,17 @@ export type NavItem = {
   labelEn: string;
   icon: LucideIcon;
   workspaceScoped?: boolean;
+  /** Sidebar group of a workspace page; without one the item stands alone. */
+  group?: NavGroupKey;
 };
+
+export type NavGroupKey = "sources" | "study" | "explore";
+
+export const WORKSPACE_GROUPS: { key: NavGroupKey; label: string; labelEn: string }[] = [
+  { key: "sources", label: "Kaynak ve notlar", labelEn: "Sources and notes" },
+  { key: "study", label: "Çalış", labelEn: "Study" },
+  { key: "explore", label: "Keşfet", labelEn: "Explore" },
+];
 
 export const PRIMARY_NAV: NavItem[] = [
   {
@@ -30,6 +42,13 @@ export const PRIMARY_NAV: NavItem[] = [
     label: "Kontrol paneli",
     labelEn: "Dashboard",
     icon: Home,
+  },
+  {
+    key: "today",
+    href: "/today",
+    label: "Bugün",
+    labelEn: "Today",
+    icon: CalendarCheck,
   },
 ];
 
@@ -49,6 +68,7 @@ export const WORKSPACE_NAV: NavItem[] = [
     labelEn: "Chat",
     icon: MessagesSquare,
     workspaceScoped: true,
+    group: "sources",
   },
   {
     key: "notes",
@@ -57,38 +77,7 @@ export const WORKSPACE_NAV: NavItem[] = [
     labelEn: "Notes",
     icon: NotebookPen,
     workspaceScoped: true,
-  },
-  {
-    key: "flash",
-    href: "/w/{id}/cards",
-    label: "Kartlar",
-    labelEn: "Flashcards",
-    icon: SquareStack,
-    workspaceScoped: true,
-  },
-  {
-    key: "quiz",
-    href: "/w/{id}/quiz",
-    label: "Quiz",
-    labelEn: "Quiz",
-    icon: Notebook,
-    workspaceScoped: true,
-  },
-  {
-    key: "mindmap",
-    href: "/w/{id}/map",
-    label: "Zihin Haritası",
-    labelEn: "Mind Map",
-    icon: Network,
-    workspaceScoped: true,
-  },
-  {
-    key: "audio",
-    href: "/w/{id}/audio",
-    label: "Ses Özeti",
-    labelEn: "Audio Overview",
-    icon: Headphones,
-    workspaceScoped: true,
+    group: "sources",
   },
   {
     key: "research",
@@ -97,6 +86,43 @@ export const WORKSPACE_NAV: NavItem[] = [
     labelEn: "Research",
     icon: Radar,
     workspaceScoped: true,
+    group: "sources",
+  },
+  {
+    key: "flash",
+    href: "/w/{id}/cards",
+    label: "Kartlar",
+    labelEn: "Flashcards",
+    icon: SquareStack,
+    workspaceScoped: true,
+    group: "study",
+  },
+  {
+    key: "quiz",
+    href: "/w/{id}/quiz",
+    label: "Quiz",
+    labelEn: "Quiz",
+    icon: Notebook,
+    workspaceScoped: true,
+    group: "study",
+  },
+  {
+    key: "audio",
+    href: "/w/{id}/audio",
+    label: "Ses Özeti",
+    labelEn: "Audio Overview",
+    icon: Headphones,
+    workspaceScoped: true,
+    group: "study",
+  },
+  {
+    key: "study",
+    href: "/w/{id}/study",
+    label: "Ders planı",
+    labelEn: "Study plan",
+    icon: GraduationCap,
+    workspaceScoped: true,
+    group: "study",
   },
   {
     key: "roadmap",
@@ -105,6 +131,16 @@ export const WORKSPACE_NAV: NavItem[] = [
     labelEn: "Roadmap",
     icon: Route,
     workspaceScoped: true,
+    group: "study",
+  },
+  {
+    key: "mindmap",
+    href: "/w/{id}/map",
+    label: "Zihin Haritası",
+    labelEn: "Mind Map",
+    icon: Network,
+    workspaceScoped: true,
+    group: "explore",
   },
   {
     key: "analysis",
@@ -113,6 +149,7 @@ export const WORKSPACE_NAV: NavItem[] = [
     labelEn: "Analysis",
     icon: FileSearch,
     workspaceScoped: true,
+    group: "explore",
   },
 ];
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { Globe, Link2, Loader2, Sparkles } from "lucide-react";
+import { CheckCircle2, Globe, Link2, Loader2, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SourceNextSteps } from "@/components/sources/SourceNextSteps";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
@@ -47,6 +48,7 @@ export function AddUrlModal({
   const [running, setRunning] = useState(false);
   const [, setUnlockOpen] = useState(false);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [added, setAdded] = useState<{ id: string; title: string; sections: number } | null>(null);
   const cancelRef = useRef<AbortController | null>(null);
 
   // Reset transient state every time the modal re-opens.
@@ -56,6 +58,8 @@ export function AddUrlModal({
     if (open) {
       setInput("");
       setProvider(defaultProvider);
+      // Saving a new default provider must not drop the finished state.
+      if (previousForm.open !== open) setAdded(null);
     }
   }
 
@@ -129,18 +133,13 @@ export function AddUrlModal({
       if (apiKey !== undefined) ingestInput.apiKey = apiKey;
 
       const out = await ingestResearchUrl(ingestInput);
-      toast({
-        variant: "success",
-        title: pick("Kaynak eklendi", "Source added"),
-        description: `${out.source.title} · ${out.chunkCount} ${pick("chunk", "chunks")}`,
-      });
       // Persist the user's provider choice if they overrode the default in
       // this run — keeps the next session friction-free.
       if (provider !== defaultProvider) {
         setModelBinding("researchProvider", provider);
       }
       if (onIngested) onIngested(out.source.id);
-      onClose();
+      setAdded({ id: out.source.id, title: out.source.title, sections: out.chunkCount });
     } catch (err) {
       const message =
         err instanceof ResearchError
@@ -163,6 +162,37 @@ export function AddUrlModal({
     cancelRef.current?.abort();
   }
 
+  if (added) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        size="md"
+        title={
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-ok" aria-hidden />
+            {pick("Kaynak eklendi", "Source added")}
+          </div>
+        }
+        description={pick("Şimdi ne yapmak istersin?", "What would you like to do next?")}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => { setAdded(null); setInput(""); }}>
+              {pick("Bir tane daha ekle", "Add another")}
+            </Button>
+            <Button size="sm" onClick={onClose}>{pick("Kapat", "Close")}</Button>
+          </div>
+        }
+      >
+        <div className="space-y-3" role="status">
+          <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{added.title}</p>
+          <p className="text-xs text-ink-3">{pick(`${added.sections} bölüm`, `${added.sections} sections`)}</p>
+          <SourceNextSteps workspaceId={workspaceId} sourceId={added.id} title={added.title} onNavigate={onClose} />
+        </div>
+      </Modal>
+    );
+  }
+
   return (
     <>
       <Modal
@@ -176,8 +206,8 @@ export function AddUrlModal({
           </div>
         }
         description={pick(
-          "URL, DOI veya arXiv ID yapıştır. İçerik tek bir kaynağa indirilir, parçalanır ve chat'te kullanılır.",
-          "Paste a URL, DOI, or arXiv id. Content is fetched into a single source, chunked, and made available in chat.",
+          "URL, DOI veya arXiv kimliği yapıştır. İçerik tek bir kaynak olarak indirilir ve sohbette kullanılır.",
+          "Paste a URL, DOI, or arXiv id. The content is saved as a single source you can use in chat.",
         )}
         footer={
           <div className="flex items-center justify-between gap-3">

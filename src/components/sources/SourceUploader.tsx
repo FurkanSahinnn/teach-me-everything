@@ -19,6 +19,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { SourceNextSteps } from "@/components/sources/SourceNextSteps";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
@@ -107,16 +108,16 @@ export function SourceUploadProvider({
                 `${notice.presetLabel} key missing`,
               ),
               description: pick(
-                "Embedding atlandı. Ayarlardan ekleyince retrieval'a hazır.",
-                "Embedding skipped. Add it in Settings to enable retrieval.",
+                "Kaynak okunabilir ama henüz aramaya hazır değil. Anahtarı Ayarlar'dan ekle.",
+                "The source can be read but is not ready for search yet. Add the key in Settings.",
               ),
             }
           : {
               variant: "warn",
-              title: pick("Embedding tamamlanamadı", "Embedding failed"),
+              title: pick("Arama dizini hazırlanamadı", "Search index failed"),
               description: pick(
-                "Kaynak okunabilir kaldı. Ayarlar → Embedding bölümünden tekrar deneyebilirsin.",
-                "The source remains readable. Retry from Settings → Embedding.",
+                "Kaynak okunabilir durumda. Ayarlar → Arama dizini bölümünden tekrar deneyebilirsin.",
+                "The source can still be read. Retry from Settings → Search index.",
               ),
             },
       ),
@@ -281,8 +282,8 @@ export function SourceUploadProvider({
         onClose={() => setOpen(false)}
         title={pick("Yükleme kuyruğu", "Upload queue")}
         description={pick(
-          "PDF/MD/TXT lokal olarak parse ediliyor; metin Dexie'ye chunk'lanıp kaydediliyor.",
-          "PDF/MD/TXT parsed locally; text is chunked and stored in Dexie.",
+          "Dosyalar bu cihazda okunur ve kaydedilir. Biten dosyada sıradaki adımı seçebilirsin.",
+          "Files are read and saved on this device. Pick the next step on a finished file.",
         )}
         size="lg"
         footer={
@@ -314,6 +315,7 @@ export function SourceUploadProvider({
               <UploadRow
                 key={q.id}
                 item={q}
+                onNavigate={() => setOpen(false)}
                 onRetry={retry}
                 onDismiss={dismissUpload}
               />
@@ -329,8 +331,10 @@ function UploadRow({
   item,
   onRetry,
   onDismiss,
+  onNavigate,
 }: {
   item: QueueItem;
+  onNavigate: () => void;
   onRetry: (id: string) => void;
   onDismiss: (id: string) => void;
 }) {
@@ -359,19 +363,25 @@ function UploadRow({
             {fmtBytes(item.file.size)}
           </span>
         </div>
-        <div className="mt-1 h-1 overflow-hidden rounded-full bg-paper-3">
-          <div
-            className={cn(
-              "h-full rounded-full transition-[width] duration-[200ms]",
-              item.status === "error"
-                ? "bg-err"
-                : item.status === "ready"
-                  ? "bg-ok"
-                  : "bg-accent",
-            )}
-            style={{ width: `${item.progress}%` }}
+        {item.status === "ready" && item.sourceId ? (
+          <SourceNextSteps
+            workspaceId={item.workspaceId}
+            sourceId={item.sourceId}
+            title={item.file.name}
+            onNavigate={onNavigate}
+            className="mt-1.5"
           />
-        </div>
+        ) : (
+          <div className="mt-1 h-1 overflow-hidden rounded-full bg-paper-3">
+            <div
+              className={cn(
+                "h-full rounded-full transition-[width] duration-[200ms]",
+                item.status === "error" ? "bg-err" : "bg-accent",
+              )}
+              style={{ width: `${item.progress}%` }}
+            />
+          </div>
+        )}
         {item.error ? (
           <p className="mt-1 text-[12px] text-err">{item.error}</p>
         ) : null}

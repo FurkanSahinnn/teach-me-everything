@@ -127,12 +127,12 @@ export default function ModelsSettingsPage() {
       ))}
       <SettingsSection title={pick("Kaynaklar", "Sources")}>
         <SettingsGroup>
-          <ModelRow label={pick("Embedding modeli", "Embedding model")}
+          <ModelRow label={pick("Arama modeli (embedding)", "Search model (embedding)")}
             value={modelBindings.embedPresetId}
             onChange={(v) => chooseModel("embedPresetId", v)}
             options={visibleEmbedOptions}
-            hint={pick("Yeni kaynaklar için geçerlidir. Mevcut kaynakları Embedding sayfasından yeniden işle.",
-              "Applies to new sources. Reprocess existing sources from the Embedding page.")} />
+            hint={pick("Yeni kaynaklar için geçerlidir. Mevcut kaynakları Arama dizini sayfasından yeniden işle.",
+              "Applies to new sources. Reprocess existing sources from the Search index page.")} />
         </SettingsGroup>
       </SettingsSection>
     </SettingsPage>

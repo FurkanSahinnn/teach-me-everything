@@ -14,6 +14,7 @@ vi.mock("@/lib/ai/concept-extraction", () => ({
 }));
 vi.mock("@/lib/ai/anthropic-credential", () => ({
   resolveChatCredentialForPreset: async () => ({ apiKey: "lan-key" }),
+  resolvePresetEndpoint: () => ({ keyless: true }),
 }));
 
 afterEach(cleanup);

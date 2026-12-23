@@ -2,6 +2,7 @@
 
 import { ArrowRight, ArrowUpRight, BookOpen, Check, Globe2, ListChecks, Loader2, Plus, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
+import { SourceNextSteps } from "@/components/sources/SourceNextSteps";
 import { Button } from "@/components/ui/Button";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { SearchResultItem } from "@/lib/research/search/types";
@@ -106,7 +107,9 @@ export function ResearchResults({
                     <p className="mt-2 rounded-lg border border-err/35 bg-err/10 px-2 py-1.5 text-xs text-ink [overflow-wrap:anywhere]" role="alert">{progress.message}</p>
                   ) : null}
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {sourceId ? (
+                    {progress?.kind === "added" && !importing ? (
+                      <SourceNextSteps workspaceId={workspaceId} sourceId={progress.sourceId} title={title} />
+                    ) : sourceId ? (
                       <Link href={`/w/${workspaceId}/read/${sourceId}`} aria-label={pick(`Kaynağı aç · ${title}`, `Open source · ${title}`)}
                         className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-accent-soft bg-accent-wash px-2.5 text-xs font-semibold text-accent-ink hover:border-accent focus-visible:outline-2 focus-visible:outline-accent">
                         <BookOpen className="size-3.5" aria-hidden />{pick("Kaynağı aç", "Open source")}

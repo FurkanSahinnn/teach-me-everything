@@ -17,6 +17,7 @@ import {
   deriveGenLocale,
   type ContentLangMode,
 } from "@/lib/ai/content-language";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { findChatOption } from "@/lib/ai/model-options";
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
@@ -231,12 +232,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
       footer={
         <div className="flex items-center justify-between gap-3">
           <span className="font-mono text-[11px] text-ink-3">
-            {estimatedCost <= 0
-              ? pick("Tahmini maliyet: ücretsiz", "Estimated cost: free")
-              : pick(
-                  `Tahmini maliyet: ~$${estimatedCost.toFixed(3)}`,
-                  `Estimated cost: ~$${estimatedCost.toFixed(3)}`,
-                )}
+            {`${pick("Tahmini maliyet", "Estimated cost")}: ${estimatedCostText(estimatedCost, chatOption?.presetId, pick)}`}
           </span>
           <div className="flex items-center gap-2">
             {running ? (

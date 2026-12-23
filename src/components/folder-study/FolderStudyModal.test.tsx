@@ -16,6 +16,7 @@ vi.mock("@/i18n/IntlProvider", () => ({ useLocalePick: () => (_tr: string, en: s
 // Boundaries: the stored key and the provider that would receive the notes.
 vi.mock("@/lib/ai/anthropic-credential", () => ({
   resolveChatCredentialForPreset: async () => ({ apiKey: "test-key" }),
+  resolvePresetEndpoint: () => ({ keyless: false }),
 }));
 vi.mock("@/lib/ai/providers/registry", () => ({
   getChatProvider: () => ({

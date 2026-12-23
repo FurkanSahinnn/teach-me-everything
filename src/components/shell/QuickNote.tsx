@@ -13,7 +13,8 @@ import { Save } from "@/components/icons";
 export function QuickNote({ workspaceId, onClose }: { workspaceId: string | undefined; onClose: () => void }) {
   const pick = useLocalePick();
   const { toast } = useToast();
-  const workspaces = useWorkspaces();
+  // The open workspace stays a valid target even when it is archived.
+  const workspaces = useWorkspaces(true).filter((w) => w.archivedAt === null || w.id === workspaceId);
   const [target, setTarget] = useState(workspaceId ?? "");
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);

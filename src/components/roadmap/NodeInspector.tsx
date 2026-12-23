@@ -24,6 +24,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { resolveRoadmapCredential, runRoadmapSubtask, runRoadmapTranslate, RoadmapGenError } from "@/lib/ai/roadmap-gen";
 import { FlashcardGenError, runFlashcardGen } from "@/lib/ai/flashcard-gen";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { findChatOption } from "@/lib/ai/model-options";
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { createDeck, getDeck, saveGeneratedFlashcards } from "@/lib/db/flashcards";
@@ -298,10 +299,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
           `${result.cards.length} kart üretildi`,
           `${result.cards.length} cards created`,
         ),
-        description:
-          result.estimatedCostUsd > 0
-            ? `~$${result.estimatedCostUsd.toFixed(3)}`
-            : pick("ücretsiz", "free"),
+        description: estimatedCostText(result.estimatedCostUsd, option.presetId, pick),
       });
       if (mountedRef.current) router.push(`/w/${roadmap.workspaceId}/cards?deck=${encodeURIComponent(deckId)}`);
     } catch (err) {
@@ -359,9 +357,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
         ...(authKind ? { authKind } : {}),
       });
       const keptOld = await openStudyNote(composeLessonNote(node.title, result.body));
-      const cost = result.estimatedCostUsd > 0
-        ? `~$${result.estimatedCostUsd.toFixed(3)}`
-        : pick("ücretsiz", "free");
+      const cost = estimatedCostText(result.estimatedCostUsd, option.presetId, pick);
       toast({
         variant: "success",
         title: pick("Ders oluşturuldu", "Lesson created"),

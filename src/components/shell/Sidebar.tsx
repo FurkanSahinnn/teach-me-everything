@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { Layers, PanelLeftClose, PanelLeftOpen, Plus } from "@/components/icons";
 import { Brand } from "@/components/shell/Brand";
-import { FOOTER_NAV, PRIMARY_NAV, WORKSPACE_NAV, resolveHref, type NavItem } from "@/lib/fixtures/navigation";
+import { FOOTER_NAV, PRIMARY_NAV, WORKSPACE_GROUPS, WORKSPACE_NAV, resolveHref, type NavItem } from "@/lib/fixtures/navigation";
 import { usePrefs } from "@/stores/prefs";
 import { useWorkspaces } from "@/lib/db/hooks";
 import { useLocalePick } from "@/i18n/IntlProvider";
@@ -24,13 +24,15 @@ export function Sidebar({ workspaceId, onNavigate = () => {}, collapsed = false,
   const pathname = usePathname().replace(/\/$/, "");
   const pick = useLocalePick();
   const audioEnabled = usePrefs((s) => s.podcastFeatureEnabled);
-  const workspaces = useWorkspaces(false) ?? [];
-  const active = workspaces.find((w) => w.id === workspaceId);
+  const allWorkspaces = useWorkspaces(true) ?? [];
+  const workspaces = allWorkspaces.filter((w) => w.archivedAt === null);
+  // An archived workspace can still be opened by link.
+  const active = allWorkspaces.find((w) => w.id === workspaceId);
   const recent = workspaces.filter((w) => w.id !== workspaceId).slice(0, 5);
   const toggle = collapsed ? pick("Kenar çubuğunu aç", "Expand sidebar") : pick("Kenar çubuğunu daralt", "Collapse sidebar");
 
   useEffect(() => {
-    if (pathname === "/workspaces" || pathname === "/dashboard" || pathname.startsWith("/w/")) {
+    if (pathname === "/workspaces" || pathname === "/dashboard" || pathname === "/today" || pathname.startsWith("/w/")) {
       sessionStorage.setItem("tme:settings-return", pathname + (workspaceId ? window.location.search : ""));
     }
   }, [pathname, workspaceId]);
@@ -57,6 +59,7 @@ export function Sidebar({ workspaceId, onNavigate = () => {}, collapsed = false,
     );
   }
 
+  const pages = WORKSPACE_NAV.filter((item) => item.key !== "audio" || audioEnabled);
   const all = pick("Çalışma alanları", "Workspaces");
   const create = pick("Yeni çalışma alanı", "New workspace");
   return (
@@ -91,7 +94,20 @@ export function Sidebar({ workspaceId, onNavigate = () => {}, collapsed = false,
                 {!collapsed && <span className="truncate text-sm font-semibold">{pick(active.name, active.nameEn ?? active.name)}</span>}
               </div>
             )}
-            {WORKSPACE_NAV.filter((item) => item.key !== "audio" || audioEnabled).map(itemLink)}
+            {pages.filter((item) => !item.group).map(itemLink)}
+            {WORKSPACE_GROUPS.map((group) => {
+              const items = pages.filter((item) => item.group === group.key);
+              if (!items.length) return null;
+              const name = pick(group.label, group.labelEn);
+              return (
+                <div key={group.key} role="group" aria-label={name} className="space-y-0.5">
+                  {collapsed
+                    ? <div aria-hidden className="mx-2 my-2 border-t border-rule" />
+                    : <p aria-hidden className="truncate px-3 pt-3 pb-1 text-xs font-semibold text-ink-3">{name}</p>}
+                  {items.map(itemLink)}
+                </div>
+              );
+            })}
           </div>
         )}
         <div className="space-y-0.5 border-t border-rule pt-3">

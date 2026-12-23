@@ -102,6 +102,21 @@ describe("SourceUploadProvider", () => {
     await waitFor(async () => expect(await db.sources.count()).toBe(0));
   });
 
+  it("offers the next step on the row of a finished file, not on a failed one", async () => {
+    h.parseText.mockImplementation(async (file: File) => {
+      if (file.name === "bad.txt") throw new Error("boom");
+      return parsed;
+    });
+    mount([txt("good.txt"), txt("bad.txt")]);
+
+    const read = await screen.findByRole("link", { name: "Read · good.txt" });
+    const id = (await db.sources.toArray()).find((s) => s.title === "good")!.id;
+    expect(read).toHaveAttribute("href", `/w/ws/read/${id}`);
+    await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("link", { name: /bad\.txt/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/chunk|Dexie|embedding/i)).not.toBeInTheDocument();
+  });
+
   it("reuses the source row when a failed file is retried", async () => {
     h.parseText.mockRejectedValueOnce(new Error("boom")).mockResolvedValue(parsed);
     mount([txt("r.txt")]);

@@ -74,10 +74,10 @@ export function EmbedSection() {
       setProbes((prev) => ({ ...prev, [id]: fresh }));
       toast({
         variant: "success",
-        title: pick("Embedding silindi", "Embeddings deleted"),
+        title: pick("Arama dizini silindi", "Search index deleted"),
         description: pick(
-          `${cleared} chunk vektörü temizlendi.`,
-          `Cleared vectors from ${cleared} chunk(s).`,
+          `${cleared} bölüm dizinden silindi.`,
+          `Removed ${cleared} section(s) from the index.`,
         ),
       });
       setConfirmId(null);
@@ -104,13 +104,13 @@ export function EmbedSection() {
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-ink-3" aria-hidden />
             <h3 className="font-serif text-[15px] font-medium">
-              {pick("Embedding tutarlılığı", "Embedding consistency")}
+              {pick("Arama dizini (embedding) tutarlılığı", "Search index (embedding) consistency")}
             </h3>
           </div>
           <p className="mt-1 text-[12.5px] text-ink-3">
             {pick(
-              "Aynı workspace içinde farklı modellerle gömülmüş chunks retrieval'da atlanır. Tek modele yeniden göm veya embedding'leri tamamen sil.",
-              "Chunks embedded with different models are skipped during retrieval. Reembed to a single model, or delete embeddings entirely.",
+              "Aynı çalışma alanında farklı modellerle dizine eklenen bölümler aramada atlanır. Dizini tek modelle yeniden oluştur veya tamamen sil.",
+              "Sections indexed with a different model are skipped in search. Rebuild the index with one model, or delete it entirely.",
             )}
           </p>
         </div>
@@ -132,13 +132,13 @@ export function EmbedSection() {
             const statusLabel =
               status === "not-embedded"
                 ? pick(
-                    `Gömülü değil · ${total} chunk gömme bekliyor`,
-                    `Not embedded · ${total} chunks awaiting embedding`,
+                    `Dizinde değil · ${total} bölüm bekliyor`,
+                    `Not indexed · ${total} sections waiting`,
                   )
                 : status === "mismatch"
                   ? pick(
-                      `${toReembed} chunk farklı model · uyumsuz`,
-                      `${toReembed} chunks on a different model · mismatch`,
+                      `${toReembed} bölüm farklı modelde · uyumsuz`,
+                      `${toReembed} sections on a different model · mismatch`,
                     )
                   : pick("Tutarlı.", "Consistent.");
 
@@ -157,15 +157,15 @@ export function EmbedSection() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button size="sm" onClick={() => setOpenWorkspaceId(w.id)}>
-                    {pick("Yeniden göm…", "Reembed…")}
+                    {pick("Yeniden oluştur…", "Rebuild…")}
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => setConfirmId(w.id)}
                     disabled={embedded === 0}
-                    aria-label={pick("Embedding'i sil", "Delete embeddings")}
-                    title={pick("Embedding'i sil", "Delete embeddings")}
+                    aria-label={pick("Arama dizinini sil", "Delete search index")}
+                    title={pick("Arama dizinini sil", "Delete search index")}
                     className="text-err hover:text-err disabled:text-ink-3"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -188,14 +188,14 @@ export function EmbedSection() {
       <Modal
         open={confirmId !== null}
         onClose={deleting ? () => {} : () => setConfirmId(null)}
-        title={pick("Embedding'i sil?", "Delete embeddings?")}
+        title={pick("Arama dizini silinsin mi?", "Delete search index?")}
         description={pick(
           confirmWs
-            ? `"${confirmWs.name}" workspace'indeki tüm chunk vektörleri silinecek. Metin ve kartlar kalır; arama tekrar çalışmadan önce yeniden gömme gerekir.`
-            : "Tüm chunk vektörleri silinecek.",
+            ? `"${confirmWs.name}" çalışma alanının arama dizini silinecek. Metin ve kartlar kalır; arama için dizinin yeniden oluşturulması gerekir.`
+            : "Arama dizininin tamamı silinecek.",
           confirmWs
-            ? `All chunk vectors in "${confirmWs.name}" will be deleted. Text and cards stay; retrieval needs a reembed before it works again.`
-            : "All chunk vectors will be deleted.",
+            ? `The search index of "${confirmWs.name}" will be deleted. Text and cards stay; search needs the index rebuilt before it works again.`
+            : "The whole search index will be deleted.",
         )}
         size="sm"
         closeOnBackdrop={!deleting}

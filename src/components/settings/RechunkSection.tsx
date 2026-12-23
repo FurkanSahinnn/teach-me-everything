@@ -80,20 +80,20 @@ export function RechunkSection() {
       setFailures(report.failed.map(({ item, message }) => `${item.source.title}: ${message}`));
       toast({
         variant: failed > 0 ? "error" : "success",
-        title: pick("Yeniden parçalandı", "Re-chunked"),
+        title: pick("Yeniden bölümlendi", "Sections rebuilt"),
         description: pick(
           `${report.done.length} kaynak yenilendi${failed ? `, ${failed} başarısız` : ""}${
             report.skipped.length ? `, ${report.skipped.length} atlandı` : ""
-          }. Embedding'ler sıfırlandı; Embedding tutarlılığı bölümünden yeniden göm.`,
+          }. Arama dizini sıfırlandı; Arama dizini tutarlılığı bölümünden yeniden oluştur.`,
           `${report.done.length} source(s) rebuilt${failed ? `, ${failed} failed` : ""}${
             report.skipped.length ? `, ${report.skipped.length} skipped` : ""
-          }. Embeddings were reset; reembed from the Embedding consistency section.`,
+          }. The search index was reset; rebuild it from the Search index consistency section.`,
         ),
       });
     } catch (err) {
       toast({
         variant: "error",
-        title: pick("Yeniden parçalama başarısız", "Re-chunk failed"),
+        title: pick("Yeniden bölümleme başarısız", "Rebuilding sections failed"),
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -113,8 +113,8 @@ export function RechunkSection() {
           </div>
           <p className="mt-1 text-[12.5px] text-ink-3">
             {pick(
-              "Kaynakları güncel parçalayıcıyla yeniden üret. Embedding'ler sıfırlanır. Kart, sohbet, ders, analiz ve vurgulardaki eski parça bağlantıları geçersiz kalabilir; ilgili içerikleri yeniden üretmen gerekebilir.",
-              "Rebuild sources with the current chunker. Embeddings are reset. Existing chunk links in cards, chats, lessons, analyses and highlights may stop working; you may need to regenerate the related content.",
+              "Kaynakları güncel yöntemle yeniden bölümlere (chunk) ayır. Arama dizini sıfırlanır. Kart, sohbet, ders, analiz ve vurgulardaki eski bölüm bağlantıları geçersiz kalabilir; ilgili içerikleri yeniden üretmen gerekebilir.",
+              "Split sources into sections (chunks) again with the current method. The search index is reset. Existing section links in cards, chats, lessons, analyses and highlights may stop working; you may need to regenerate the related content.",
             )}
           </p>
         </div>
@@ -134,7 +134,7 @@ export function RechunkSection() {
             const label = isRunning
               ? pick(
                   `Yeniden parçalanıyor · ${running.done}/${running.total}`,
-                  `Re-chunking · ${running.done}/${running.total}`,
+                  `Rebuilding sections · ${running.done}/${running.total}`,
                 )
               : pick(
                   `${runnable} kaynak yenilenebilir${
@@ -159,7 +159,7 @@ export function RechunkSection() {
                   onClick={() => void handleRun(w.id)}
                   disabled={runnable === 0 || running !== null}
                 >
-                  {pick("Yeniden parçala", "Re-chunk")}
+                  {pick("Yeniden bölümle", "Rebuild sections")}
                 </Button>
               </div>
             );

@@ -92,8 +92,8 @@
     "karta_ekle": "Add to card",
     "chat_unauthorized": "Key was rejected (401). Verify your key is correct.",
     "interrupted": "interrupted",
-    "embedding_failed": "Embedding failed",
-    "embedding_provider_missing": "No OpenAI key — retrieval disabled",
+    "embedding_failed": "Search index failed",
+    "embedding_provider_missing": "No OpenAI key — source search is off",
     "tool_add_flashcard": "Add flashcard",
     "tool_pending": "Working…",
     "flashcard_added": "Card added",
@@ -143,7 +143,7 @@
       "providers": "Providers",
       "models": "Models",
       "usage": "Usage",
-      "embedding": "Embedding",
+      "embedding": "Search index (embedding)",
       "research": "Search & research",
       "audio": "Audio",
       "concepts": "Concepts",
@@ -339,16 +339,16 @@
     "title": "Storage",
     "desc": "How much space the browser has reserved for this app, and how much is in use.",
     "used_of": "{used} MB / {total} MB",
-    "warn_warn": "Storage is 75% full — consider clearing embeddings.",
+    "warn_warn": "Storage is 75% full — consider clearing the search index.",
     "warn_critical": "Storage is critically full — new content may fail to save.",
-    "prune_hint": "Drop embedding vectors; text and cards stay intact.",
-    "prune_cta": "Clear embeddings",
-    "prune_confirm_title": "Clear embeddings?",
-    "prune_confirm_desc": "All chunk vectors will be deleted. Citation search will need to re-embed before working again.",
+    "prune_hint": "Delete the search index (embeddings); text and cards stay intact.",
+    "prune_cta": "Clear search index",
+    "prune_confirm_title": "Clear search index?",
+    "prune_confirm_desc": "The search index of every source will be deleted. Citation search only works again after the index is rebuilt.",
     "prune_confirm_cta": "Yes, clear",
     "cancel": "Cancel",
     "pruned_title": "Cleared",
-    "pruned_desc": "Embeddings removed from {count} chunk(s).",
+    "pruned_desc": "Removed {count} section(s) from the search index.",
     "prune_failed_title": "Cleanup failed"
   },
   "cost": {
@@ -589,22 +589,22 @@
     },
     "embed": {
       "button": {
-        "idle": "Embed as source",
-        "synced": "Embedded",
-        "dirty": "Sync embedding",
-        "embedding": "Embedding…",
+        "idle": "Add as source",
+        "synced": "Added",
+        "dirty": "Update source",
+        "embedding": "Adding…",
         "error_retry": "Retry"
       },
       "tooltip": {
         "cost_preview": "≈ ${cost} ({tokens} tokens)",
         "last_synced_at": "Last synced: {time}",
-        "synced": "Embedded and in sync",
-        "embedding": "Embedding the note as a source…"
+        "synced": "Added as a source and up to date",
+        "embedding": "Adding the note as a source…"
       },
       "menu": {
-        "trigger_aria": "Embed options",
+        "trigger_aria": "Source options",
         "auto_sync_label": "Auto-sync on save",
-        "auto_sync_description": "Re-embeds the note ~5 seconds after you stop typing. Skipped when the cost cap is exceeded."
+        "auto_sync_description": "Updates the source ~5 seconds after you stop typing. Skipped when the cost cap is exceeded."
       }
     },
     "tree": {
@@ -653,7 +653,7 @@
         "cancel": "Cancel"
       },
       "embed_badge": {
-        "tooltip": "Embedded as source"
+        "tooltip": "Added as a source"
       }
     },
     "backlinks": {
@@ -706,13 +706,13 @@
       "missing_link_toast": "“{title}” doesn't exist yet — created a new note.",
       "missing_link_kind_toast": "{kind} “{target}” isn't in this workspace.",
       "navigate_failed_toast": "Couldn't open that link.",
-      "embed_toast_success": "Embedded — {chunks} chunks, ≈ ${cost}",
-      "embed_toast_success_reused": "Already in sync — nothing to re-embed.",
-      "embed_toast_error": "Embedding failed: {message}",
-      "embed_toast_missing_prereq": "Embedding can't run — check your embed preset and provider in Settings.",
-      "embed_toast_no_key": "No API key for the selected embedding provider — add one in Settings → Providers.",
+      "embed_toast_success": "Added — {chunks} sections, ≈ ${cost}",
+      "embed_toast_success_reused": "Already up to date — nothing to add again.",
+      "embed_toast_error": "Could not add: {message}",
+      "embed_toast_missing_prereq": "Could not add the note — check the search model (embedding) and provider in Settings.",
+      "embed_toast_no_key": "No API key for the selected search model (embedding) provider — add one in Settings → Providers.",
       "embed_toast_cost_cap_reached": "Cost cap exceeded (>${cap}). Auto-sync skipped — sync manually.",
-      "embed_toast_auto_synced": "Auto-synced — {chunks} chunks.",
+      "embed_toast_auto_synced": "Auto-synced — {chunks} sections.",
       "view_mode": "View mode",
       "mode_live": "Live preview",
       "mode_source": "Source",

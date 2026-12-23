@@ -279,6 +279,7 @@ export function FolderStudyModal({ workspaceId, folderId, onClose }: Props) {
           cards={proposal.cards}
           langMode={langMode}
           estimatedCostUsd={proposal.estimatedCostUsd}
+          presetId={proposal.origin.presetId}
           fallbackDeck={{ name: folderName, nameEn: folderName }}
           provenance={{ kind: "notes", notes: proposal.origin, model: proposal.model }}
         />

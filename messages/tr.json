@@ -92,8 +92,8 @@
     "karta_ekle": "Karta ekle",
     "chat_unauthorized": "Anahtar reddedildi (401). Anahtarın doğru olduğundan emin ol.",
     "interrupted": "kesildi",
-    "embedding_failed": "Embedding üretilemedi",
-    "embedding_provider_missing": "OpenAI anahtarı yok — retrieval kapalı",
+    "embedding_failed": "Arama dizini hazırlanamadı",
+    "embedding_provider_missing": "OpenAI anahtarı yok — kaynaklarda arama kapalı",
     "tool_add_flashcard": "Karta ekle",
     "tool_pending": "Çalışıyor…",
     "flashcard_added": "Kart eklendi",
@@ -143,7 +143,7 @@
       "providers": "Sağlayıcılar",
       "models": "Modeller",
       "usage": "Kullanım",
-      "embedding": "Embedding",
+      "embedding": "Arama dizini (embedding)",
       "research": "Arama ve araştırma",
       "audio": "Ses",
       "concepts": "Kavramlar",
@@ -339,16 +339,16 @@
     "title": "Depolama",
     "desc": "Tarayıcı bu uygulamaya ne kadar yer ayırdı, ne kadarı kullanılıyor.",
     "used_of": "{used} MB / {total} MB",
-    "warn_warn": "Alanın %75'i dolu — gömleri temizlemeyi düşünebilirsin.",
+    "warn_warn": "Alanın %75'i dolu — arama dizinini temizlemeyi düşünebilirsin.",
     "warn_critical": "Alan kritik seviyede — yeni içerik kaydedilemeyebilir.",
-    "prune_hint": "Embedding vektörlerini sil; metin ve kartlar dokunulmadan kalır.",
-    "prune_cta": "Embedding'leri temizle",
-    "prune_confirm_title": "Embedding'leri temizle?",
-    "prune_confirm_desc": "Tüm chunk'lardaki vektörler silinir. Citation arama için yeniden gömme gerekecek.",
+    "prune_hint": "Arama dizinini (embedding) sil; metin ve kartlar dokunulmadan kalır.",
+    "prune_cta": "Arama dizinini temizle",
+    "prune_confirm_title": "Arama dizini temizlensin mi?",
+    "prune_confirm_desc": "Tüm kaynakların arama dizini silinir. Alıntı araması, dizin yeniden oluşturulunca çalışır.",
     "prune_confirm_cta": "Evet, temizle",
     "cancel": "Vazgeç",
     "pruned_title": "Temizlendi",
-    "pruned_desc": "{count} chunk'tan embedding silindi.",
+    "pruned_desc": "{count} bölüm arama dizininden silindi.",
     "prune_failed_title": "Temizlik başarısız"
   },
   "cost": {
@@ -602,9 +602,9 @@
         "embedding": "Not kaynak olarak ekleniyor…"
       },
       "menu": {
-        "trigger_aria": "Embed seçenekleri",
+        "trigger_aria": "Kaynak seçenekleri",
         "auto_sync_label": "Kayıtta otomatik senkronize et",
-        "auto_sync_description": "Yazmayı bıraktıktan ~5 saniye sonra notu yeniden gömer. Maliyet sınırı aşılırsa atlanır."
+        "auto_sync_description": "Yazmayı bıraktıktan ~5 saniye sonra kaynağı günceller. Maliyet sınırı aşılırsa atlanır."
       }
     },
     "tree": {
@@ -653,7 +653,7 @@
         "cancel": "İptal"
       },
       "embed_badge": {
-        "tooltip": "Kaynak olarak gömüldü"
+        "tooltip": "Kaynak olarak eklendi"
       }
     },
     "backlinks": {
@@ -706,13 +706,13 @@
       "missing_link_toast": "“{title}” henüz yok — yeni not oluşturuldu.",
       "missing_link_kind_toast": "Bu çalışma alanında {kind} “{target}” yok.",
       "navigate_failed_toast": "Bu bağlantı açılamadı.",
-      "embed_toast_success": "Eklendi — {chunks} parça, ≈ ${cost}",
-      "embed_toast_success_reused": "Not zaten senkron — yeniden gömmeye gerek yok.",
+      "embed_toast_success": "Eklendi — {chunks} bölüm, ≈ ${cost}",
+      "embed_toast_success_reused": "Not zaten güncel — yeniden eklemeye gerek yok.",
       "embed_toast_error": "Eklenemedi: {message}",
-      "embed_toast_missing_prereq": "Embedding çalıştırılamıyor — Ayarlar'dan embed preset'i ve sağlayıcıyı kontrol et.",
-      "embed_toast_no_key": "Seçili embedding sağlayıcısı için anahtar yok — Ayarlar → Sağlayıcılar'dan ekle.",
+      "embed_toast_missing_prereq": "Not eklenemedi — Ayarlar'dan arama modelini (embedding) ve sağlayıcıyı kontrol et.",
+      "embed_toast_no_key": "Seçili arama modeli (embedding) sağlayıcısı için anahtar yok — Ayarlar → Sağlayıcılar'dan ekle.",
       "embed_toast_cost_cap_reached": "Maliyet sınırı aşıldı (>${cap}). Otomatik senkron atlandı — manuel senkronla.",
-      "embed_toast_auto_synced": "Otomatik senkronlandı — {chunks} parça.",
+      "embed_toast_auto_synced": "Otomatik senkronlandı — {chunks} bölüm.",
       "view_mode": "Görünüm modu",
       "mode_live": "Canlı önizleme",
       "mode_source": "Kaynak",

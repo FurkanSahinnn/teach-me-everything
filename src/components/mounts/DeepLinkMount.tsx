@@ -56,10 +56,11 @@ export function DeepLinkMount(): null {
         return;
       }
 
-      const workspaces = await listWorkspaces();
+      const workspaces = await listWorkspaces({ includeArchived: true });
       const inUrl = /^\/w\/([^/]+)/.exec(pathname ?? "")?.[1];
-      // Outside a workspace, the list's first entry is the most recently updated.
-      const workspace = workspaces.find((w) => w.id === inUrl) ?? workspaces[0];
+      // Outside a workspace, the first active entry is the most recently updated.
+      const workspace =
+        workspaces.find((w) => w.id === inUrl) ?? workspaces.find((w) => w.archivedAt === null);
       if (!workspace) {
         toast({
           title: pick("Önce bir çalışma alanı oluştur", "Create a workspace first"),

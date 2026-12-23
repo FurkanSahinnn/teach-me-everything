@@ -28,7 +28,7 @@ vi.mock("@/lib/db/notes", () => ({
   listNotesByWorkspace: (id: string) => listNotesMock(id),
 }));
 vi.mock("@/lib/db/workspaces", () => ({
-  listWorkspaces: () => listWorkspacesMock(),
+  listWorkspaces: (options?: unknown) => listWorkspacesMock(options),
 }));
 
 import { DeepLinkMount } from "./DeepLinkMount";
@@ -43,8 +43,8 @@ describe("DeepLinkMount", () => {
     createNoteMock.mockReset().mockResolvedValue({ id: "note-new" });
     listNotesMock.mockReset().mockResolvedValue([]);
     listWorkspacesMock.mockReset().mockResolvedValue([
-      { id: "ws-recent", name: "Fizik" },
-      { id: "ws-old", name: "Tarih" },
+      { id: "ws-recent", name: "Fizik", archivedAt: null },
+      { id: "ws-old", name: "Tarih", archivedAt: null },
     ]);
   });
 
@@ -75,6 +75,25 @@ describe("DeepLinkMount", () => {
     (listenMock.mock.calls[0]?.[1] as () => void)();
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/w/ws-old/notes?id=note-new"));
+  });
+
+  it("keeps a file in the archived workspace that is open, but never picks an archived one by itself", async () => {
+    listWorkspacesMock.mockImplementation(async (options?: { includeArchived?: boolean }) =>
+      [
+        { id: "ws-archived", name: "Eski", archivedAt: 5 },
+        { id: "ws-recent", name: "Fizik", archivedAt: null },
+      ].filter((w) => options?.includeArchived || w.archivedAt === null),
+    );
+    pathname = "/w/ws-archived";
+    invokeMock.mockResolvedValueOnce([{ name: "a.md", content: "x" }]);
+    render(<DeepLinkMount />);
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith("/w/ws-archived/notes?id=note-new"));
+
+    cleanup();
+    pathname = "/dashboard";
+    invokeMock.mockResolvedValueOnce([{ name: "b.md", content: "y" }]);
+    render(<DeepLinkMount />);
+    await waitFor(() => expect(pushMock).toHaveBeenLastCalledWith("/w/ws-recent/notes?id=note-new"));
   });
 
   it("reopens the note instead of duplicating an unchanged file", async () => {

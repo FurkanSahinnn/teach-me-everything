@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSource } from "@/lib/db/sources";
 import { SearchSourcesModal } from "./SearchSourcesModal";
 
 const h = vi.hoisted(() => ({
@@ -71,6 +72,20 @@ describe("SearchSourcesModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /select all/i }));
     fireEvent.click(screen.getByTestId("search-bulk-ingest"));
     expect(await screen.findByText("Page returned 404")).toBeInTheDocument();
+  });
+
+  it("offers the next step for a source it has just added", async () => {
+    credential.resolve.mockResolvedValue("plain-key");
+    const source = await createSource({ workspaceId: "ws", type: "url", title: "Example", ingestStatus: "ready" });
+    ingest.mockResolvedValue({ source, chunkCount: 0 });
+    render(<SearchSourcesModal open onClose={() => {}} workspaceId="ws" />);
+    fireEvent.change(screen.getByTestId("search-query-input"), { target: { value: "q" } });
+    fireEvent.click(screen.getByTestId("search-submit"));
+    await screen.findByText("Example");
+    fireEvent.click(screen.getByRole("button", { name: /select all/i }));
+    fireEvent.click(screen.getByTestId("search-bulk-ingest"));
+
+    expect(await screen.findByRole("link", { name: "Read · Example" })).toHaveAttribute("href", `/w/ws/read/${source.id}`);
   });
 
   it("requests no favicon from a third party", async () => {
