@@ -118,6 +118,10 @@ export type ReadingStep = {
   why: string;
 };
 
+// The two AI stages of a run. The table is code-built and can never be missing.
+export const CROSS_STAGES = ["contradictions", "synthesis"] as const;
+export type CrossStage = (typeof CROSS_STAGES)[number];
+
 export type CrossAnalysisPayload = {
   // Code-built. Present even when every AI stage fails.
   matrix: ComparisonMatrix;
@@ -132,6 +136,9 @@ export type CrossAnalysisPayload = {
   readingOrder: ReadingStep[];
   // The cross-paper "so what" — what the set collectively tells you.
   synthesis: string;
+  // Stages that failed or never finished. Without it, "no contradictions" and
+  // "contradictions were never looked for" would look the same.
+  missing?: CrossStage[] | undefined;
 };
 
 // Which model ran each AI stage, as `provider::modelId` (mirrors

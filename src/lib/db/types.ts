@@ -46,6 +46,9 @@ export type WorkspaceRecord = {
   initials: string;
   goal?: string | undefined;
   goalEn?: string | undefined;
+  // Exam day as a local calendar date (`YYYY-MM-DD`), so it does not shift with
+  // the time zone. Optional + non-indexed, no schema bump.
+  examDate?: string | undefined;
   createdAt: number;
   updatedAt: number;
   archivedAt: number | null;
@@ -206,9 +209,12 @@ export type FlashcardRecord = {
   // which notes were sent and to which provider.
   generatedFrom?:
     | {
-        kind: "chat" | "batch" | "notes";
+        kind: "chat" | "batch" | "notes" | "quiz" | "import";
         chunkIds?: string[];
         threadId?: string;
+        quizSessionId?: string;
+        /** Place of the question in that quiz. */
+        quizItemIndex?: number;
         model?: string;
         notes?: import("@/lib/folder-study/types").NotesOrigin;
         generatedAt: number;
@@ -224,8 +230,27 @@ export type FlashcardRecord = {
   // local TR/EN toggle. Optional + non-indexed → no schema bump, no migration.
   langMode?: ContentLangMode | undefined;
 
+  // Set on fill-in-the-blank cards. `question` and `answer` are still filled
+  // (sentence with the blank, hidden words), so search, exports and AI context
+  // work without knowing about cloze. Optional + non-indexed, no schema bump.
+  cloze?: ClozeInfo | undefined;
+
   createdAt: number;
   updatedAt: number;
+};
+
+export type ClozeInfo = {
+  /** Full text with Anki markup: `Paris, {{c1::Fransa}}'nın başkentidir`. */
+  text: string;
+  /** The deletion this card asks for: 1 for `c1`. */
+  index: number;
+  /**
+   * Shared by the cards made from one text. Look siblings up together with
+   * `workspaceId`: restoring a backup as a copy repeats the group id.
+   */
+  groupId: string;
+  /** Note shown under the revealed sentence (Anki's "Back Extra"). Also appended to `answer`. */
+  extra?: string | undefined;
 };
 
 export type ReviewLogRecord = {

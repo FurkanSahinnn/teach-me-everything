@@ -1,17 +1,29 @@
 "use client";
 
-import { BookOpen, Search, Sparkles } from "lucide-react";
-import { notFound, useRouter } from "next/navigation";
+import { BookOpen, ChevronLeft, GitCompareArrows, Search, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { AnalysisCard } from "@/components/article-analysis/AnalysisCard";
 import { AnalysisGenerateModal } from "@/components/article-analysis/AnalysisGenerateModal";
 import { ANALYSIS_STATUS_LABELS } from "@/components/article-analysis/AnalysisStatusBadge";
+import { CompareSetupDialog } from "@/components/cross-analysis/CompareSetupDialog";
+import { ComparisonList } from "@/components/cross-analysis/ComparisonList";
+import { ComparisonView } from "@/components/cross-analysis/ComparisonView";
+import { comparableAnalyses, comparisonHref } from "@/components/cross-analysis/labels";
 import { AppShell } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { AnalysisStatus } from "@/lib/article-analysis/types";
-import { useArticleAnalysesByWorkspace, useWorkspace } from "@/lib/db/hooks";
+import { MIN_COMPARE_PAPERS } from "@/lib/cross-analysis/types";
+import {
+  useArticleAnalysesByWorkspace,
+  useCrossAnalysesByWorkspace,
+  useCrossAnalysis,
+  useSources,
+  useWorkspace,
+} from "@/lib/db/hooks";
 import { useRouteParams } from "@/lib/utils/route-params";
 
 function searchKey(value: string): string {
@@ -25,6 +37,12 @@ export default function AnalysisListPage() {
   const pick = useLocalePick();
   const workspace = useWorkspace(workspaceId);
   const analyses = useArticleAnalysesByWorkspace(workspaceId);
+  const comparisons = useCrossAnalysesByWorkspace(workspaceId);
+  const compareId = useSearchParams().get("compare") ?? undefined;
+  const comparison = useCrossAnalysis(compareId);
+  const sources = useSources(workspaceId);
+  // Preselected papers while the setup dialog is open.
+  const [compareSetup, setCompareSetup] = useState<{ ids?: string[] } | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<AnalysisStatus | "all">("all");
@@ -39,6 +57,42 @@ export default function AnalysisListPage() {
   const availableStatuses = (["ready", "draft", "generating", "error"] as const).filter(
     (value) => value === status || analyses?.some((analysis) => analysis.status === value),
   );
+
+  const finished = comparableAnalyses(analyses ?? []);
+  const canCompare = finished.length >= MIN_COMPARE_PAPERS;
+  const compareDialog = workspaceId && compareSetup ? (
+    <CompareSetupDialog workspaceId={workspaceId} analyses={finished}
+      {...(compareSetup.ids ? { initialIds: compareSetup.ids } : {})}
+      onClose={() => setCompareSetup(null)}
+      onCreated={(comparisonId) => {
+        setCompareSetup(null);
+        router.push(comparisonHref(workspaceId, comparisonId));
+      }}
+    />
+  ) : null;
+
+  if (compareId) {
+    const shown = comparison && comparison.workspaceId === workspaceId ? comparison : null;
+    const loading = comparison === undefined || !analyses || !sources || !workspace;
+    const listHref = `/w/${workspaceId}/analysis`;
+    return (
+      <AppShell workspaceId={workspaceId} title={shown?.title ?? title}
+        breadcrumb={workspace && shown ? [pick(workspace.name, workspace.nameEn ?? workspace.name), title, shown.title] : [title]}>
+        <div className="@container mx-auto w-full max-w-[1280px] px-4 py-5 sm:px-6 lg:px-9 lg:py-7">
+          <Link href={listHref} className="mb-3 inline-flex min-h-8 items-center gap-1 rounded-md text-sm font-medium text-ink-3 hover:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+            <ChevronLeft className="size-4" aria-hidden />{pick("Tüm analizler", "All analyses")}
+          </Link>
+          {loading ? <Skeleton height={185} /> : shown ? (
+            <ComparisonView key={shown.id} comparison={shown} analyses={analyses} sourceIds={new Set(sources.map((source) => source.id))}
+              onNewRun={(ids) => setCompareSetup({ ids })} onDeleted={() => router.replace(listHref)} />
+          ) : (
+            <h1 className="rounded-2xl border border-rule bg-paper-2 p-5 text-xl text-ink">{pick("Karşılaştırma bulunamadı.", "Comparison not found.")}</h1>
+          )}
+        </div>
+        {compareDialog}
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell workspaceId={workspaceId} title={title}
@@ -57,12 +111,27 @@ export default function AnalysisListPage() {
                   "Read a paper’s central idea, method, findings, and limitations alongside passages from the source.")}
               </p>
             </div>
-            <Button variant="ghost" className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none"
-              onClick={() => setModalOpen(true)} disabled={!workspace}>
-              <Sparkles className="size-4" aria-hidden />{pick("Analiz et", "Analyze")}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {canCompare ? (
+                <Button variant="ghost" className="border-rule bg-paper font-semibold text-ink shadow-none"
+                  onClick={() => setCompareSetup({})} disabled={!workspace}>
+                  <GitCompareArrows className="size-4" aria-hidden />{pick("Karşılaştır", "Compare")}
+                </Button>
+              ) : null}
+              <Button variant="ghost" className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none"
+                onClick={() => setModalOpen(true)} disabled={!workspace}>
+                <Sparkles className="size-4" aria-hidden />{pick("Analiz et", "Analyze")}
+              </Button>
+            </div>
           </div>
         </header>
+
+        {analyses?.length && !canCompare ? (
+          <p className="mt-3 text-sm text-ink-3">
+            {pick(`Makaleleri karşılaştırmak için en az ${MIN_COMPARE_PAPERS} tamamlanmış analiz gerekir (şu an ${finished.length}).`,
+              `Comparing papers needs at least ${MIN_COMPARE_PAPERS} finished analyses (you have ${finished.length}).`)}
+          </p>
+        ) : null}
 
         {!analyses || !workspace ? <div className="mt-5"><Skeleton height={164} /></div> : analyses.length ? (
           <section aria-labelledby="analysis-library" className="mt-6">
@@ -103,7 +172,12 @@ export default function AnalysisListPage() {
               "Choose a saved paper or upload a PDF to create your first analysis.")}
           </p>
         )}
+        {analyses && workspace ? (
+          comparisons ? <ComparisonList comparisons={comparisons} canCompare={canCompare} onCompare={() => setCompareSetup({})} />
+            : <div className="mt-6"><Skeleton height={104} /></div>
+        ) : null}
       </div>
+      {compareDialog}
       {workspaceId ? (
         <AnalysisGenerateModal open={modalOpen} onClose={() => setModalOpen(false)} workspaceId={workspaceId}
           onGenerated={(analysisId) => {

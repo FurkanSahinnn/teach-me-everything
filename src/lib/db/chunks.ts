@@ -85,6 +85,10 @@ export async function deleteChunksBySource(sourceId: string): Promise<void> {
   await db.chunks.where("sourceId").equals(sourceId).delete();
 }
 
+export async function hasChunks(sourceId: string): Promise<boolean> {
+  return (await db.chunks.where("sourceId").equals(sourceId).count()) > 0;
+}
+
 export async function countChunks(workspaceId: string): Promise<number> {
   return db.chunks.where("workspaceId").equals(workspaceId).count();
 }

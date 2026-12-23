@@ -293,6 +293,42 @@ describe("generateLessonNote", () => {
     expect(note.sourceRefs).toEqual(existing.sourceRefs);
   });
 
+  it("keeps the old note when the user cancels and the stream just ends", async () => {
+    const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
+    const itemId = await makeCurriculumItem(ws.id);
+    const existing = await createLessonNote({
+      workspaceId: ws.id,
+      curriculumItemId: itemId,
+      title: "Old",
+      contentMarkdown: "Old body",
+      sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_1"] }],
+      generationPromptVersion: LESSON_NOTE_PROMPT_VERSION,
+      modelId: "m",
+      status: "ready",
+    });
+    const controller = new AbortController();
+    const chatProvider: ChatProvider = {
+      ...fakeProvider([]),
+      streamChat: () => ({
+        events: (async function* () {
+          for (const event of streamEvents(VALID_JSON)) yield event;
+          controller.abort();
+        })(),
+        abort: () => {},
+      }),
+    };
+
+    await expect(
+      generateLessonNote({
+        ...ghostArgs(ws.id, itemId),
+        chatProvider,
+        signal: controller.signal,
+        existingNoteId: existing.id,
+      }),
+    ).rejects.toMatchObject({ code: "aborted" });
+    expect((await db.lessonNotes.get(existing.id))?.contentMarkdown).toBe("Old body");
+  });
+
   it("throws no_chunks when the supplied source has empty chunks", async () => {
     const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
     const itemId = await makeCurriculumItem(ws.id);

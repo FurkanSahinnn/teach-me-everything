@@ -46,7 +46,6 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import {
   useConceptCount,
   useConceptEdgeCount,
-  useDueFlashcardCount,
   useFlashcardCount,
   useHighlightCount,
   useLatestQuizResult,
@@ -54,6 +53,9 @@ import {
   useSources,
   useWorkspace,
 } from "@/lib/db/hooks";
+import { ExamOverview } from "@/components/exam/ExamOverview";
+import { useTodayReview } from "@/lib/review/use-today-review";
+import { ArchivedWorkspaceNotice } from "@/components/workspaces/ArchivedWorkspaceNotice";
 import { WorkspaceQuickActions } from "@/components/workspaces/WorkspaceQuickActions";
 import type {
   EmbeddingStatus,
@@ -151,18 +153,18 @@ const TYPE_LABEL: Record<SourceType, { tr: string; en: string }> = {
 const STATUS_LABEL: Record<IngestStatus, { tr: string; en: string }> = {
   pending: { tr: "Bekliyor", en: "Pending" },
   parsing: { tr: "Ayrıştırılıyor", en: "Parsing" },
-  chunking: { tr: "Bölünüyor", en: "Chunking" },
+  chunking: { tr: "Bölünüyor", en: "Splitting" },
   ready: { tr: "Hazır", en: "Ready" },
   error: { tr: "Hata", en: "Error" },
 };
 
 const EMBEDDING_STATUS_LABEL: Record<EmbeddingStatus, { tr: string; en: string }> = {
-  missing: { tr: "Embedding yok", en: "No embedding" },
-  queued: { tr: "Embedding bekliyor", en: "Embedding queued" },
-  embedding: { tr: "Embedding üretiliyor", en: "Embedding" },
+  missing: { tr: "Dizin yok", en: "Not indexed" },
+  queued: { tr: "Dizin bekliyor", en: "Index queued" },
+  embedding: { tr: "Dizine ekleniyor", en: "Indexing" },
   ready: { tr: "AI arama hazır", en: "AI search ready" },
-  skipped: { tr: "Embedding atlandı", en: "Embedding skipped" },
-  error: { tr: "Embedding hatası", en: "Embedding error" },
+  skipped: { tr: "Dizin atlandı", en: "Index skipped" },
+  error: { tr: "Dizin hatası", en: "Index error" },
 };
 
 // A source is embeddable from the bulk bar when its text is fully ingested
@@ -229,8 +231,8 @@ async function resolveEmbedAuth(
               "Unlock the vault and try again.",
             )
           : pick(
-              "Ayarlardan ekleyince retrieval'a hazır.",
-              "Add it in Settings to enable retrieval.",
+              "Anahtarı Ayarlar'dan ekleyince aramaya hazır olur.",
+              "Add the key in Settings to make it searchable.",
             ),
       },
     };
@@ -259,7 +261,8 @@ function WorkspaceView({ id }: { id: string }) {
   const sourceCount = useSourceCount(id) ?? 0;
   const highlightCount = useHighlightCount(id) ?? 0;
   const flashcardCount = useFlashcardCount(id) ?? 0;
-  const dueFlashcardCount = useDueFlashcardCount(id) ?? 0;
+  const review = useTodayReview({ workspaceId: id });
+  const dueFlashcardCount = review.status === "ready" ? review.queue.order.length : 0;
   const lastQuiz = useLatestQuizResult(id) ?? null;
   const conceptCount = useConceptCount(id) ?? 0;
   const conceptEdgeCount = useConceptEdgeCount(id) ?? 0;
@@ -503,25 +506,25 @@ function WorkspaceView({ id }: { id: string }) {
         toast({
           variant: "warn",
           title: pick(
-            `${embedded} gömüldü · ${failed} hatalı`,
-            `${embedded} embedded · ${failed} failed`,
+            `${embedded} hazır · ${failed} hatalı`,
+            `${embedded} ready · ${failed} failed`,
           ),
         });
       } else if (embedded === 0) {
         toast({
           variant: "info",
-          title: pick("Gömülecek yeni chunk yok", "Nothing new to embed"),
+          title: pick("Dizine eklenecek yeni bölüm yok", "Nothing new to index"),
         });
       } else {
         toast({
           variant: "success",
           title: pick(
-            `${embedded} kaynak gömüldü`,
-            `${embedded} sources embedded`,
+            `${embedded} kaynak aramaya hazır`,
+            `${embedded} sources ready for search`,
           ),
           description: pick(
-            "Retrieval artık çalışır.",
-            "Retrieval is live now.",
+            "Sohbet artık bu kaynaklarda arama yapabilir.",
+            "Chat can now search them.",
           ),
         });
       }
@@ -568,6 +571,7 @@ function WorkspaceView({ id }: { id: string }) {
       topbarActions={<HeaderUploadButton label={t("kaynak_ekle")} />}
     >
       <div className="page-container @container/overview">
+        <ArchivedWorkspaceNotice workspace={ws} />
         <header className="mb-6 border-b border-rule pb-6">
           <div className="flex flex-col gap-5 @3xl/overview:flex-row @3xl/overview:items-center @3xl/overview:justify-between">
             <div className="flex min-w-0 items-start gap-4">
@@ -609,6 +613,8 @@ function WorkspaceView({ id }: { id: string }) {
             </div>
           </div>
         </header>
+
+        <ExamOverview workspace={ws} />
 
         <WorkspaceQuickActions
           workspaceId={id}
@@ -805,7 +811,7 @@ function WorkspaceView({ id }: { id: string }) {
         )}
         description={pick(
           "Seçili kaynaklara bağlı tüm metin parçaları, alıntılar, sohbetler, quizler ve kavram bağlantıları da silinir. Bu işlem geri alınamaz.",
-          "All chunks, highlights, chats, quizzes, and concept links tied to the selected sources will also be removed. This cannot be undone.",
+          "All text sections, highlights, chats, quizzes, and concept links tied to the selected sources will also be removed. This cannot be undone.",
         )}
         confirmText="DELETE"
         confirmInputLabel={pick(
@@ -826,7 +832,7 @@ function WorkspaceView({ id }: { id: string }) {
         title={pick("Kaynağı sil?", "Delete source?")}
         description={pick(
           "Bu kaynağa bağlı metin parçaları, alıntılar, sohbetler, quizler ve kavram bağlantıları da silinir. Bu işlem geri alınamaz.",
-          "All chunks, highlights, chats, quizzes, and concept links tied to this source will also be removed. This cannot be undone.",
+          "All text sections, highlights, chats, quizzes, and concept links tied to this source will also be removed. This cannot be undone.",
         )}
         confirmText={
           deleteTarget
@@ -973,12 +979,12 @@ function SourcesToolbar({
                 )}
                 {bulkEmbedding
                   ? pick(
-                      `Gömülüyor… ${embedProgress.done}/${embedProgress.total}`,
-                      `Embedding… ${embedProgress.done}/${embedProgress.total}`,
+                      `Dizine ekleniyor… ${embedProgress.done}/${embedProgress.total}`,
+                      `Indexing… ${embedProgress.done}/${embedProgress.total}`,
                     )
                   : pick(
-                      `Eksikleri göm (${embeddableCount})`,
-                      `Embed missing (${embeddableCount})`,
+                      `Eksikleri dizine ekle (${embeddableCount})`,
+                      `Index missing (${embeddableCount})`,
                     )}
               </Button>
             ) : null}
@@ -1559,22 +1565,22 @@ function EmbeddingStatusBadge({
       if (result.total === 0) {
         toast({
           variant: "info",
-          title: pick("Embedding'lik chunk yok", "Nothing to embed"),
+          title: pick("Dizine eklenecek bölüm yok", "Nothing to index"),
         });
       } else {
         toast({
           variant: "success",
-          title: pick("Embedding hazır", "Embedding ready"),
+          title: pick("Aramaya hazır", "Ready for search"),
           description: pick(
-            "Retrieval şimdi çalışır.",
-            "Retrieval is live now.",
+            "Sohbet artık bu kaynakta arama yapabilir.",
+            "Chat can now search them.",
           ),
         });
       }
     } catch (err) {
       toast({
         variant: "error",
-        title: pick("Embedding başarısız", "Embedding failed"),
+        title: pick("Arama dizini hazırlanamadı", "Search index failed"),
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -1597,7 +1603,7 @@ function EmbeddingStatusBadge({
           type="button"
           onClick={handleRetry}
           disabled={retrying}
-          aria-label={pick("Embedding'i yeniden dene", "Retry embedding")}
+          aria-label={pick("Dizini yeniden dene", "Retry search index")}
           title={pick("Yeniden dene", "Try again")}
           className="relative z-10 grid h-6 w-6 place-items-center rounded-md border border-rule text-ink-3 transition-colors hover:border-accent hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
         >

@@ -1,7 +1,9 @@
 import { newId } from "@/lib/utils/id";
+import { saveGeneratedFlashcards, type DeckInput, type FlashcardInput } from "./flashcards";
 import { db } from "./schema";
 import type { ContentLangMode } from "@/lib/ai/content-language";
 import type { NotesOrigin } from "@/lib/folder-study/types";
+import { cardContent, isCardForQuestion, missedIndexes } from "@/lib/quiz/cards";
 import { answerForIndex, applyOpenEval, nextItem, submitAnswer } from "@/lib/quiz/session";
 import type {
   QuizItem,
@@ -49,6 +51,93 @@ export function gradedScore(
   const graded = session.items.length - countUngraded(session);
   if (graded <= 0) return undefined;
   return session.answers.filter((a) => a.correct === true).length / graded;
+}
+
+export type QuizCardsResult = { added: number; decks: { name: string; nameEn?: string }[] };
+
+/**
+ * Turns missed questions into flashcards without any AI call. Questions that
+ * already have a card from this quiz are left alone.
+ */
+export async function makeQuizCards(
+  sessionId: string,
+  indexes: number[],
+  fallbackDeck: { name: string; nameEn: string },
+): Promise<QuizCardsResult> {
+  // One transaction, so a double click cannot pass the duplicate check twice.
+  return db.transaction("rw", [db.quizSessions, db.flashcards, db.decks, db.sources, db.chunks], async () => {
+    const session = await db.quizSessions.get(sessionId);
+    if (!session) throw new Error("Quiz not found.");
+    const { workspaceId, notesOrigin, langMode } = session;
+    const missed = new Set(missedIndexes(session));
+    const existing = await db.flashcards.where("workspaceId").equals(workspaceId).toArray();
+    const generatedAt = Date.now();
+    const bySource = new Map<string | undefined, Omit<FlashcardInput, "workspaceId" | "deckId">[]>();
+    const taken = new Set<string>();
+
+    for (const index of indexes) {
+      const item = session.items[index];
+      if (!item || !missed.has(index)) continue;
+      if (existing.some((card) => isCardForQuestion(card, sessionId, index, item))) continue;
+      const content = cardContent(item);
+      const key = JSON.stringify([content.question, content.answer]);
+      if (taken.has(key)) continue;
+      taken.add(key);
+      const chunkId = item.sourceChunkId;
+      const sourceId = session.sourceId ?? (chunkId ? (await db.chunks.get(chunkId))?.sourceId : undefined);
+      const citation = {
+        ...(sourceId ? { sourceId } : {}),
+        ...(item.sourceSection ? { section: item.sourceSection } : {}),
+      };
+      const cards = bySource.get(sourceId) ?? [];
+      cards.push({
+        ...content,
+        ...(sourceId ? { sourceId } : {}),
+        ...(chunkId ? { chunkId } : {}),
+        ...(Object.keys(citation).length ? { citations: [citation] } : {}),
+        ...(item.notePassage ? { notePassages: [item.notePassage] } : {}),
+        ...(langMode ? { langMode } : {}),
+        generatedFrom: {
+          kind: "quiz",
+          quizSessionId: sessionId,
+          quizItemIndex: index,
+          ...(chunkId ? { chunkIds: [chunkId] } : {}),
+          ...(notesOrigin ? { notes: notesOrigin } : {}),
+          ...(session.model ? { model: session.model } : {}),
+          generatedAt,
+        },
+      });
+      bySource.set(sourceId, cards);
+    }
+
+    const result: QuizCardsResult = { added: 0, decks: [] };
+    for (const [sourceId, cards] of bySource) {
+      // Cards of a source stay together: the deck most of them are in wins.
+      const uses = new Map<string, number>();
+      for (const card of existing) {
+        if (sourceId && card.sourceId === sourceId && card.deckId) uses.set(card.deckId, (uses.get(card.deckId) ?? 0) + 1);
+      }
+      const usedId = [...uses].sort((a, b) => b[1] - a[1])[0]?.[0];
+      const used = usedId ? await db.decks.get(usedId) : undefined;
+      const source = sourceId ? await db.sources.get(sourceId) : undefined;
+      const folder = notesOrigin?.folderPath.split("/").pop();
+      const named = source
+        ? { name: source.title, ...(source.titleEn ? { nameEn: source.titleEn } : {}) }
+        : folder ? { name: folder } : fallbackDeck;
+      const deck: DeckInput = {
+        workspaceId,
+        ...named,
+        color: "var(--color-accent)",
+        ...(langMode ? { langMode } : {}),
+      };
+      result.added += await saveGeneratedFlashcards(deck, used?.id, cards);
+      const { name, nameEn } = (used ?? named) as { name: string; nameEn?: string };
+      if (!result.decks.some((entry) => entry.name === name)) {
+        result.decks.push({ name, ...(nameEn ? { nameEn } : {}) });
+      }
+    }
+    return result;
+  });
 }
 
 export async function getQuizSession(

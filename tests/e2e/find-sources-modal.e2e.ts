@@ -137,13 +137,15 @@ test("an imported result can be retried and opens the saved source after a new s
   await expect(page.getByRole("region", { name: /seçilen kaynaklar|selected sources/i })).toBeFocused();
   await result.getByRole("button", { name: /kaynak ekle|add source/i }).click();
   await result.getByRole("button", { name: /yeniden dene|retry/i }).click();
-  const open = result.getByRole("link", { name: /kaynağı aç|open source/i });
-  await expect(open).toBeVisible();
-  const sourcePath = await open.getAttribute("href");
+  // Right after the import the result offers the next steps; later it only links to the source.
+  const read = result.getByRole("link", { name: /^(oku|read) · /i });
+  await expect(read).toBeVisible();
+  await expect(result.getByRole("link", { name: /^(kart üret|make cards) · /i })).toBeVisible();
+  const sourcePath = await read.getAttribute("href");
   expect(proxy.hits()).toBe(1);
   await page.reload();
   await runSearch();
-  await expect(open).toHaveAttribute("href", sourcePath ?? "");
+  await expect(result.getByRole("link", { name: /kaynağı aç|open source/i })).toHaveAttribute("href", sourcePath ?? "");
   expect(proxy.hits()).toBe(1);
 });
 

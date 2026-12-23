@@ -25,6 +25,11 @@ import {
   pushRecentColor,
   sanitizeNoteEditorPrefs,
 } from "@/lib/notes/editor-prefs";
+import {
+  DEFAULT_AUTO_BACKUP_PREFS,
+  sanitizeAutoBackupPrefs,
+  type AutoBackupPrefs,
+} from "@/lib/backup/auto-backup-prefs";
 
 export type Theme =
   | "white"
@@ -324,7 +329,7 @@ function isValidVaultPrefs(value: unknown): value is VaultPrefs {
   return true;
 }
 
-const PREFS_VERSION = 26;
+const PREFS_VERSION = 27;
 
 // Phase 11.A — Local-first TTS. `piper` is the default because it ships
 // as a Tauri sidecar with a ~63MB Turkish voice (lazy-installed on first
@@ -727,6 +732,10 @@ export function migratePrefs(
     // any valid field (none exist before v26) and fills the rest with defaults.
     next.noteEditor = sanitizeNoteEditorPrefs(next.noteEditor);
   }
+  if (version < 27) {
+    // Additive: scheduled backup, off until the user picks a folder.
+    next.autoBackup = sanitizeAutoBackupPrefs(next.autoBackup);
+  }
   return next as PrefsState;
 }
 
@@ -811,6 +820,7 @@ type PrefsState = {
    *  when a newer release is detected on launch. */
   autoInstallUpdates: boolean;
   curriculumGeneration: CurriculumGenerationPrefs;
+  autoBackup: AutoBackupPrefs;
   setTheme: (theme: Theme) => void;
   setThemeFollowsSystem: (follow: boolean) => void;
   setHeadingFont: (font: "serif" | "sans") => void;
@@ -883,6 +893,7 @@ type PrefsState = {
   setAutoCheckUpdates: (value: boolean) => void;
   setAutoInstallUpdates: (value: boolean) => void;
   setCurriculumChunkDetail: (value: number) => void;
+  setAutoBackup: (patch: Partial<AutoBackupPrefs>) => void;
 };
 
 function getSystemTheme(): Theme {
@@ -923,6 +934,7 @@ export const usePrefs = create<PrefsState>()(
       autoCheckUpdates: true,
       autoInstallUpdates: false,
       curriculumGeneration: { ...DEFAULT_CURRICULUM_GENERATION_PREFS },
+      autoBackup: { ...DEFAULT_AUTO_BACKUP_PREFS },
       setTheme: (theme) => {
         set({ theme, themeFollowsSystem: false });
         syncHtmlAttr("data-theme", theme);
@@ -1218,6 +1230,9 @@ export const usePrefs = create<PrefsState>()(
             chunkDetailLevel: clampCurriculumChunkDetail(value),
           },
         }));
+      },
+      setAutoBackup: (patch) => {
+        set((s) => ({ autoBackup: sanitizeAutoBackupPrefs({ ...s.autoBackup, ...patch }) }));
       },
     }),
     {

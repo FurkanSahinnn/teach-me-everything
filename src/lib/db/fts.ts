@@ -1,6 +1,7 @@
 import { normalizeSearch } from "@/lib/utils/normalize-search";
 import { db } from "./schema";
 import type { ChunkRecord } from "./types";
+import { archivedWorkspaceIds } from "./workspaces";
 
 export type SearchResultKind =
   | "workspace"
@@ -41,13 +42,13 @@ const CHUNK_BATCH = 500;
 const matches = (q: string, ...values: (string | undefined)[]): boolean =>
   values.some((value) => value !== undefined && normalizeSearch(value).includes(q));
 
-async function searchChunks(q: string, max: number): Promise<ChunkRecord[]> {
+async function searchChunks(q: string, max: number, hidden: Set<string>): Promise<ChunkRecord[]> {
   const found: ChunkRecord[] = [];
   let after = "";
   while (found.length < max) {
     const batch = await db.chunks.where(":id").above(after).limit(CHUNK_BATCH).toArray();
     for (const chunk of batch) {
-      if (matches(q, chunk.text)) found.push(chunk);
+      if (!hidden.has(chunk.workspaceId) && matches(q, chunk.text)) found.push(chunk);
     }
     if (batch.length < CHUNK_BATCH) break;
     after = batch[batch.length - 1]!.id;
@@ -77,6 +78,10 @@ export async function searchAll(
   const limit = opts.limit ?? 30;
   const perGroup = opts.perGroupLimit ?? 6;
 
+  // Filtered before each limit, so archived rows never take a result's place.
+  const hidden = new Set(await archivedWorkspaceIds());
+  const visible = (row: { workspaceId: string }): boolean => !hidden.has(row.workspaceId);
+
   const [workspaces, sources, highlights, flashcards, chunks, notes] =
     await Promise.all([
       db.workspaces
@@ -86,20 +91,20 @@ export async function searchAll(
         .limit(perGroup)
         .toArray(),
       db.sources
-        .filter((src) => matches(q, src.title, src.titleEn, src.author))
+        .filter((src) => visible(src) && matches(q, src.title, src.titleEn, src.author))
         .limit(perGroup)
         .toArray(),
       db.highlights
-        .filter((h) => matches(q, h.text))
+        .filter((h) => visible(h) && matches(q, h.text))
         .limit(perGroup)
         .toArray(),
       db.flashcards
-        .filter((c) => matches(q, c.question, c.questionEn, c.answer, c.answerEn))
+        .filter((c) => visible(c) && matches(q, c.question, c.questionEn, c.answer, c.answerEn))
         .limit(perGroup)
         .toArray(),
-      searchChunks(q, perGroup),
+      searchChunks(q, perGroup, hidden),
       db.notes
-        .filter((n) => matches(q, n.title, n.content))
+        .filter((n) => visible(n) && matches(q, n.title, n.content))
         .limit(perGroup)
         .toArray(),
     ]);

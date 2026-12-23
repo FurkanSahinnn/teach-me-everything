@@ -22,11 +22,13 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { MarkdownPreview } from "@/components/markdown/MarkdownPreview";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
+import { LessonPlanNav } from "@/components/study/LessonPlanNav";
 import { RegenerateLessonModal } from "@/components/study/RegenerateLessonModal";
 import {
   useChunksByIds,
   useCurriculumItem,
   useLessonNote,
+  useSources,
   useStudyJournalEntries,
   useWorkspace,
 } from "@/lib/db/hooks";
@@ -38,6 +40,7 @@ import {
   safeMarkdownFilename,
   studyJournalToMarkdown,
 } from "@/lib/study/export";
+import { LOCAL_DRAFT_MODEL_ID } from "@/lib/study/plan";
 import type { CurriculumItemRecord, StudySourceRef } from "@/lib/study/types";
 import { useLessonAutosave } from "./use-lesson-autosave";
 
@@ -58,6 +61,7 @@ export default function StudyLessonPage() {
   );
   const chunks = useChunksByIds(chunkIds);
   const journal = useStudyJournalEntries(note?.workspaceId);
+  const sources = useSources(note?.workspaceId);
   const lessonJournalEntries = useMemo(
     () => journal.filter((entry) => entry.lessonNoteId === note?.id),
     [journal, note?.id],
@@ -87,7 +91,7 @@ export default function StudyLessonPage() {
     return (
       <AppShell
         workspaceId={workspaceId}
-        breadcrumb={["Dashboard", "Study"]}
+        breadcrumb={["Dashboard", pick("Ders planı", "Study plan")]}
       >
         <div className="page-container">
           <Skeleton variant="rect" height={44} width="40%" />
@@ -106,12 +110,12 @@ export default function StudyLessonPage() {
 
   if (note === null) {
     return (
-      <AppShell workspaceId={workspaceId} breadcrumb={["Dashboard", "Study"]}>
+      <AppShell workspaceId={workspaceId} breadcrumb={["Dashboard", pick("Ders planı", "Study plan")]}>
         <EmptyState
           icon={<BookOpen />}
           title={pick("Ders bulunamadı", "Lesson not found")}
           description={pick("Silinmiş olabilir.", "It may have been deleted.")}
-          action={{ label: pick("Çalışmaya dön", "Back to study"), href: `/w/${workspaceId}/study` }}
+          action={{ label: pick("Ders planına dön", "Back to study plan"), href: `/w/${workspaceId}/study` }}
         />
       </AppShell>
     );
@@ -225,10 +229,15 @@ export default function StudyLessonPage() {
     return null;
   })();
 
+  const isOutline = note.modelId === LOCAL_DRAFT_MODEL_ID;
+  const regenerateLabel = isOutline
+    ? pick("AI ile yaz", "Write with AI")
+    : pick("Yeniden üret", "Regenerate");
+
   return (
     <AppShell
       workspaceId={workspaceId}
-      breadcrumb={["Dashboard", workspace.name, "Study", note.title]}
+      breadcrumb={["Dashboard", workspace.name, pick("Ders planı", "Study plan"), note.title]}
       topbarActions={
         <div className="flex min-w-0 items-center gap-2">
           {mode === "edit" && autosaveLabel ? (
@@ -257,12 +266,10 @@ export default function StudyLessonPage() {
                 disabled={!item}
                 onClick={() => setRegenerateOpen(true)}
                 className="px-3 xl:px-4"
-                title={pick("Yeniden üret", "Regenerate")}
+                title={regenerateLabel}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                <span className="hidden xl:inline">
-                  {pick("Yeniden üret", "Regenerate")}
-                </span>
+                <span className="hidden xl:inline">{regenerateLabel}</span>
               </Button>
             </>
           ) : (
@@ -277,10 +284,13 @@ export default function StudyLessonPage() {
               <span className="hidden xl:inline">{pick("Önizle", "Preview")}</span>
             </Button>
           )}
-          <Link href={`/w/${workspaceId}/roadmap`}>
-            <Button size="sm" className="px-3 xl:px-4" title={pick("Roadmap", "Roadmap")}>
+          <Link
+            href={`/w/${workspaceId}/study${item ? `?plan=${item.curriculumId}` : ""}`}
+            aria-label={pick("Ders planı", "Study plan")}
+          >
+            <Button size="sm" className="px-3 xl:px-4" title={pick("Ders planı", "Study plan")}>
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-              <span className="hidden xl:inline">{pick("Roadmap", "Roadmap")}</span>
+              <span className="hidden xl:inline">{pick("Ders planı", "Study plan")}</span>
             </Button>
           </Link>
         </div>
@@ -288,9 +298,11 @@ export default function StudyLessonPage() {
     >
       <div className="mx-auto grid max-w-[1320px] grid-cols-1 gap-6 px-4 pb-20 pt-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:px-8">
         <main className="min-w-0">
+          {item ? <LessonPlanNav workspaceId={workspaceId} item={item} /> : null}
+
           <div className="mb-5">
             <div className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-3">
-              Roadmap step
+              {pick("Ders", "Lesson")}
             </div>
             <h1 className="mt-1 break-words font-serif text-[28px] font-normal leading-tight tracking-[-0.015em] sm:text-[34px]">
               {note.title}
@@ -307,7 +319,7 @@ export default function StudyLessonPage() {
                 title={pick("Notu Markdown olarak indir", "Download note as Markdown")}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden />
-                Note .md
+                {pick("Not .md", "Note .md")}
               </Button>
               <Button
                 size="sm"
@@ -318,7 +330,7 @@ export default function StudyLessonPage() {
                 title={pick("Notu PDF olarak indir", "Download note as PDF")}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden />
-                Note .pdf
+                {pick("Not .pdf", "Note .pdf")}
               </Button>
               <Button
                 size="sm"
@@ -328,7 +340,7 @@ export default function StudyLessonPage() {
                 title={pick("Günlüğü Markdown olarak indir", "Download journal as Markdown")}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden />
-                Journal .md
+                {pick("Günlük .md", "Journal .md")}
               </Button>
               <Button
                 size="sm"
@@ -342,12 +354,27 @@ export default function StudyLessonPage() {
                 title={pick("Günlüğü PDF olarak indir", "Download journal as PDF")}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden />
-                Journal .pdf
+                {pick("Günlük .pdf", "Journal .pdf")}
               </Button>
             </div>
           </div>
 
-          {item ? <StudyRoadmap item={item} /> : null}
+          {item ? <LessonSteps item={item} /> : null}
+
+          {item && isOutline && mode === "preview" ? (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-accent-soft bg-accent-wash p-3 text-[13px] leading-5 text-ink">
+              <span className="min-w-0 flex-1 basis-56">
+                {pick(
+                  "Bu, kaynağından çıkarılmış kısa bir başlangıç taslağı. İstersen AI ayrıntılı bir ders yazsın; ücreti başlamadan önce gösterilir.",
+                  "This is a short starting outline taken from your source. AI can write the full lesson; you see the cost before it starts.",
+                )}
+              </span>
+              <Button size="sm" variant="accent" onClick={() => setRegenerateOpen(true)}>
+                <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                {pick("Dersi AI yazsın", "Let AI write the lesson")}
+              </Button>
+            </div>
+          ) : null}
 
           <Card padding="xl" className="overflow-hidden p-5 sm:p-8">
             {mode === "edit" ? (
@@ -372,41 +399,42 @@ export default function StudyLessonPage() {
 
         <aside className="space-y-5">
           <Card padding="md">
-            <h2 className="font-serif text-[16px] font-medium">Practice</h2>
+            <h2 className="font-serif text-[16px] font-medium">{pick("Pekiştir", "Practice")}</h2>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <Link href={`/w/${workspaceId}/cards`}>
                 <Button size="sm" variant="ghost" className="w-full">
                   <Brain className="h-3.5 w-3.5" aria-hidden />
-                  Cards
+                  {pick("Kartlar", "Cards")}
                 </Button>
               </Link>
               <Link href={`/w/${workspaceId}/quiz`}>
                 <Button size="sm" variant="ghost" className="w-full">
                   <ClipboardList className="h-3.5 w-3.5" aria-hidden />
-                  Quiz
+                  {pick("Quiz", "Quiz")}
                 </Button>
               </Link>
             </div>
           </Card>
 
           <Card padding="md">
-            <h2 className="font-serif text-[16px] font-medium">Sources</h2>
+            <h2 className="font-serif text-[16px] font-medium">{pick("Kaynaklar", "Sources")}</h2>
             <div className="mt-3 space-y-2">
               {note.sourceRefs.map((ref, index) => (
                 <SourceRefRow
                   key={`${ref.sourceId}-${index}`}
                   refItem={ref}
                   workspaceId={workspaceId}
+                  sourceTitle={sources.find((s) => s.id === ref.sourceId)?.title}
                 />
               ))}
             </div>
           </Card>
 
           <Card padding="md">
-            <h2 className="font-serif text-[16px] font-medium">Backlinks</h2>
+            <h2 className="font-serif text-[16px] font-medium">{pick("Kaynaktan alıntılar", "Source passages")}</h2>
             {chunks.length === 0 ? (
               <p className="mt-2 text-[12.5px] leading-5 text-ink-3">
-                No chunk backlinks on this note yet.
+                {pick("Bu notta henüz alıntı yok.", "No passages linked to this note yet.")}
               </p>
             ) : (
               <div className="mt-3 space-y-3">
@@ -417,8 +445,7 @@ export default function StudyLessonPage() {
                     className="block rounded-[10px] border border-rule bg-paper-2 p-3 text-[12.5px] leading-5 text-ink-3 hover:border-rule-strong hover:bg-paper-3"
                   >
                     <div className="mb-1 truncate font-mono text-[10.5px] text-ink-4">
-                      #{chunk.index}
-                      {chunk.section ? ` · ${chunk.section}` : ""}
+                      {chunk.section ?? `${pick("Bölüm", "Section")} ${chunk.index + 1}`}
                     </div>
                     <span className="block max-h-[4.9rem] overflow-hidden break-words">
                       {chunk.text.slice(0, 180)}
@@ -432,7 +459,7 @@ export default function StudyLessonPage() {
 
           <Card padding="md">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-serif text-[16px] font-medium">Study journal</h2>
+              <h2 className="font-serif text-[16px] font-medium">{pick("Çalışma günlüğü", "Study journal")}</h2>
               <Link
                 href={`/w/${workspaceId}/study/journal`}
                 className="text-[11.5px] text-accent hover:text-accent-hot"
@@ -444,13 +471,13 @@ export default function StudyLessonPage() {
               <textarea
                 value={question}
                 onChange={(event) => setQuestion(event.target.value)}
-                placeholder="Question"
+                placeholder={pick("Soru", "Question")}
                 className="min-h-20 w-full rounded-[10px] border border-rule bg-paper px-3 py-2 text-[13px] outline-none focus:border-accent"
               />
               <textarea
                 value={answer}
                 onChange={(event) => setAnswer(event.target.value)}
-                placeholder="Answer"
+                placeholder={pick("Cevap", "Answer")}
                 className="min-h-24 w-full rounded-[10px] border border-rule bg-paper px-3 py-2 text-[13px] outline-none focus:border-accent"
               />
               <Button
@@ -461,7 +488,7 @@ export default function StudyLessonPage() {
                 onClick={handleSaveJournal}
               >
                 <Save className="h-3.5 w-3.5" aria-hidden />
-                Save Q&A
+                {pick("Soru-cevabı kaydet", "Save Q&A")}
               </Button>
               {saveError ? (
                 <p className="text-[12px] text-err">{saveError}</p>
@@ -499,27 +526,37 @@ export default function StudyLessonPage() {
   );
 }
 
-function StudyRoadmap({ item }: { item: CurriculumItemRecord }) {
+function LessonSteps({ item }: { item: CurriculumItemRecord }) {
+  const pick = useLocalePick();
   const steps = [
     {
-      label: "Understand",
-      title: `What “${item.title}” means`,
+      label: pick("Anla", "Understand"),
+      title: pick(`“${item.title}” ne demek`, `What “${item.title}” means`),
       body: item.objective,
     },
     {
-      label: "Inspect",
-      title: "Read the source passage",
-      body: "Use the cited passage below as the evidence for this roadmap step.",
+      label: pick("İncele", "Inspect"),
+      title: pick("Kaynaktaki bölümü oku", "Read the source passage"),
+      body: pick(
+        "Aşağıdaki alıntı bu dersin dayanağı.",
+        "The passage quoted below is what this lesson rests on.",
+      ),
     },
     {
-      label: "Explain",
-      title: "Say it back in your own words",
-      body: `You are done when you can explain why ${item.title.toLowerCase()} matters without looking.`,
+      label: pick("Anlat", "Explain"),
+      title: pick("Kendi cümlelerinle anlat", "Say it back in your own words"),
+      body: pick(
+        "Bakmadan neden önemli olduğunu anlatabiliyorsan bu ders tamam.",
+        "You are done when you can explain why it matters without looking.",
+      ),
     },
     {
-      label: "Practice",
-      title: "Turn it into recall",
-      body: "Add a journal Q&A, then use Cards or Quiz from the right panel.",
+      label: pick("Pekiştir", "Practice"),
+      title: pick("Hatırlamaya çevir", "Turn it into recall"),
+      body: pick(
+        "Günlüğe bir soru-cevap ekle, sonra sağdaki Kartlar ya da Quiz bölümünü kullan.",
+        "Add a journal Q&A, then use Cards or Quiz on the right.",
+      ),
     },
   ];
 
@@ -528,14 +565,14 @@ function StudyRoadmap({ item }: { item: CurriculumItemRecord }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-ink-4">
-            Learning roadmap
+            {pick("Ders adımları", "Lesson steps")}
           </div>
           <h2 className="mt-1 font-serif text-[18px] font-medium text-ink">
-            What to study in this step
+            {pick("Bu derste ne yapacaksın", "What to do in this lesson")}
           </h2>
         </div>
         <span className="rounded border border-rule bg-paper px-2 py-1 font-mono text-[10.5px] text-ink-3">
-          ~{item.estimatedMinutes} min
+          ~{item.estimatedMinutes} {pick("dk", "min")}
         </span>
       </div>
       <div className="mt-4 grid gap-2 md:grid-cols-2">
@@ -572,20 +609,24 @@ function downloadMarkdown(markdown: string, filename: string): void {
 function SourceRefRow({
   refItem,
   workspaceId,
+  sourceTitle,
 }: {
   refItem: StudySourceRef;
   workspaceId: string;
+  sourceTitle: string | undefined;
 }) {
+  const pick = useLocalePick();
   return (
     <Link
       href={`/w/${workspaceId}/read/${refItem.sourceId}`}
       className="block rounded-[10px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] leading-5 hover:border-rule-strong hover:bg-paper-3"
     >
       <div className="truncate font-mono text-[10.5px] text-ink-4">
-        {refItem.sourceId}
+        {sourceTitle ?? pick("Silinmiş kaynak", "Deleted source")}
       </div>
       <div className="mt-0.5 truncate text-ink-2">
-        {refItem.section ?? `${refItem.chunkIds?.length ?? 0} chunk refs`}
+        {refItem.section ??
+          pick(`${refItem.chunkIds?.length ?? 0} alıntı`, `${refItem.chunkIds?.length ?? 0} passages`)}
       </div>
     </Link>
   );
@@ -600,12 +641,16 @@ function MarkdownNote({
   chunks: NonNullable<ReturnType<typeof useChunksByIds>>;
   onCitationClick: (chunk: NonNullable<ReturnType<typeof useChunksByIds>>[number]) => void;
 }) {
+  const pick = useLocalePick();
   if (markdown.trim().length === 0) {
     return (
       <EmptyState
         icon={<BookOpen />}
-        title="Empty note"
-        description="Generate or write a lesson note to start studying."
+        title={pick("Not boş", "Empty note")}
+        description={pick(
+          "Çalışmaya başlamak için AI'a yazdır ya da kendin yaz.",
+          "Let AI write the lesson or write it yourself.",
+        )}
       />
     );
   }
@@ -644,7 +689,7 @@ function formatLessonMarkdownForPreview(markdown: string): string {
         skipLegacySourceFocus = false;
       }
       if (skipLegacySourceFocus) return "";
-      if (/^##\s+Key passages\s*$/i.test(line.trim())) {
+      if (/^##\s+(Key passages|Önemli bölümler)\s*$/i.test(line.trim())) {
         inKeyPassages = true;
         return line;
       }

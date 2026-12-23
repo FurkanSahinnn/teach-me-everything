@@ -30,10 +30,10 @@ const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
     placeholder: "sk-ant-oat01-•••••••••••••••••••••••",
   },
   "google-gemini": {
-    desc: ["Gemini sohbet, özet ve embedding modelleri. Google AI Studio'dan üret.", "Gemini chat, summary and embedding models. Generate in Google AI Studio."],
+    desc: ["Gemini sohbet, özet ve arama (embedding) modelleri. Google AI Studio'dan üret.", "Gemini chat, summary and search (embedding) models. Generate in Google AI Studio."],
     placeholder: "AIza•••••••••••••••••••••••••••••••••••",
   },
-  openai: { desc: ["OpenAI sohbet ve embedding modelleri.", "OpenAI chat and embedding models."], placeholder: "sk-proj-•••••••••••••••••••••••" },
+  openai: { desc: ["OpenAI sohbet ve arama (embedding) modelleri.", "OpenAI chat and search (embedding) models."], placeholder: "sk-proj-•••••••••••••••••••••••" },
   openrouter: {
     desc: ["Çok sayıda modeli tek anahtarla kullanmak için.", "Use many models through one key."],
     placeholder: "sk-or-v1-•••••••••••••••••••••••",

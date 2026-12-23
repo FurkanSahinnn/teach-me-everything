@@ -13,6 +13,7 @@ import {
   LessonNoteGenError,
   type LessonNoteGenSource,
 } from "@/lib/ai/lesson-note-generation";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { findChatOption } from "@/lib/ai/model-options";
 import { db } from "@/lib/db/schema";
 import type {
@@ -180,9 +181,17 @@ export function RegenerateLessonModal({
       });
       onClose();
     } catch (err) {
+      if (ctl.signal.aborted) {
+        toast({
+          variant: "info",
+          title: pick("İptal edildi", "Cancelled"),
+          description: pick("Ders notu değişmedi.", "The lesson note was not changed."),
+        });
+        return;
+      }
       const message =
-        err instanceof LessonNoteGenError
-          ? `${err.code}: ${err.message}`
+        err instanceof LessonNoteGenError && err.code === "stream_error"
+          ? `${pick("AI servisi yanıt vermedi", "The AI service did not answer")}: ${err.message}`
           : err instanceof Error
             ? err.message
             : String(err);
@@ -214,15 +223,13 @@ export function RegenerateLessonModal({
           </div>
         }
         description={pick(
-          "Mevcut ders notunu aynı kaynaklardan yeniden yaz. Manuel düzenlemelerin kaybolur; sourceRefs ve lesson ID değişmez.",
-          "Rewrite the current lesson note from the same sources. Manual edits are lost; sourceRefs and lesson ID stay stable.",
+          "Ders notunu aynı kaynaklardan yeniden yazar. Elle yaptığın düzenlemeler kaybolur.",
+          "Rewrites the lesson note from the same sources. Edits you made by hand are lost.",
         )}
         footer={
           <div className="flex items-center justify-between gap-3">
             <span className="font-mono text-[11px] text-ink-3">
-              {estimatedCost <= 0
-                ? pick("Tahmini maliyet: ücretsiz", "Estimated cost: free")
-                : `${pick("Tahmini maliyet", "Estimated cost")}: ~$${estimatedCost.toFixed(3)}`}
+              {`${pick("Tahmini maliyet", "Estimated cost")}: ${estimatedCostText(estimatedCost, chatOption?.presetId, pick)}`}
             </span>
             <div className="flex items-center gap-2">
               {running ? (
@@ -271,8 +278,8 @@ export function RegenerateLessonModal({
           ) : resolvedSources.length === 0 || totalChunks === 0 ? (
             <div className="rounded border border-dashed border-rule bg-paper-2 p-3 text-center text-[12.5px] text-ink-3">
               {pick(
-                "Bu konu için kaynak chunk'ı bulunamadı.",
-                "No source chunks found for this topic.",
+                "Bu konu için kaynak bölümü bulunamadı.",
+                "No source sections found for this topic.",
               )}
             </div>
           ) : (
@@ -290,7 +297,7 @@ export function RegenerateLessonModal({
                   <li key={s.id} className="truncate">
                     · {pick(s.title, s.titleEn ?? s.title)}{" "}
                     <span className="text-ink-3">
-                      ({s.chunks.length} {pick("chunk", "chunks")})
+                      ({s.chunks.length} {pick("bölüm", "sections")})
                     </span>
                   </li>
                 ))}

@@ -163,23 +163,23 @@ const ReaderNotesPanel = dynamic(() =>
 );
 
 const STATUS_COPY: Record<IngestStatus, { tr: string; en: string; tone: "info" | "warn" | "err" | "ok" }> = {
-  pending: { tr: "Yükleme sırasında", en: "Awaiting parse", tone: "info" },
+  pending: { tr: "Yükleme sırasında", en: "Waiting to be read", tone: "info" },
   parsing: { tr: "PDF ayrıştırılıyor", en: "Parsing PDF", tone: "info" },
-  chunking: { tr: "Bölümlere ayrılıyor", en: "Chunking", tone: "info" },
+  chunking: { tr: "Bölümlere ayrılıyor", en: "Splitting", tone: "info" },
   ready: { tr: "Hazır", en: "Ready", tone: "ok" },
-  error: { tr: "Ayrıştırma başarısız", en: "Parse failed", tone: "err" },
+  error: { tr: "Dosya okunamadı", en: "Could not read file", tone: "err" },
 };
 
 const EMBEDDING_COPY: Record<
   EmbeddingStatus,
   { tr: string; en: string; tone: "info" | "warn" | "err" | "ok" }
 > = {
-  missing: { tr: "Embedding yok", en: "No embeddings", tone: "warn" },
-  queued: { tr: "Embedding bekliyor", en: "Embedding queued", tone: "info" },
-  embedding: { tr: "Embedding üretiliyor", en: "Generating embeddings", tone: "info" },
+  missing: { tr: "Arama dizini yok", en: "No search index", tone: "warn" },
+  queued: { tr: "Arama dizini bekliyor", en: "Search index queued", tone: "info" },
+  embedding: { tr: "Arama dizini hazırlanıyor", en: "Building search index", tone: "info" },
   ready: { tr: "AI arama hazır", en: "AI search ready", tone: "ok" },
-  skipped: { tr: "Embedding atlandı", en: "Embedding skipped", tone: "warn" },
-  error: { tr: "Embedding hatası", en: "Embedding failed", tone: "err" },
+  skipped: { tr: "Arama dizini atlandı", en: "Search index skipped", tone: "warn" },
+  error: { tr: "Arama dizini hatası", en: "Search index failed", tone: "err" },
 };
 
 type ChatStatus =
@@ -710,7 +710,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             const rawMessage =
               err instanceof Error
                 ? err.message
-                : pick("Embedding hatası.", "Embedding error.");
+                : pick("Arama dizini hatası.", "Search index error.");
             setChatStatus({
               kind: "error",
               code,
@@ -1536,8 +1536,8 @@ function EmbeddingBanner({
         <div className="mt-0.5 text-[12.5px] opacity-85">
           {source.embeddingError ??
             pick(
-              "Kaynak okunabilir; yalnızca AI arama/citation retrieval sınırlı çalışır. API key ekledikten sonra Ayarlar → Embedding bölümünden yeniden göm.",
-              "The source is readable; only AI search/citation retrieval is limited. After adding an API key, reembed from Settings → Embedding.",
+              "Kaynak okunabilir; yalnızca yapay zekâ araması ve alıntılar sınırlı çalışır. API anahtarını ekledikten sonra Ayarlar → Arama dizini bölümünden dizini yeniden oluştur.",
+              "The source is readable; only AI search and citations are limited. After adding an API key, rebuild the index from Settings → Search index.",
             )}
         </div>
       </div>
@@ -1828,7 +1828,7 @@ function EmptyChunks({
     <div className="mx-auto flex max-w-[420px] flex-col items-center gap-3 rounded-lg border border-dashed border-rule bg-paper-2 px-6 py-12 text-center text-[13px] text-ink-3">
       <div className="font-serif text-[20px] text-ink">
         {status === "error"
-          ? pick("Bu kaynak ayrıştırılamadı", "This source failed to parse")
+          ? pick("Bu kaynak okunamadı", "This source could not be read")
           : pick("Henüz okuma içeriği yok", "No reader content yet")}
       </div>
       <p className="leading-[1.6]">
@@ -2096,14 +2096,14 @@ function ChatPanel({
       {skippedCount > 0 ? (
         <div className="border-b border-rule bg-warn/10 px-4 py-2 text-[12.5px] text-warn">
           {pick(
-            `${skippedCount} chunk farklı modelle gömülü. Tutarlı sonuç için yeniden gömün.`,
-            `${skippedCount} chunks were embedded with a different model. Reembed for consistent results.`,
+            `${skippedCount} bölüm farklı bir modelle dizine eklenmiş. Tutarlı sonuç için dizini yeniden oluştur.`,
+            `${skippedCount} sections were indexed with a different model. Rebuild the index for consistent results.`,
           )}
           <Link
             href="/settings/embedding"
             className="ml-2 underline underline-offset-2"
           >
-            {pick("Ayarlardan reembed", "Reembed in Settings")}
+            {pick("Ayarlardan yeniden oluştur", "Rebuild in Settings")}
           </Link>
         </div>
       ) : null}

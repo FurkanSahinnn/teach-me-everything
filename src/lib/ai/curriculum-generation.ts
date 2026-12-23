@@ -23,6 +23,7 @@ import type {
 } from "@/lib/ai/providers/types";
 import {
   createCurriculum,
+  shareBetweenSources,
   type CreateCurriculumItemInput,
 } from "@/lib/db/study";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
@@ -281,36 +282,39 @@ function buildFallbackCurriculum(
   args: Pick<GenerateCurriculumArgs, "workspace" | "sources" | "locale" | "level" | "maxItems">,
 ): ParsedCurriculum {
   const maxItems = args.maxItems ?? 10;
-  const items: ParsedCurriculumItem[] = [];
   const seenTitles = new Set<string>();
-  for (const source of args.sources) {
-    const chunks = [...source.chunks].sort((a, b) => a.index - b.index);
-    for (const chunk of chunks) {
-      if (items.length >= maxItems) break;
-      const title = titleForFallbackItem(source, chunk);
-      const key = title.toLocaleLowerCase("en-US");
-      if (seenTitles.has(key)) continue;
-      seenTitles.add(key);
-      items.push({
-        draftId: `d${items.length + 1}`,
-        order: items.length,
-        title,
-        objective:
-          args.locale === "tr"
-            ? `${source.title} kaynağından ${title} konusunu çalış.`
-            : `Study ${title} from ${source.title}.`,
-        sourceRefs: [
-          {
-            sourceId: source.id,
-            chunkIds: [chunk.id],
-            ...(chunk.section ? { section: chunk.section } : {}),
-          },
-        ],
-        prerequisites: items.length > 0 ? [items[items.length - 1]!.title] : [],
-        status: "not_started",
-        estimatedMinutes: estimateFallbackMinutes(chunk.text),
-      });
-    }
+  const candidates = args.sources.map((source) =>
+    [...source.chunks]
+      .sort((a, b) => a.index - b.index)
+      .flatMap((chunk) => {
+        const title = titleForFallbackItem(source, chunk);
+        const key = title.toLocaleLowerCase("en-US");
+        if (seenTitles.has(key)) return [];
+        seenTitles.add(key);
+        return [{ source, chunk, title }];
+      }),
+  );
+  const items: ParsedCurriculumItem[] = [];
+  for (const { source, chunk, title } of shareBetweenSources(candidates, maxItems)) {
+    items.push({
+      draftId: `d${items.length + 1}`,
+      order: items.length,
+      title,
+      objective:
+        args.locale === "tr"
+          ? `${source.title} kaynağından ${title} konusunu çalış.`
+          : `Study ${title} from ${source.title}.`,
+      sourceRefs: [
+        {
+          sourceId: source.id,
+          chunkIds: [chunk.id],
+          ...(chunk.section ? { section: chunk.section } : {}),
+        },
+      ],
+      prerequisites: items.length > 0 ? [items[items.length - 1]!.title] : [],
+      status: "not_started",
+      estimatedMinutes: estimateFallbackMinutes(chunk.text),
+    });
   }
   if (items.length === 0) {
     throw new CurriculumGenError(
@@ -319,7 +323,10 @@ function buildFallbackCurriculum(
     );
   }
   return {
-    title: `${args.workspace.name} curriculum`,
+    title:
+      args.locale === "tr"
+        ? `${args.workspace.name} ders planı`
+        : `${args.workspace.name} curriculum`,
     ...(args.workspace.goal ? { goal: args.workspace.goal } : {}),
     ...(args.level ? { level: args.level } : {}),
     items,
@@ -482,6 +489,11 @@ export async function generateCurriculum(
     items.push(...draftItems);
     refineStatus = "draft";
     fallbackReason = fallbackReason ?? "invalid_ref";
+  }
+
+  // A cancelled stream can end quietly and still leave usable text behind.
+  if (args.signal?.aborted) {
+    throw new CurriculumGenError("aborted", "Curriculum generation aborted");
   }
 
   const created = await createCurriculum({

@@ -209,11 +209,11 @@ export default function StudyJournalPage() {
         <header className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
             <Link
-              href={`/w/${workspaceId}/roadmap`}
+              href={`/w/${workspaceId}/study`}
               className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-3 hover:text-ink-2"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-              {pick("Roadmap'e dön", "Back to roadmap")}
+              {pick("Ders planına dön", "Back to study plan")}
             </Link>
             <h1 className="mt-2 font-serif text-[26px] font-medium leading-tight">
               {t("page_title")}

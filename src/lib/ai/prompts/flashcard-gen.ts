@@ -1,3 +1,4 @@
+import { buildClozeCards } from "@/lib/cloze/cloze";
 import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import { KEEP_EN_TERMS_RULE_TR } from "@/lib/ai/content-language";
 import type { SystemBlock } from "@/lib/ai/providers/types";
@@ -9,7 +10,11 @@ import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
 // by source, the model writes 5/10/20 cards from the union).
 export type FlashcardGenMode = "single" | "batch";
 
+export type FlashcardGenCardType = "qa" | "cloze" | "mixed";
+
 export type FlashcardGenInput = {
+  /** Question-answer cards unless set otherwise. */
+  cardType?: FlashcardGenCardType;
   source: Pick<SourceRecord, "title" | "titleEn" | "author" | "type">;
   chunks: Pick<
     ChunkRecord,
@@ -48,10 +53,15 @@ export type FlashcardGenCard = {
   sourceSection?: string;
   /** Optional `#index` chunk id from the source block. */
   sourceChunkId?: string;
+  /** Fill-in-the-blank only: the marked sentence. It may make several cards;
+   *  `question` / `answer` are those of the first one. */
+  cloze?: string;
 };
 
 export type FlashcardGenResult = {
   cards: FlashcardGenCard[];
+  /** Items left out as invalid; only counted when blanks were asked for. */
+  dropped?: number;
 };
 
 const MIN_COUNT = 1;
@@ -155,17 +165,108 @@ const schemaBlockEn = (requireCitations: boolean): string => [
   "}",
 ].join("\n");
 
+type ClozeGenType = Exclude<FlashcardGenCardType, "qa">;
+
+function clozeRules(
+  input: FlashcardGenInput,
+  cardType: ClozeGenType,
+  count: number,
+  requireCitations: boolean,
+): string {
+  const mixed = cardType === "mixed";
+  if (input.locale === "tr") {
+    return [
+      "Rol: Aralıklı tekrar (SM-2) için yüksek kaliteli flashcard üreten bir öğretim asistanısın.",
+      mixed
+        ? `Görev: <source> içindeki içerikten ${count} adet kart üret; bir kısmı soru-cevap, bir kısmı boşluk doldurma olsun.`
+        : `Görev: <source> içindeki içerikten ${count} adet boşluk doldurma cümlesi üret.`,
+      "İlkeler:",
+      "- Boşluk doldurma: kendi başına anlaşılan tek bir cümle yaz ve ezberlenmesi gereken anahtar sözcüğü {{c1::sözcük}} biçiminde işaretle. İpucu gerekiyorsa {{c1::sözcük::ipucu}} yaz.",
+      "- Her cümlede en fazla 3 boşluk olsun (c1, c2, c3); her numara ayrı bir kart olur. Boşlukları iç içe koyma.",
+      "- Boşluğa uzun bir ifade değil, tek bir terim, isim, sayı ya da formül koy; cümlenin kalanı cevabı ele vermesin.",
+      ...(mixed ? ["- Soru-cevap kartlarında soru kısa ve net, cevap bir-iki cümle olsun."] : []),
+      "- Yalnızca <source> içeriğine dayan. Spekülasyon, harici bilgi yok.",
+      requireCitations ? CITE_REQUIRED_TR : CITE_OPTIONAL_TR,
+      "- Aynı bilgiyi iki kez sorma. Tag listesi opsiyonel; varsa kısa sözcükler (küçük harf).",
+      ...(input.keepEnglishTerms ? [KEEP_EN_TERMS_RULE_TR] : []),
+      input.mode === "single"
+        ? "- 'Sohbet bağlamı' bloğu varsa, kartları o bağlamla hizala."
+        : "- Tüm chunk yelpazesinden çeşitli kartlar topla — tek bir bölümden 3'ten fazla kart üretme.",
+      "",
+      "Çıkış formatı: SADECE aşağıdaki şemada geçerli JSON döndür. Markdown kod fence'i kullanma, ek açıklama ekleme. JSON içindeki ters eğik çizgileri \\\\ olarak yaz.",
+    ].join("\n");
+  }
+  return [
+    "Role: You are a tutoring assistant that produces high-quality spaced-repetition (SM-2) flashcards.",
+    mixed
+      ? `Task: Produce ${count} cards from the content inside <source>, some question/answer and some fill-in-the-blank.`
+      : `Task: Produce ${count} fill-in-the-blank sentences from the content inside <source>.`,
+    "Principles:",
+    "- Fill-in-the-blank: write one sentence that stands on its own and mark the key word to remember as {{c1::word}}. Add a hint only if needed: {{c1::word::hint}}.",
+    "- At most 3 blanks per sentence (c1, c2, c3); every number becomes its own card. Never nest blanks.",
+    "- Blank a single term, name, number or formula, not a long phrase; the rest of the sentence must not give it away.",
+    ...(mixed ? ["- For question/answer cards the question is short and unambiguous, the answer one or two sentences."] : []),
+    "- Use the <source> content only — no outside knowledge or speculation.",
+    requireCitations ? CITE_REQUIRED_EN : CITE_OPTIONAL_EN,
+    "- Don't test the same fact twice. Tag list is optional; if present, short lowercase words.",
+    input.mode === "single"
+      ? "- If a 'Chat context' block is present, anchor cards to that context."
+      : "- Span the chunk range — never produce more than 3 cards from a single section.",
+    "",
+    "Output format: Return ONLY valid JSON in the schema below. No markdown fences, no commentary. Write backslashes as \\\\ inside JSON.",
+  ].join("\n");
+}
+
+function clozeSchema(locale: "tr" | "en", cardType: ClozeGenType, requireCitations: boolean): string {
+  const tr = locale === "tr";
+  const required = tr ? "zorunlu" : "required";
+  const optional = tr ? "opsiyonel" : "optional";
+  const example = tr ? "örn." : "e.g.";
+  const shared = [
+    `      "tags": ["string", "..."],          // ${optional}`,
+    `      "sourceSection": "string",            // ${optional}`,
+    `      "sourceChunkId": "string"             // ${requireCitations ? required : optional}, ${example} '#3'`,
+  ];
+  const sentence = [
+    "    {",
+    `      "text": "… {{c1::…}} …",                // ${required}`,
+    ...shared,
+    "    }",
+  ];
+  const pair = [
+    "    {",
+    `      "question": "string",                  // ${required}`,
+    `      "answer": "string",                    // ${required}`,
+    ...shared,
+    "    }",
+  ];
+  return [
+    tr ? "Şema:" : "Schema:",
+    "{",
+    '  "cards": [',
+    ...sentence,
+    ...(cardType === "mixed" ? ["    ,", ...pair] : []),
+    "  ]",
+    "}",
+  ].join("\n");
+}
+
 export function buildFlashcardGenSystem(
   input: FlashcardGenInput,
 ): SystemBlock[] {
   const count = clampCount(input.count);
   const requireCitations = input.requireCitations ?? false;
+  const cardType = input.cardType ?? "qa";
   const rules =
-    input.locale === "tr"
-      ? RULES_TR(count, input.mode, input.keepEnglishTerms ?? false, requireCitations)
-      : RULES_EN(count, input.mode, requireCitations);
+    cardType !== "qa"
+      ? clozeRules(input, cardType, count, requireCitations)
+      : input.locale === "tr"
+        ? RULES_TR(count, input.mode, input.keepEnglishTerms ?? false, requireCitations)
+        : RULES_EN(count, input.mode, requireCitations);
   const schema =
-    input.locale === "tr" ? schemaBlockTr(requireCitations) : schemaBlockEn(requireCitations);
+    cardType !== "qa"
+      ? clozeSchema(input.locale, cardType, requireCitations)
+      : input.locale === "tr" ? schemaBlockTr(requireCitations) : schemaBlockEn(requireCitations);
 
   const title = input.source.titleEn ?? input.source.title;
   const authorAttr = input.source.author ? ` author=${JSON.stringify(input.source.author)}` : "";
@@ -250,7 +351,10 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  * Throws when the input cannot be parsed as JSON at all, or when there is
  * no `cards` array with at least one valid `{question, answer}` pair.
  */
-export function parseFlashcardGenOutput(raw: string): FlashcardGenResult {
+export function parseFlashcardGenOutput(
+  raw: string,
+  cardType: FlashcardGenCardType = "qa",
+): FlashcardGenResult {
   const cleaned = stripCodeFence(raw);
   // Locate the first JSON entry token, accepting either `{` (object form)
   // or `[` (bare array form). Whichever appears first wins so a leading
@@ -301,12 +405,13 @@ export function parseFlashcardGenOutput(raw: string): FlashcardGenResult {
   }
 
   const cards: FlashcardGenCard[] = [];
+  let dropped = 0;
   for (const raw of cardsRaw as unknown[]) {
-    if (!isPlainObject(raw)) continue;
-    const question = asString(raw.question);
-    const answer = asString(raw.answer);
-    if (!question || !answer) continue;
-    const card: FlashcardGenCard = { question, answer };
+    const card = isPlainObject(raw) ? readSides(raw, cardType) : null;
+    if (!isPlainObject(raw) || !card) {
+      dropped += 1;
+      continue;
+    }
     const tags = asStringArray(raw.tags);
     if (tags) card.tags = tags;
     const section = asString(raw.sourceSection);
@@ -316,10 +421,24 @@ export function parseFlashcardGenOutput(raw: string): FlashcardGenResult {
     cards.push(card);
   }
 
+  if (cardType !== "qa") return { cards, dropped };
   if (cards.length === 0) {
     throw new Error("flashcard-gen: no valid cards in response");
   }
   return { cards };
+}
+
+/** The two sides of one item, or null when it is not a usable card of the asked type. */
+function readSides(raw: Record<string, unknown>, cardType: FlashcardGenCardType): FlashcardGenCard | null {
+  const text = cardType === "qa" ? undefined : asString(raw.text);
+  if (text) {
+    const [first] = buildClozeCards(text);
+    return first ? { cloze: text, question: first.question, answer: first.answer } : null;
+  }
+  if (cardType === "cloze") return null;
+  const question = asString(raw.question);
+  const answer = asString(raw.answer);
+  return question && answer ? { question, answer } : null;
 }
 
 /**
@@ -334,7 +453,7 @@ export function dedupeFlashcardCards(
   const seen = new Set<string>();
   const out: FlashcardGenCard[] = [];
   for (const card of cards) {
-    const key = card.question
+    const key = (card.cloze ?? card.question)
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, "")
       .replace(/\s+/g, " ")

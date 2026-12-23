@@ -192,12 +192,12 @@ export function QuickStartRow({
         ),
         description: updatedEmbed
           ? pick(
-              "Tüm görev ve gömme (embedding) modelleri güncellendi.",
-              "All task and embedding models updated.",
+              "Tüm görev modelleri ve arama modeli (embedding) güncellendi.",
+              "All task models and the search model (embedding) updated.",
             )
           : pick(
-              "Tüm sohbet ve analiz görev modelleri güncellendi (embedding modeli korundu).",
-              "All chat and analysis task models updated (embedding model kept).",
+              "Tüm sohbet ve analiz görev modelleri güncellendi (arama modeli (embedding) korundu).",
+              "All chat and analysis task models updated (search model (embedding) kept).",
             ),
       });
       setKeyValue("");

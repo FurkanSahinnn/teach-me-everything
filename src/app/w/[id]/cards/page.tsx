@@ -1,20 +1,25 @@
 ﻿"use client";
 
-import { ArrowRight, Layers, Pencil, Play, Plus, Search, Sparkles } from "lucide-react";
+import { ArrowRight, Download, Layers, Pencil, Play, Plus, Search, Sparkles, Upload } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useId, useMemo, useState } from "react";
+import { AnkiExportDialog } from "@/components/anki/AnkiExportDialog";
+import { AnkiImportDialog } from "@/components/anki/AnkiImportDialog";
 import { AppShell } from "@/components/shell/AppShell";
+import { CardText } from "@/components/flashcards/CardText";
 import { FlashcardEditModal } from "@/components/flashcards/FlashcardEditModal";
 import { FlashcardStudySession } from "@/components/flashcards/FlashcardStudySession";
 import { GenerateBatchModal } from "@/components/flashcards/GenerateBatchModal";
 import { IntervalHistogram } from "@/components/srs/IntervalHistogram";
 import { Button } from "@/components/ui/Button";
+import { Chip } from "@/components/ui/Chip";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { useCurrentTime } from "@/hooks/useCurrentTime";
 import { useLocalePick } from "@/i18n/IntlProvider";
+import { effectiveNewLimit } from "@/lib/exam/plan";
 import { countReviewsForDay, createDeck } from "@/lib/db/flashcards";
 import { useDecks, useFlashcardsByWorkspace, useWorkspace } from "@/lib/db/hooks";
 import type { FlashcardRecord } from "@/lib/db/types";
@@ -39,9 +44,14 @@ export default function FlashcardsPage() {
   const dayStart = new Date(now).setHours(0, 0, 0, 0);
   const today = useLiveQuery(() => countReviewsForDay(workspaceId, dayStart), [workspaceId, dayStart]);
   const dueLimit = Math.max(0, limits.dailyReview - (today?.due ?? 0));
-  const newLimit = Math.max(0, limits.dailyNew - (today?.fresh ?? 0));
+  const fresh = today?.fresh ?? 0;
+  // An exam date can ask for more new cards than the user's own daily limit.
+  const newLimit = Math.max(0, effectiveNewLimit({
+    examDate: workspace?.examDate, now, cards, reviewedFresh: fresh, dailyNew: limits.dailyNew,
+  }) - fresh);
   const [practice, setPractice] = useState<{ queue: string[]; title: string } | null>(null);
   const searchParams = useSearchParams();
+  const router = useRouter();
   const requestedDeck = searchParams.get("deck");
   // `?card=` comes from search and the command palette.
   const requestedCard = searchParams.get("card");
@@ -52,17 +62,36 @@ export default function FlashcardsPage() {
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const [generating, setGenerating] = useState(false);
   const [deckOpen, setDeckOpen] = useState(false);
+  const [anki, setAnki] = useState<"import" | "export" | null>(null);
   const [editor, setEditor] = useState<"create" | FlashcardRecord | null>(null);
   const [openedCard, setOpenedCard] = useState<string | null>(null);
   const linkedCard = requestedCard && requestedCard !== openedCard ? cards.find((card) => card.id === requestedCard) : undefined;
+  if (!requestedCard && openedCard) setOpenedCard(null);
   if (linkedCard) {
     setOpenedCard(linkedCard.id);
     setEditor(linkedCard);
+  }
+  // `?generate=<sourceId>` comes from "Make cards" on a new source.
+  const requestedSource = searchParams.get("generate");
+  const [openedSource, setOpenedSource] = useState<string | null>(null);
+  if (!requestedSource && openedSource) setOpenedSource(null);
+  if (requestedSource && requestedSource !== openedSource && workspace && decks) {
+    setOpenedSource(requestedSource);
+    setGenerating(true);
+  }
+  // A link that stayed in the address would reopen its dialog on Back.
+  function dropParam(name: "card" | "generate") {
+    if (!searchParams.has(name)) return;
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete(name);
+    const query = rest.toString();
+    router.replace(`/w/${workspaceId}/cards${query ? `?${query}` : ""}`, { scroll: false });
   }
   const title = pick("Kartlar", "Flashcards");
   const allPlan = useMemo(() => buildSession({
     cards, now, dueLimit, newLimit,
   }), [cards, now, dueLimit, newLimit]);
+  const startReview = () => setPractice({ queue: allPlan.order, title: pick("Bugünkü tekrar", "Today’s review") });
   const deckCards = useMemo(() => {
     const grouped = new Map<string, FlashcardRecord[]>();
     for (const card of cards) {
@@ -95,6 +124,16 @@ export default function FlashcardsPage() {
                 <h1 className="font-serif text-[clamp(1.85rem,4vw,2.5rem)] leading-none tracking-[-0.04em] text-ink">{title}</h1>
               </div>
               <div className="flex flex-wrap gap-2">
+                {cards.length > 0 ? (
+                  <>
+                    <Button disabled={!workspace || !decks} size="sm" variant="ghost" className="shadow-none" onClick={() => setAnki("import")}>
+                      <Upload className="size-4" aria-hidden /> {pick("Anki'den al", "Import from Anki")}
+                    </Button>
+                    <Button disabled={!workspace || !decks} size="sm" variant="ghost" className="shadow-none" onClick={() => setAnki("export")}>
+                      <Download className="size-4" aria-hidden /> {pick("Anki'ye aktar", "Export to Anki")}
+                    </Button>
+                  </>
+                ) : null}
                 <Button disabled={!workspace || !decks} size="sm" variant="ghost" className="shadow-none" onClick={() => setGenerating(true)}>
                   <Sparkles className="size-4 text-accent" aria-hidden /> {pick("Yapay zekâyla üret", "Generate with AI")}
                 </Button>
@@ -113,7 +152,7 @@ export default function FlashcardsPage() {
                       <h2 className="font-serif text-3xl tracking-tight text-ink sm:text-[2.35rem]">{pick("Bugünkü tekrar", "Today’s review")}</h2>
                       <p className="mt-2 text-sm leading-6 text-ink-3">
                         {cards.length === 0
-                          ? pick("İlk kartını oluştur veya bir kaynaktan kart üret.", "Create your first card or generate a set from a source.")
+                          ? pick("İlk kartını oluştur, bir kaynaktan kart üret ya da Anki destelerini getir.", "Create your first card, generate a set from a source, or bring your Anki decks.")
                           : allPlan.order.length === 0
                             ? allPlan.skipped.dueOver + allPlan.skipped.newOver > 0
                               ? pick("Bugünkü çalışma sınırına ulaştın. Kalan kartlar yarın yeniden sıraya girecek.", "You’ve reached today’s study limit. Remaining cards will be available tomorrow.")
@@ -125,7 +164,7 @@ export default function FlashcardsPage() {
                           {[
                             { label: pick("Vadesi gelen", "Due"), count: allPlan.dueCount },
                             { label: pick("Yeni kart", "New"), count: allPlan.newCount },
-                            { label: pick("Arşivde", "In library"), count: cards.length },
+                            { label: pick("Toplam", "Total"), count: cards.length },
                           ].map(({ label, count }) => (
                             <div key={label} className="flex items-baseline gap-2">
                               <dd className="order-first font-serif text-2xl tabular-nums text-ink">{count}</dd>
@@ -135,15 +174,21 @@ export default function FlashcardsPage() {
                         </dl>
                       ) : null}
                     </div>
-                    <Button
-                      variant="ghost"
-                      className="border-accent-soft bg-accent-wash text-accent-ink"
-                      disabled={allPlan.order.length === 0}
-                      onClick={() => setPractice({ queue: allPlan.order, title: pick("Bugünkü tekrar", "Today’s review") })}
-                    >
-                      <Play className="size-4" aria-hidden /> {pick("Tekrara başla", "Start review")}
-                      <ArrowRight className="size-4" aria-hidden />
-                    </Button>
+                    {cards.length === 0 ? (
+                      <Button disabled={!workspace} variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink" onClick={() => setAnki("import")}>
+                        <Upload className="size-4" aria-hidden /> {pick("Anki'den al", "Import from Anki")}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        className="border-accent-soft bg-accent-wash text-accent-ink"
+                        disabled={allPlan.order.length === 0}
+                        onClick={startReview}
+                      >
+                        <Play className="size-4" aria-hidden /> {pick("Tekrara başla", "Start review")}
+                        <ArrowRight className="size-4" aria-hidden />
+                      </Button>
+                    )}
                   </div>
                 </section>
 
@@ -204,8 +249,9 @@ export default function FlashcardsPage() {
                           <li key={card.id}>
                             <button type="button" onClick={() => setEditor(card)} className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-paper-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-5">
                               <span className="min-w-0 flex-1">
-                                <span className="line-clamp-2 block text-sm font-medium text-ink">{pick(card.question, card.questionEn ?? card.question)}</span>
-                                <span className="mt-0.5 block truncate text-xs text-ink-3">{pick(card.answer, card.answerEn ?? card.answer)}</span>
+                                {card.cloze ? <Chip className="mb-1">{pick("Boşluk doldurma", "Fill in the blank")}</Chip> : null}
+                                <CardText compact className="line-clamp-2 text-sm font-medium text-ink" text={pick(card.question, card.questionEn ?? card.question)} />
+                                <CardText compact className="mt-0.5 truncate text-xs text-ink-3" text={pick(card.answer, card.answerEn ?? card.answer)} />
                               </span>
                               <span className="shrink-0 text-xs text-ink-3">
                                 {card.reviewCount === 0 ? pick("Yeni", "New") : card.dueAt <= now ? pick("Vadesi geldi", "Due") : new Intl.DateTimeFormat(pick("tr", "en"), { month: "short", day: "numeric" }).format(card.dueAt)}
@@ -241,13 +287,21 @@ export default function FlashcardsPage() {
           </>
         )}
       </div>
-      {generating ? <GenerateBatchModal open workspaceId={workspaceId} onClose={() => setGenerating(false)} /> : null}
+      {generating ? <GenerateBatchModal open workspaceId={workspaceId} {...(requestedSource ? { initialSourceId: requestedSource } : {})} onClose={() => { setGenerating(false); dropParam("generate"); }} /> : null}
       {editor ? (
         <FlashcardEditModal open card={editor === "create" ? null : editor}
           {...(editor === "create" ? { createIn: { workspaceId, deckId: deckFilter } } : {})}
           {...(decks ? { decks } : {})}
-          onClose={() => setEditor(null)}
+          onClose={() => { setEditor(null); dropParam("card"); }}
         />
+      ) : null}
+      {anki === "import" ? (
+        <AnkiImportDialog workspaceId={workspaceId} {...(workspace ? { color: workspace.color } : {})} onClose={() => setAnki(null)}
+          {...(allPlan.order.length > 0 ? { onStartReview: startReview } : {})} />
+      ) : null}
+      {anki === "export" ? (
+        <AnkiExportDialog workspaceName={workspace?.name ?? "anki"} cards={cards} decks={decks ?? []}
+          {...(deckFilter ? { initialDeckId: deckFilter } : {})} onClose={() => setAnki(null)} />
       ) : null}
       {deckOpen ? <NewDeckDialog workspaceId={workspaceId} color={workspace?.color ?? "var(--color-accent)"} onClose={() => setDeckOpen(false)} /> : null}
     </AppShell>

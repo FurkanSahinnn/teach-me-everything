@@ -9,6 +9,16 @@ import type { ChunkRecord } from "@/lib/db/types";
 
 vi.mock("@/lib/markdown/fetch-image", () => ({ fetchImageUrl: vi.fn() }));
 
+describe("custom renderer", () => {
+  it("mounts what the caller's renderer returns instead of the default one", () => {
+    const html = renderToStaticMarkup(
+      createElement(MarkdownPreview, { text: "# a", render: (text: string) => `<p>${text.length} chars</p>` }),
+    );
+    expect(html).toContain("<p>3 chars</p>");
+    expect(html).not.toContain("<h1>");
+  });
+});
+
 function renderMd(text: string, chunks?: ChunkRecord[]): string {
   return renderToStaticMarkup(
     createElement(MarkdownPreview, {

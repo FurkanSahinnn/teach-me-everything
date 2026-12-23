@@ -24,7 +24,7 @@ Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (10 tema, 
 |---|---|---|
 | Uygulama | 1.1.0 | `package.json` `version`, `src-tauri/tauri.conf.json` `version` |
 | Dexie şeması | v32 | `src/lib/db/schema.ts`, en yüksek `this.version(32)` |
-| Tercihler (persist) | 26 | `PREFS_VERSION`, `src/stores/prefs.ts` |
+| Tercihler (persist) | 27 | `PREFS_VERSION`, `src/stores/prefs.ts` |
 | Yedek biçimi | 11 | `BACKUP_SCHEMA_VERSION`, `src/lib/backup/export.ts` |
 
 ## Sayfalar
@@ -36,7 +36,8 @@ Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (10 tema, 
 | `/` | Giriş sayfası; ilk çalıştırmada kuruluma yönlendirir |
 | `/setup/[step]` | 4 adımlı kurulum sihirbazı (`/setup/1` ... `/setup/4`) |
 | `/dashboard` | Çalışma alanlarına genel bakış ve hızlı eylemler |
-| `/workspaces` | Çalışma alanı listesi ve yönetimi |
+| `/today` | Bütün çalışma alanlarının günlük kart tekrarı ve sınav planı |
+| `/workspaces` | Çalışma alanı listesi, arşiv ve yönetim |
 | `/settings` | Sağlayıcılar, anahtarlar, model bağlamaları, yedek, vault, tercihler |
 | `/w/[id]` | Çalışma alanı ana sayfası: kaynaklar ve kısayollar |
 | `/w/[id]/read/[sourceId]` | Kaynak okuyucu + kaynak sohbeti, vurgular |
@@ -46,7 +47,8 @@ Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (10 tema, 
 | `/w/[id]/quiz` | Quiz oturumları |
 | `/w/[id]/map` | Kavram zihin haritası |
 | `/w/[id]/research` | Literatür araması ve sentez; sonuçlar kaynak olarak içe aktarılır |
-| `/w/[id]/study/[lessonId]` | Müfredat dersi |
+| `/w/[id]/study` | Ders planı |
+| `/w/[id]/study/[lessonId]` | Plandaki bir ders |
 | `/w/[id]/study/journal` | Çalışma günlüğü |
 | `/w/[id]/audio/[podcastId]` | Podcast oynatıcı |
 | `/w/[id]/roadmap` | Roadmap listesi |

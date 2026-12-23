@@ -36,6 +36,8 @@ export type RunFlashcardGenResult = {
   truncated?: boolean;
   /** Resolved upstream model string (mostly the same as `modelId`). */
   model: string;
+  /** Invalid fill-in-the-blank items that were left out. */
+  dropped?: number;
 };
 
 class FlashcardGenError extends Error {
@@ -45,6 +47,7 @@ class FlashcardGenError extends Error {
       | "stream_error"
       | "parse_error"
       | "no_cards"
+      | "invalid_cards"
       | "aborted"
       | "truncated",
     message: string,
@@ -105,6 +108,7 @@ export async function runFlashcardGen(
     locale: args.locale,
     count,
     mode: args.mode,
+    ...(args.cardType !== undefined ? { cardType: args.cardType } : {}),
     ...(args.chatContext !== undefined ? { chatContext: args.chatContext } : {}),
     ...(args.keepEnglishTerms !== undefined
       ? { keepEnglishTerms: args.keepEnglishTerms }
@@ -169,7 +173,7 @@ export async function runFlashcardGen(
   const cutOff = () => new FlashcardGenError("truncated", truncatedOutputMessage(args.locale));
   let parsed;
   try {
-    parsed = parseFlashcardGenOutput(buffer);
+    parsed = parseFlashcardGenOutput(buffer, args.cardType);
   } catch (err) {
     if (truncated) throw cutOff();
     throw new FlashcardGenError(
@@ -181,11 +185,15 @@ export async function runFlashcardGen(
   const cards = dedupeFlashcardCards(parsed.cards).slice(0, count);
   if (cards.length === 0) {
     if (truncated) throw cutOff();
+    if (parsed.dropped) {
+      throw new FlashcardGenError("invalid_cards", `None of the ${parsed.dropped} generated items was usable`);
+    }
     throw new FlashcardGenError("no_cards", "Model returned no usable cards");
   }
 
   return {
     cards,
+    ...(parsed.dropped ? { dropped: parsed.dropped } : {}),
     ...(truncated ? { truncated } : {}),
     usage,
     estimatedCostUsd: estimateCost(model, usage),

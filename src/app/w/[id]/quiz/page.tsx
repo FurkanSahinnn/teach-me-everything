@@ -20,7 +20,12 @@ export default function QuizPage() {
   const sources = useSources(workspaceId) ?? NO_SOURCES;
   const pick = useLocalePick();
   // `?session=<id>` opens a quiz created elsewhere (study material from a notes folder).
-  const requested = useSearchParams().get("session");
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("session");
+  // `?source=<id>` comes from "Take a quiz" on a new source. The setup screen
+  // starts on the first ready source, so that one goes first.
+  const wanted = searchParams.get("source");
+  const ordered = wanted ? [...sources].sort((a, b) => Number(b.id === wanted) - Number(a.id === wanted)) : sources;
   const [view, setView] = useState<View>(() => requested ? { kind: "session", id: requested } : { kind: "setup" });
   if (workspace === null) notFound();
 
@@ -36,7 +41,7 @@ export default function QuizPage() {
     <AppShell workspaceId={workspaceId} breadcrumb={[pick(workspace?.name ?? "", workspace?.nameEn ?? workspace?.name ?? ""), "Quiz"]}>
       <div className="@container mx-auto max-w-[1110px] px-4 py-6 sm:px-6 lg:px-9 lg:py-8">
         {view.kind === "setup" ? (
-          <QuizSetup workspaceId={workspaceId} sources={sources} onStart={start}
+          <QuizSetup workspaceId={workspaceId} sources={ordered} onStart={start}
             onResume={(id, finished) => setView({ kind: finished ? "summary" : "session", id })}
           />
         ) : view.kind === "session" ? (

@@ -10,6 +10,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { findChatOption } from "@/lib/ai/model-options";
 import {
   estimatePodcastScriptCost,
@@ -542,7 +543,7 @@ export function GenerateScriptModal({
             <div className="mt-1 flex items-center justify-between">
               <span>{t("cost_script")}</span>
               <span className="font-mono">
-                ≈ ${estimatedScriptUsd.toFixed(2)}
+                {estimatedCostText(estimatedScriptUsd, chatOption?.presetId, pick)}
               </span>
             </div>
             <div className="mt-0.5 flex items-center justify-between">

@@ -4,6 +4,7 @@ import type {
   HighlightRecord,
   ReviewLogRecord,
   SourceRecord,
+  WorkspaceRecord,
 } from "@/lib/db/types";
 import type { QuizSessionRecord } from "@/lib/quiz/types";
 
@@ -44,6 +45,8 @@ export type ActivityItem = {
 };
 
 export type DashboardActivityInput = {
+  /** When given, cards of archived workspaces are not counted as due. */
+  workspaces?: Pick<WorkspaceRecord, "id" | "archivedAt">[];
   flashcards: FlashcardRecord[];
   reviewLogs: ReviewLogRecord[];
   sources: SourceRecord[];
@@ -99,7 +102,10 @@ export function buildDashboardActivity(
   now: number,
   limit = 8,
 ): DashboardActivity {
-  const dueFlashcards = input.flashcards.filter((card) => card.dueAt <= now);
+  const archived = new Set(
+    input.workspaces?.filter((workspace) => workspace.archivedAt !== null).map((workspace) => workspace.id),
+  );
+  const dueFlashcards = input.flashcards.filter((card) => card.dueAt <= now && !archived.has(card.workspaceId));
   const reviewsToday = input.reviewLogs.filter((log) =>
     isWithinToday(log.reviewedAt, now),
   );

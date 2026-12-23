@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { createQuizSession } from "@/lib/db/quiz-sessions";
 import { db } from "@/lib/db/schema";
+import { createSource } from "@/lib/db/sources";
 import { createWorkspace } from "@/lib/db/workspaces";
 import QuizPage from "./page";
 
@@ -57,4 +58,14 @@ it("names the notes folder of a quiz made from notes in the history", async () =
   render(<QuizPage />);
 
   expect(await screen.findByText("Kasa/Fizik")).toBeInTheDocument();
+});
+
+it("preselects the source named in the address", async () => {
+  const first = await createSource({ workspaceId: "ws", type: "pdf", title: "First", ingestStatus: "ready" });
+  await createSource({ workspaceId: "ws", type: "pdf", title: "Second", ingestStatus: "ready" });
+  search = "source=" + first.id;
+
+  render(<QuizPage />);
+
+  await waitFor(() => expect((screen.getByRole("combobox", { name: /source/i }) as HTMLSelectElement).value).toBe(first.id));
 });

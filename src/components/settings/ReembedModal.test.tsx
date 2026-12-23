@@ -33,7 +33,7 @@ it("defaults to the current binding and reports a cancel as cancelled", async ()
 
   await waitFor(() => expect(mocks.toast).toHaveBeenCalled());
   expect(mocks.toast).toHaveBeenCalledTimes(1);
-  expect(mocks.toast.mock.calls[0]?.[0].title).toBe("Reembed cancelled");
+  expect(mocks.toast.mock.calls[0]?.[0].title).toBe("Index rebuild cancelled");
 });
 
 it("warns how many vectors were written when some chunks changed meanwhile", async () => {

@@ -127,9 +127,8 @@ test.describe("Phase 5.A — Add URL happy path (readability)", () => {
     await expect(submitBtn).toBeEnabled({ timeout: 3_000 });
     await submitBtn.click();
 
-    // On success the modal closes and a toast fires ("Kaynak eklendi" /
-    // "Source added"). Waiting for either the toast OR the modal to vanish
-    // means we don't depend on which one renders first.
+    // On success the modal switches to its finished state, titled "Kaynak
+    // eklendi" / "Source added", with the next steps for the new source.
     await expect(
       page
         .getByText(/(kaynak eklendi|source added)/i)

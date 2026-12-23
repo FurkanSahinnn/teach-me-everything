@@ -70,7 +70,9 @@ test("an analysis opens only within its own workspace", async ({ page }) => {
         const tx = db.transaction(["articleAnalyses", "workspaces"], "readwrite");
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
-        tx.objectStore("workspaces").put({ id: "ws_other", name: "Other workspace", createdAt: now, updatedAt: now });
+        tx.objectStore("workspaces").put({
+          id: "ws_other", name: "Other workspace", color: "#3946A8", initials: "OW", archivedAt: null, createdAt: now, updatedAt: now,
+        });
         tx.objectStore("articleAnalyses").put({
           id: "ana_scoped", workspaceId, sourceId, title: "Private workspace analysis",
           targetLang: "en", status: "error", modelSnapshot: { extract: "x", synthesize: "x", critique: "x" },

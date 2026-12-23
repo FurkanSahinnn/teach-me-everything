@@ -168,8 +168,8 @@ export function ReembedModal({
         setStatus({ kind: "cancelled" });
         toast({
           variant: "info",
-          title: pick("Yeniden gömme iptal edildi", "Reembed cancelled"),
-          description: pick("Eski vektörler korunuyor.", "Existing vectors were kept."),
+          title: pick("Dizin yenileme iptal edildi", "Index rebuild cancelled"),
+          description: pick("Eski arama dizini korunuyor.", "The existing search index was kept."),
         });
         return;
       }
@@ -178,12 +178,12 @@ export function ReembedModal({
         r.done < r.total
           ? {
               variant: "warn",
-              title: pick("Yeniden gömme kısmen tamamlandı", "Reembed partly complete"),
+              title: pick("Dizin kısmen yenilendi", "Index partly rebuilt"),
               description: partialMessage(r.done, r.total),
             }
           : {
               variant: "success",
-              title: pick("Yeniden gömme tamamlandı", "Reembed complete"),
+              title: pick("Arama dizini yenilendi", "Search index rebuilt"),
               description: `${r.done}/${r.total}`,
             },
       );
@@ -199,8 +199,8 @@ export function ReembedModal({
 
   function partialMessage(written: number, total: number): string {
     return pick(
-      `${written}/${total} parça gömüldü. Kalanlar bu sırada değişti veya silindi; tamamlamak için yeniden çalıştır.`,
-      `${written}/${total} chunks were embedded. The rest changed or were deleted in the meantime; run it again to finish.`,
+      `${written}/${total} bölüm dizine eklendi. Kalanlar bu sırada değişti veya silindi; tamamlamak için yeniden çalıştır.`,
+      `${written}/${total} sections were indexed. The rest changed or were deleted in the meantime; run it again to finish.`,
     );
   }
 
@@ -218,10 +218,10 @@ export function ReembedModal({
     <Modal
       open={open}
       onClose={status.kind === "running" ? () => {} : onClose}
-      title={pick("Yeniden göm", "Reembed")}
+      title={pick("Arama dizinini yeniden oluştur", "Rebuild search index")}
       description={pick(
-        "Workspace'teki uyumsuz boyutlu chunks'ı seçilen modele göm.",
-        "Reembed dim-mismatched chunks in this workspace.",
+        "Çalışma alanındaki uyumsuz bölümleri seçilen modelle dizine ekle.",
+        "Index the mismatched sections of this workspace with the selected model.",
       )}
       size="md"
       footer={
@@ -263,11 +263,11 @@ export function ReembedModal({
         {plan ? (
           <div className="rounded-md border border-rule-soft bg-paper-2 px-3 py-2 text-[13px] text-ink-2">
             <Row
-              label={pick("Toplam chunk", "Total chunks")}
+              label={pick("Toplam bölüm", "Total sections")}
               value={String(plan.totalChunks)}
             />
             <Row
-              label={pick("Yeniden gömülecek", "To reembed")}
+              label={pick("Yeniden eklenecek", "To re-index")}
               value={String(plan.toReembed)}
               emphasis
             />

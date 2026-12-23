@@ -203,3 +203,17 @@ describe("buildDashboardActivity time handling", () => {
     expect(older.recent[0]).toMatchObject({ meta: "5 dk önce", metaEn: "5m ago" });
   });
 });
+
+describe("archived workspaces", () => {
+  it("do not count as due", () => {
+    const { today } = buildDashboardActivity(
+      {
+        workspaces: [{ id: "ws", archivedAt: null }, { id: "old", archivedAt: 1 }],
+        flashcards: [flashcard({ id: "a" }), flashcard({ id: "b", workspaceId: "old" })],
+        reviewLogs: [], sources: [], highlights: [], chatMessages: [], quizSessions: [],
+      },
+      NOW,
+    );
+    expect(today.find((item) => item.kind === "due")?.count).toBe(1);
+  });
+});

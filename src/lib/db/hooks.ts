@@ -1,5 +1,6 @@
 "use client";
 
+import type { Table } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Vault } from "@/lib/obsidian/types";
 import type { WorkspaceRecord } from "./types";
@@ -81,7 +82,7 @@ import {
 import { getNoteSourceByNoteId } from "./sources";
 import { listFoldersByWorkspace } from "./note-folders";
 import { aggregateTagCounts } from "@/lib/notes/tag-tree";
-import { getWorkspace, listWorkspaces } from "./workspaces";
+import { archivedWorkspaceIds, getWorkspace, listArchivedWorkspaces, listWorkspaces } from "./workspaces";
 import { computeCostUsd } from "@/lib/ai/pricing";
 import {
   buildDashboardActivity,
@@ -100,6 +101,11 @@ export function useWorkspaces(includeArchived = false) {
 /** Like `useWorkspaces`, but `undefined` while loading instead of an empty list. */
 export function useLoadedWorkspaces(): WorkspaceRecord[] | undefined {
   return useLiveQuery(() => listWorkspaces(), []);
+}
+
+/** `undefined` while loading. */
+export function useArchivedWorkspaces(): WorkspaceRecord[] | undefined {
+  return useLiveQuery(() => listArchivedWorkspaces(), []);
 }
 
 export function useWorkspace(id: string | undefined) {
@@ -404,16 +410,6 @@ export function useFlashcardCount(workspaceId: string | undefined) {
   );
 }
 
-export function useDueFlashcardCount(workspaceId: string | undefined) {
-  const now = useCurrentTime();
-  return useLiveQuery(
-    () =>
-      workspaceId ? countDueFlashcards(workspaceId, now) : Promise.resolve(0),
-    [workspaceId, now],
-    0,
-  );
-}
-
 export function useReviewLogs(flashcardId: string | undefined) {
   return useLiveQuery(
     () => (flashcardId ? listReviewLogs(flashcardId) : Promise.resolve([])),
@@ -594,7 +590,16 @@ async function countStreakDays(now: number, windowStamps: readonly number[]): Pr
   }
 }
 
+async function countActive(table: Table<{ workspaceId: string }, string>): Promise<number> {
+  const [all, archived] = await Promise.all([
+    table.count(),
+    table.where("workspaceId").anyOf(await archivedWorkspaceIds()).count(),
+  ]);
+  return all - archived;
+}
+
 // Aggregates global counts across every Dexie table for the dashboard.
+// Content of archived workspaces is left out; past reviews still count.
 // Each table is counted in its own live query so the panel re-renders as
 // soon as any one number changes. The weekly window slides 7 days back
 // from `Date.now()` — accuracy beats alignment to a calendar week since
@@ -611,14 +616,20 @@ export function useDashboardStats(): DashboardStats {
     [],
     -1,
   );
-  const sourceCount = useLiveQuery(() => db.sources.count(), [], -1);
-  const flashcardCount = useLiveQuery(() => db.flashcards.count(), [], -1);
+  const sourceCount = useLiveQuery(() => countActive(db.sources), [], -1);
+  const flashcardCount = useLiveQuery(() => countActive(db.flashcards), [], -1);
   const dueFlashcardCount = useLiveQuery(
-    () => db.flashcards.where("dueAt").belowOrEqual(now).count(),
+    async () => {
+      const [all, ...archived] = await Promise.all([
+        db.flashcards.where("dueAt").belowOrEqual(now).count(),
+        ...(await archivedWorkspaceIds()).map((id) => countDueFlashcards(id, now)),
+      ]);
+      return archived.reduce((left, count) => left - count, all);
+    },
     [now],
     -1,
   );
-  const highlightCount = useLiveQuery(() => db.highlights.count(), [], -1);
+  const highlightCount = useLiveQuery(() => countActive(db.highlights), [], -1);
   const weeklyReviewCount = useLiveQuery(
     () =>
       db.reviewLogs
@@ -705,14 +716,19 @@ export function useDashboardActivity(): DashboardActivity & { loading: boolean }
         db.quizSessions.toArray(),
       ]);
 
+      const hidden = new Set(await archivedWorkspaceIds());
+      const active = <T extends { workspaceId: string }>(rows: T[]): T[] =>
+        rows.filter((row) => !hidden.has(row.workspaceId));
+
       return buildDashboardActivity(
         {
-          flashcards,
+          flashcards: active(flashcards),
+          // Past reviews are what the user did, archived or not.
           reviewLogs,
-          sources,
-          highlights,
-          chatMessages,
-          quizSessions,
+          sources: active(sources),
+          highlights: active(highlights),
+          chatMessages: active(chatMessages),
+          quizSessions: active(quizSessions),
         },
         now,
       );
@@ -957,9 +973,10 @@ export function useCrossAnalysesByWorkspace(workspaceId: string | undefined) {
 }
 
 export function useCrossAnalysis(id: string | undefined) {
-  return useLiveQuery(
-    () =>
-      id ? getCrossAnalysis(id).then((r) => r ?? null) : Promise.resolve(null),
+  const result = useLiveQuery(
+    async () => ({ id, record: (id ? await getCrossAnalysis(id) : undefined) ?? null }),
     [id],
   );
+  // useLiveQuery keeps the answer for the previous id until the new read is done.
+  return result && result.id === id ? result.record : undefined;
 }

@@ -20,6 +20,8 @@ import {
   resolveBilingualPair,
   type ContentLangMode,
 } from "@/lib/ai/content-language";
+import type { FlashcardGenCardType } from "@/lib/ai/prompts/flashcard-gen";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import { findChatOption } from "@/lib/ai/model-options";
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
@@ -94,6 +96,9 @@ export function GenerateBatchModal({
   const [langMode, setLangMode] = useState<ContentLangMode>(() =>
     defaultContentLangMode(aiResponseLocale, locale),
   );
+  const [cardType, setCardType] = useState<FlashcardGenCardType>("qa");
+  // A marked sentence cannot be translated safely, so blanks come in one language.
+  const effectiveLang: ContentLangMode = cardType !== "qa" && langMode === "both" ? locale : langMode;
   const [running, setRunning] = useState(false);
   const [proposal, setProposal] = useState<{ result: RunFlashcardGenResult; sourceId: string; langMode: ContentLangMode } | null>(null);
   useEffect(() => () => operation.current?.abort(), []);
@@ -162,10 +167,10 @@ export function GenerateBatchModal({
         throw new Error(
           allow
             ? pick(
-                "Seçilen chunk'lar bu kaynakta bulunamadı.",
-                "Selected chunks not found in this source.",
+                "Seçilen bölümler bu kaynakta bulunamadı.",
+                "Selected sections not found in this source.",
               )
-            : pick("Bu kaynakta chunk yok.", "Source has no chunks."),
+            : pick("Bu kaynaktan metin çıkarılamadı.", "No text could be taken from this source."),
         );
       }
       const cred = await resolveChatCredentialForPreset(chatOption.presetId);
@@ -179,7 +184,7 @@ export function GenerateBatchModal({
       }
       const { apiKey, authKind } = cred;
       const { primary, keepEnglishTerms, translateTo } = deriveGenLocale(
-        langMode,
+        effectiveLang,
         locale,
       );
       // One canonical generation produces the cards in `primary`.
@@ -194,6 +199,7 @@ export function GenerateBatchModal({
         keepEnglishTerms,
         count,
         mode,
+        ...(cardType !== "qa" ? { cardType } : {}),
         ...(mode === "single" && chatContext ? { chatContext } : {}),
       });
 
@@ -252,11 +258,29 @@ export function GenerateBatchModal({
       if (result.truncated) {
         toast(truncatedNotice(pick, result.cards.length, mode === "single" ? 1 : count));
       }
-      setProposal({ result, sourceId: selectedSource.id, langMode });
+      if (result.dropped) {
+        toast({
+          variant: "info",
+          title: pick(
+            `${result.dropped} geçersiz öğe çıkarıldı`,
+            `${result.dropped} invalid item${result.dropped === 1 ? " was" : "s were"} left out`,
+          ),
+          description: pick(
+            "Model bunlarda boşlukları yanlış yazdı.",
+            "The model wrote their blanks wrongly.",
+          ),
+        });
+      }
+      setProposal({ result, sourceId: selectedSource.id, langMode: effectiveLang });
     } catch (err) {
       if (task.signal.aborted) return;
       const message =
-        err instanceof FlashcardGenError && err.code !== "truncated"
+        err instanceof FlashcardGenError && err.code === "invalid_cards"
+          ? pick(
+              "Modelin yazdığı cümlelerin hiçbiri kullanılamadı. Tekrar dene ya da başka bir model seç.",
+              "None of the sentences the model wrote could be used. Try again or pick another model.",
+            )
+          : err instanceof FlashcardGenError && err.code !== "truncated"
           ? `${err.code}: ${err.message}`
           : err instanceof Error
             ? err.message
@@ -305,12 +329,7 @@ export function GenerateBatchModal({
         footer={
           <div className="flex items-center justify-between gap-3">
             <span className="font-mono text-[11px] text-ink-3">
-              {estimatedCost <= 0
-                ? pick("Tahmini maliyet: ücretsiz", "Estimated cost: free")
-                : pick(
-                    `Tahmini maliyet: ~$${estimatedCost.toFixed(3)}`,
-                    `Estimated cost: ~$${estimatedCost.toFixed(3)}`,
-                  )}
+              {`${pick("Tahmini maliyet", "Estimated cost")}: ${estimatedCostText(estimatedCost, chatOption?.presetId, pick)}`}
             </span>
             <div className="flex items-center gap-2">
               <Button size="sm" onClick={running ? () => operation.current?.abort() : onClose}>
@@ -375,6 +394,31 @@ export function GenerateBatchModal({
 
           <div>
             <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-3">
+              {pick("Kart türü", "Card type")}
+            </div>
+            <SegmentedControl<FlashcardGenCardType>
+              value={cardType}
+              disabled={running}
+              ariaLabel={pick("Kart türü", "Card type")}
+              onChange={setCardType}
+              options={[
+                { value: "qa", label: pick("Soru–cevap", "Question–answer") },
+                { value: "cloze", label: pick("Boşluk doldurma", "Fill in the blank") },
+                { value: "mixed", label: pick("Karışık", "Mixed") },
+              ]}
+            />
+            {cardType !== "qa" ? (
+              <p className="mt-1.5 text-[11.5px] text-ink-4">
+                {pick(
+                  "Birden fazla boşluğu olan bir cümle birden fazla kart olur; toplam kart sayısı seçtiğinden fazla olabilir.",
+                  "A sentence with several blanks makes several cards, so you may get more cards than the number you pick.",
+                )}
+              </p>
+            ) : null}
+          </div>
+
+          <div>
+            <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-3">
               {pick("Kart sayısı", "Card count")}
             </div>
             <SegmentedControl
@@ -397,7 +441,7 @@ export function GenerateBatchModal({
               {pick("İçerik dili", "Content language")}
             </div>
             <SegmentedControl<ContentLangMode>
-              value={langMode}
+              value={effectiveLang}
               disabled={running}
               ariaLabel={pick("İçerik dili", "Content language")}
               onChange={setLangMode}
@@ -405,16 +449,16 @@ export function GenerateBatchModal({
                 { value: "tr", label: pick("Türkçe", "Turkish") },
                 { value: "en", label: pick("İngilizce", "English") },
                 { value: "en_terms_tr", label: pick("EN terim·TR", "EN terms·TR") },
-                { value: "both", label: pick("İkisi", "Both") },
+                ...(cardType === "qa" ? [{ value: "both" as const, label: pick("İkisi", "Both") }] : []),
               ]}
             />
             <p className="mt-1.5 text-[11.5px] text-ink-4">
-              {langMode === "both"
+              {effectiveLang === "both"
                 ? pick(
                     "Kartlar hem Türkçe hem İngilizce üretilir; kart görünümünde tek tıkla geçiş yapabilirsin. (~2× üretim maliyeti.)",
                     "Cards are produced in both Turkish and English; switch with one click in the cards view. (~2× generation cost.)",
                   )
-                : langMode === "en_terms_tr"
+                : effectiveLang === "en_terms_tr"
                   ? pick(
                       "Açıklamalar Türkçe, teknik terimler İngilizce orijinal haliyle kalır.",
                       "Explanations in Turkish, technical terms kept in their original English form.",
@@ -423,6 +467,9 @@ export function GenerateBatchModal({
                       "Tüm içerik seçilen dilde üretilir.",
                       "All content is produced in the selected language.",
                     )}
+              {cardType !== "qa"
+                ? ` ${pick("Boşluk doldurma kartları tek dilde üretilir.", "Fill-in-the-blank cards are made in one language only.")}`
+                : ""}
             </p>
           </div>
 
@@ -454,6 +501,7 @@ export function GenerateBatchModal({
           cards={proposal.result.cards}
           langMode={proposal.langMode}
           estimatedCostUsd={proposal.result.estimatedCostUsd}
+          {...(chatOption ? { presetId: chatOption.presetId } : {})}
           provenance={{
             kind: mode === "single" ? "chat" : "batch",
             ...(proposalChunkIds ? { chunkIds: proposalChunkIds } : {}),

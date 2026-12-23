@@ -278,7 +278,7 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
         </section>
         {brief.coverage.omittedChunks > 0 ? (
           <p className="mt-3 text-xs leading-relaxed text-ink-3">
-            {pick(`${brief.coverage.omittedChunks} kaynak parçası ana okuma penceresine sığmadı. Analiz, bu parçalar için bölüm özetlerinden yararlanır.`, `${brief.coverage.omittedChunks} source chunks were outside the main reading window. The analysis uses section summaries for those passages.`)}
+            {pick(`${brief.coverage.omittedChunks} kaynak parçası ana okuma penceresine sığmadı. Analiz, bu parçalar için bölüm özetlerinden yararlanır.`, `${brief.coverage.omittedChunks} source sections were outside the main reading window. The analysis uses section summaries for those passages.`)}
           </p>
         ) : null}
 

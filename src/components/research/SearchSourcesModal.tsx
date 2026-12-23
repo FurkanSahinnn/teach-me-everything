@@ -25,6 +25,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SourceNextSteps } from "@/components/sources/SourceNextSteps";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
@@ -714,9 +715,7 @@ export function SearchSourcesModal({
                     ingesting || isIngested
                       ? "cursor-not-allowed"
                       : "cursor-pointer"
-                  } ${ingesting && !isIngested ? "opacity-70" : ""} ${
-                    isIngested ? "opacity-60" : ""
-                  }`}
+                  } ${ingesting && !isIngested ? "opacity-70" : ""}`}
                 >
                   <span aria-hidden className="mt-0.5">
                     {isSelected ? (
@@ -740,6 +739,16 @@ export function SearchSourcesModal({
                       <span className="block text-[12px] text-ink-2">
                         {r.description}
                       </span>
+                    ) : null}
+                    {/* Only after the batch: following a link leaves the page. */}
+                    {!ingesting && progress?.phase === "done" && progress.sourceId ? (
+                      <SourceNextSteps
+                        workspaceId={workspaceId}
+                        sourceId={progress.sourceId}
+                        title={r.title}
+                        onNavigate={onClose}
+                        className="pt-1"
+                      />
                     ) : null}
                     {progress?.phase === "error" && progress.error ? (
                       <span className="block text-[12px] text-err">

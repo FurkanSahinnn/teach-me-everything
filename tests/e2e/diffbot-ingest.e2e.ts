@@ -159,9 +159,8 @@ test.describe("Phase 5.5.F — Diffbot ingest happy path", () => {
     await expect(submitBtn).toBeEnabled({ timeout: 5_000 });
     await submitBtn.click();
 
-    // The success toast fires AFTER ingestResearchUrl resolves: title +
-    // chunkCount. Wait for either the toast OR for the modal to dismiss —
-    // both signal a successful pipeline run.
+    // The modal shows its finished state ("Source added") only after
+    // ingestResearchUrl resolves.
     await expect(
       page.getByText(/(kaynak eklendi|source added)/i).first(),
     ).toBeVisible({ timeout: 30_000 });

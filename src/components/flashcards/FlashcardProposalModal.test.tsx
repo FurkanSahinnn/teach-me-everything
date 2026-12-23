@@ -71,3 +71,29 @@ it("asks before Esc throws generated cards away", async () => {
   await user.click(screen.getByRole("button", { name: "Discard cards" }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it("previews a fill-in-the-blank proposal and saves one card per blank", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  render(
+    <FlashcardProposalModal open onClose={onClose} workspaceId="ws-cloze" estimatedCostUsd={0}
+      provenance={{ kind: "batch", model: "m" }}
+      cards={[{ cloze: "{{c1::a}} ve {{c2::b}}", question: "[...] ve b", answer: "a", tags: ["t"] }]} />,
+  );
+
+  const box = await screen.findByRole("textbox", { name: "Sentence" });
+  expect(screen.getByRole("list", { name: "Cards to be saved" }).children).toHaveLength(2);
+
+  await user.clear(box);
+  expect(screen.getByRole("button", { name: "Save 0 cards" })).toBeDisabled();
+  await user.click(box);
+  await user.paste("{{c1::x}} ve {{c2::b}}");
+  await user.click(screen.getByRole("button", { name: "Save 2 cards" }));
+
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  const saved = (await db.flashcards.where("workspaceId").equals("ws-cloze").toArray())
+    .sort((a, b) => a.cloze!.index - b.cloze!.index);
+  expect(saved.map((card) => card.answer)).toEqual(["x", "b"]);
+  expect(saved[0]!.cloze!.groupId).toBe(saved[1]!.cloze!.groupId);
+  expect(saved[0]!.generatedFrom).toMatchObject({ kind: "batch", model: "m" });
+});

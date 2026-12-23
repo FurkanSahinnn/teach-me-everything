@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Loader2, Sparkles, Trash2 } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { PassageLink } from "@/components/obsidian/PassageLink";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -9,10 +9,14 @@ import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { ContentLangMode } from "@/lib/ai/content-language";
 import type { FlashcardGenCard } from "@/lib/ai/prompts/flashcard-gen";
-import { saveGeneratedFlashcards, type FlashcardInput } from "@/lib/db/flashcards";
+import { buildClozeCards } from "@/lib/cloze/cloze";
+import { clozeCardInputs, saveGeneratedFlashcards, type FlashcardInput } from "@/lib/db/flashcards";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { useDecks } from "@/lib/db/hooks";
 import type { NotesOrigin } from "@/lib/folder-study/types";
 import type { Passage } from "@/lib/obsidian/types";
+import { CardPreview } from "./CardPreview";
+import { CLOZE_TEXT_MAX, ClozeEditor } from "./ClozeEditor";
 
 type Provenance = {
   kind: "chat" | "batch" | "notes";
@@ -41,6 +45,8 @@ export type FlashcardProposalModalProps = {
    *  bilingual so the cards view offers the local TR/EN toggle. */
   langMode?: ContentLangMode;
   estimatedCostUsd: number;
+  /** Provider that was paid; decides whether an unpriced run may be called free. */
+  presetId?: string;
   provenance: Provenance;
   /** Hook for callers that want to know how many cards landed (e.g. to clear
    *  state in the parent flow). */
@@ -48,6 +54,16 @@ export type FlashcardProposalModalProps = {
 };
 
 type Editable = ProposalCard & { id: string; selected: boolean };
+
+/** How many flashcards one proposal turns into. */
+function cardCount(card: ProposalCard): number {
+  return card.cloze === undefined ? 1 : buildClozeCards(card.cloze).length;
+}
+
+function isComplete(card: ProposalCard): boolean {
+  if (card.cloze === undefined) return Boolean(card.question.trim() && card.answer.trim());
+  return card.cloze.trim().length <= CLOZE_TEXT_MAX && cardCount(card) > 0;
+}
 
 const DEFAULT_DECK_NAME_TR = "AI önerileri";
 const DEFAULT_DECK_NAME_EN = "AI suggestions";
@@ -63,6 +79,7 @@ export function FlashcardProposalModal({
   fallbackDeck = DEFAULT_DECK,
   langMode,
   estimatedCostUsd,
+  presetId,
   provenance,
   onSaved,
 }: FlashcardProposalModalProps) {
@@ -90,8 +107,10 @@ export function FlashcardProposalModal({
     });
   }, [open, cards]);
 
-  const selectedCards = editable.filter((card) => card.selected && card.question.trim() && card.answer.trim());
-  const selectedCount = selectedCards.length;
+  const selectedCards = editable.filter((card) => card.selected && isComplete(card));
+  const selectedCount = selectedCards.reduce((sum, card) => sum + cardCount(card), 0);
+  const selectedItems = selectedCards.length;
+  const generatedCount = cards.reduce((sum, card) => sum + cardCount(card), 0);
 
   const updateCard = (id: string, patch: Partial<Editable>): void => {
     setEditable((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
@@ -107,15 +126,11 @@ export function FlashcardProposalModal({
     try {
       const isBilingual = langMode === "both";
       const generatedAt = Date.now();
-      const payload = selectedCards.map((card): Omit<FlashcardInput, "workspaceId" | "deckId"> => {
+      const payload = selectedCards.flatMap((card): Omit<FlashcardInput, "workspaceId" | "deckId">[] => {
         const questionEn = card.questionEn?.trim();
         const answerEn = card.answerEn?.trim();
-        return {
+        const shared = {
           ...(sourceId ? { sourceId } : {}),
-          question: card.question.trim(),
-          answer: card.answer.trim(),
-          ...(isBilingual && questionEn ? { questionEn } : {}),
-          ...(isBilingual && answerEn ? { answerEn } : {}),
           ...(langMode ? { langMode } : {}),
           tags: card.tags ?? [],
           ...(card.sourceSection
@@ -131,6 +146,16 @@ export function FlashcardProposalModal({
             generatedAt,
           },
         };
+        if (card.cloze !== undefined) {
+          return clozeCardInputs({ ...shared, workspaceId, text: card.cloze.trim() });
+        }
+        return [{
+          ...shared,
+          question: card.question.trim(),
+          answer: card.answer.trim(),
+          ...(isBilingual && questionEn ? { questionEn } : {}),
+          ...(isBilingual && answerEn ? { answerEn } : {}),
+        }];
       });
       const saved = await saveGeneratedFlashcards({
         workspaceId,
@@ -167,11 +192,7 @@ export function FlashcardProposalModal({
     else onClose();
   }
 
-  const costLabel = useMemo(() => {
-    if (estimatedCostUsd <= 0) return pick("Ücretsiz", "Free");
-    if (estimatedCostUsd < 0.001) return "<$0.001";
-    return `~$${estimatedCostUsd.toFixed(3)}`;
-  }, [estimatedCostUsd, pick]);
+  const costLabel = estimatedCostText(estimatedCostUsd, presetId, pick);
 
   return (
     <Modal
@@ -187,8 +208,8 @@ export function FlashcardProposalModal({
         </div>
       }
       description={pick(
-        `${editable.length} kart üretildi · seçileni desteye ekle (${costLabel}).`,
-        `${editable.length} cards generated · pick what to keep (${costLabel}).`,
+        `${generatedCount} kart üretildi · seçileni desteye ekle (${costLabel}).`,
+        `${generatedCount} cards generated · pick what to keep (${costLabel}).`,
       )}
       footer={confirmDiscard ? (
         <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-3">
@@ -202,8 +223,8 @@ export function FlashcardProposalModal({
         <div className="flex items-center justify-between gap-3">
           <span className="font-mono text-[11px] text-ink-3">
             {pick(
-              `${selectedCount} / ${editable.length} seçili`,
-              `${selectedCount} / ${editable.length} selected`,
+              `${selectedItems} / ${editable.length} seçili`,
+              `${selectedItems} / ${editable.length} selected`,
             )}
           </span>
           <div className="flex items-center gap-2">
@@ -260,20 +281,27 @@ export function FlashcardProposalModal({
                   className="mt-1 h-4 w-4 cursor-pointer accent-accent"
                 />
                 <div className="min-w-0 flex-1 space-y-2">
-                  <textarea
-                    value={card.question}
-                    onChange={(e) => updateCard(card.id, { question: e.target.value })}
-                    rows={2}
-                    placeholder={pick("Soru…", "Question…")}
-                    className="w-full resize-y rounded-md border border-rule bg-paper px-2 py-1.5 font-serif text-[14px] text-ink focus:border-ink-5 focus:outline-none"
-                  />
-                  <textarea
-                    value={card.answer}
-                    onChange={(e) => updateCard(card.id, { answer: e.target.value })}
-                    rows={3}
-                    placeholder={pick("Cevap…", "Answer…")}
-                    className="w-full resize-y rounded-md border border-rule bg-paper px-2 py-1.5 text-[13.5px] leading-[1.55] text-ink-2 focus:border-ink-5 focus:outline-none"
-                  />
+                  {card.cloze !== undefined ? (
+                    <ClozeEditor value={card.cloze} onChange={(cloze) => updateCard(card.id, { cloze })} disabled={saving} />
+                  ) : (
+                    <>
+                      <textarea
+                        value={card.question}
+                        onChange={(e) => updateCard(card.id, { question: e.target.value })}
+                        rows={2}
+                        placeholder={pick("Soru…", "Question…")}
+                        className="w-full resize-y rounded-md border border-rule bg-paper px-2 py-1.5 font-serif text-[14px] text-ink focus:border-ink-5 focus:outline-none"
+                      />
+                      <textarea
+                        value={card.answer}
+                        onChange={(e) => updateCard(card.id, { answer: e.target.value })}
+                        rows={3}
+                        placeholder={pick("Cevap…", "Answer…")}
+                        className="w-full resize-y rounded-md border border-rule bg-paper px-2 py-1.5 text-[13.5px] leading-[1.55] text-ink-2 focus:border-ink-5 focus:outline-none"
+                      />
+                      <CardPreview question={card.question} answer={card.answer} />
+                    </>
+                  )}
                   {card.notePassages?.map((passage) => (
                     <PassageLink key={`${passage.id}:${passage.line}`} workspaceId={workspaceId} passage={passage} showQuote />
                   ))}

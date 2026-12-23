@@ -133,13 +133,13 @@ export function LocalEmbedModelsSection() {
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-ink-3" aria-hidden />
             <h3 className="font-serif text-[15px] font-medium">
-              {pick("Yerel embedding modelleri", "Local embedding models")}
+              {pick("Yerel arama modelleri (embedding)", "Local search models (embedding)")}
             </h3>
           </div>
           <p className="mt-1 text-[12.5px] text-ink-3">
             {pick(
-              "Modeller yalnızca İndir'e bastığında uygulama veri klasörüne kurulur. Kurulan modeli varsayılan model veya Yeniden göm ekranında seçebilirsin.",
-              "Models install into app data only when you select Download. Installed models become available as the default or reembedding target.",
+              "Modeller yalnızca İndir'e bastığında uygulama veri klasörüne kurulur. Kurulan modeli varsayılan model veya arama dizinini yeniden oluştururken seçebilirsin.",
+              "Models install into app data only when you select Download. Installed models become available as the default or when rebuilding the search index.",
             )}
           </p>
         </div>
@@ -213,8 +213,8 @@ export function LocalEmbedModelsSection() {
         onClose={() => setDeleteId(null)}
         title={pick("Yerel modeli sil?", "Delete local model?")}
         description={deleteId === boundPresetId
-          ? pick("Bu model şu anda varsayılan. Sildikten sonra Ayarlar → Modeller'den başka bir embedding modeli seçmen gerekir.", "This is the current default. After deleting it, choose another embedding model in Settings → Models.")
-          : pick("Model dosyaları uygulama veri klasöründen silinecek. Mevcut chunk vektörleri kalır.", "Model files will be removed from app data. Existing chunk vectors remain.")}
+          ? pick("Bu model şu anda varsayılan. Sildikten sonra Ayarlar → Modeller'den başka bir arama modeli seçmen gerekir.", "This is the current default. After deleting it, choose another search model in Settings → Models.")
+          : pick("Model dosyaları uygulama veri klasöründen silinecek. Mevcut arama dizini kalır.", "Model files will be removed from app data. The existing search index remains.")}
         size="sm"
         footer={<>
           <Button variant="default" onClick={() => setDeleteId(null)}>{pick("Vazgeç", "Cancel")}</Button>

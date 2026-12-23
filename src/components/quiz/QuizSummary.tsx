@@ -1,7 +1,8 @@
 ﻿"use client";
 
-import { ArrowLeft, Check, ClipboardCheck, FileText, Loader2, Minus, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, Check, ClipboardCheck, FileText, Layers, Loader2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GenerateBatchModal } from "@/components/flashcards/GenerateBatchModal";
 import { Button } from "@/components/ui/Button";
@@ -9,7 +10,9 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { countUngraded, createQuizSession, getQuizSession, gradedScore } from "@/lib/db/quiz-sessions";
+import { listFlashcardsByWorkspace } from "@/lib/db/flashcards";
+import { countUngraded, createQuizSession, getQuizSession, gradedScore, makeQuizCards } from "@/lib/db/quiz-sessions";
+import { isCardForQuestion, missedIndexes } from "@/lib/quiz/cards";
 import { answerForIndex } from "@/lib/quiz/session";
 import { cn } from "@/lib/utils/cn";
 import { usePrefs } from "@/stores/prefs";
@@ -27,6 +30,10 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
   const [retried, setRetried] = useState(false);
   const [genChunks, setGenChunks] = useState<string[] | null>(null);
   const [grading, setGrading] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const workspaceId = session?.workspaceId;
+  // Undefined while loading, so no "make a card" button flashes for a question that has one.
+  const cards = useLiveQuery(async () => (workspaceId ? listFlashcardsByWorkspace(workspaceId) : undefined), [workspaceId]);
   const gradeTask = useRef<AbortController | null>(null);
   useEffect(() => () => gradeTask.current?.abort(), []);
   if (session === undefined) return <Skeleton variant="rect" height={340} />;
@@ -38,6 +45,25 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
   const ungraded = countUngraded(session);
   const score = gradedScore(session);
   const correct = rows.length - missed.length;
+  const wrong = missedIndexes(session);
+  const cardFor = (index: number) => cards?.find((card) => isCardForQuestion(card, sessionId, index, session.items[index]!));
+  const withoutCard = cards ? wrong.filter((index) => !cardFor(index)) : [];
+
+  async function makeCards(indexes: number[]) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { added, decks } = await makeQuizCards(sessionId, indexes, { name: "Quiz kartları", nameEn: "Quiz cards" });
+      if (added) {
+        const names = decks.map((deck) => `“${pick(deck.name, deck.nameEn ?? deck.name)}”`).join(", ");
+        toast({ variant: "success", title: pick(`${added} kart ${names} destesine eklendi`, `${added} card${added === 1 ? "" : "s"} added to ${names}`) });
+      }
+    } catch (cause) {
+      toast({ variant: "error", title: pick("Kart oluşturulamadı", "Couldn’t make the card"), description: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function grade(index: number, submitted: { text: string; answeredAt: number }) {
     if (!session || grading !== null) return;
@@ -63,6 +89,7 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
         ...(session.sourceId ? { sourceId: session.sourceId } : {}),
         ...(session.model ? { model: session.model } : {}),
         ...(session.langMode ? { langMode: session.langMode } : {}),
+        ...(session.notesOrigin ? { notesOrigin: session.notesOrigin } : {}),
       });
       onRetry(retry.id);
     } catch (cause) {
@@ -92,6 +119,11 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
                 <RotateCcw className="size-4" aria-hidden /> {pick("Eksikleri tekrar çöz", "Retry missed questions")}
               </Button>
             ) : null}
+            {withoutCard.length ? (
+              <Button size="sm" variant="ghost" className="border-accent-soft bg-paper text-accent-ink shadow-none" disabled={saving} onClick={() => void makeCards(withoutCard)}>
+                <Layers className="size-4" aria-hidden /> {pick("Yanlışları karta çevir", "Make cards from missed questions")}
+              </Button>
+            ) : null}
           </div>
         </div>
       </header>
@@ -118,7 +150,8 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
             const feedback = item.kind === "mcq" ? (view === "en" ? item.explanationEn ?? item.explanation : item.explanation)
               : answer?.kind === "open" ? answer.feedback : undefined;
             return (
-              <details key={index} className="rounded-xl border border-rule bg-paper-2">
+              <div key={index} className="rounded-xl border border-rule bg-paper-2">
+              <details>
                 <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold leading-6 text-ink focus-visible:outline-2 focus-visible:outline-accent">
                   <span className="ml-2 inline-flex items-baseline gap-2">
                     <span className="text-xs text-ink-3 tabular-nums">{index + 1}.</span>
@@ -141,6 +174,20 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
                   ) : null}
                 </div>
               </details>
+              {answer?.correct === false && cards ? (
+                <div className="flex justify-end border-t border-rule px-4 py-2">
+                  {cardFor(index) ? (
+                    <Link href={`/w/${session.workspaceId}/cards?card=${cardFor(index)!.id}`} className="inline-flex items-center gap-1.5 rounded-xs text-xs font-semibold text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                      <Check className="size-3.5" aria-hidden /> {pick("Kartlarda", "In your cards")}
+                    </Link>
+                  ) : (
+                    <Button size="sm" variant="ghost" className="shadow-none" disabled={saving} onClick={() => void makeCards([index])}>
+                      <Plus className="size-4" aria-hidden /> {pick("Karta çevir", "Make a card")}
+                    </Button>
+                  )}
+                </div>
+              ) : null}
+              </div>
             );
           })}
         </div>
