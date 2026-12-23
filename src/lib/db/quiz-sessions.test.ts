@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { QuizAnswer, QuizItem } from "@/lib/quiz/types";
 import {
+  countUngraded,
   createQuizSession,
   finishQuizSession,
   getLatestQuizResult,
@@ -89,6 +90,58 @@ describe("quiz answer persistence", () => {
     await expect(saveQuizOpenVerdict(session.id, 0, { answeredAt, text: "Earlier draft" }, { correct: true, feedback: "Good." })).rejects.toThrow("newer answer");
     const latest = await getQuizSession(session.id);
     expect(latest?.answers[0]).toMatchObject({ text: "Updated draft", correct: null });
+  });
+});
+
+describe("ungraded written answers", () => {
+  afterEach(async () => db.quizSessions.clear());
+
+  const open: QuizItem = { kind: "open", q: "Explain", rubric: "Name the example." };
+
+  async function twoUngradedOfFour() {
+    const session = await createQuizSession({
+      workspaceId: "ungraded",
+      items: [mcq("a"), mcq("b"), open, open],
+    });
+    await saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 0 });
+    await saveQuizAnswer(session.id, 1, { kind: "mcq", selectedIndex: 0 });
+    const first = await saveQuizAnswer(session.id, 2, { kind: "open", text: "one" });
+    await saveQuizAnswer(session.id, 3, { kind: "open", text: "two" });
+    return { id: session.id, first };
+  }
+
+  it("finishes on request and scores graded answers only", async () => {
+    const { id } = await twoUngradedOfFour();
+    await finishQuizSession(id, 5000, { allowUngraded: true });
+
+    const stored = await getQuizSession(id);
+    expect(stored).toMatchObject({ finishedAt: 5000, score: 1 });
+    expect(countUngraded(stored!)).toBe(2);
+    expect(await getLatestQuizResult("ungraded")).toEqual({ correct: 2, total: 4, ungraded: 2 });
+  });
+
+  it("still refuses to finish while a question has no answer at all", async () => {
+    const session = await createQuizSession({ workspaceId: "ungraded", items: [mcq("a"), open] });
+    await saveQuizAnswer(session.id, 1, { kind: "open", text: "one" });
+    await expect(finishQuizSession(session.id, 1, { allowUngraded: true })).rejects.toThrow("remaining answers");
+  });
+
+  it("updates the stored score when an answer is graded after finishing", async () => {
+    const { id, first } = await twoUngradedOfFour();
+    await finishQuizSession(id, 5000, { allowUngraded: true });
+
+    await saveQuizOpenVerdict(id, 2, { answeredAt: first, text: "one" }, { correct: false, feedback: "No." });
+
+    const stored = await getQuizSession(id);
+    expect(stored?.score).toBeCloseTo(2 / 3);
+    expect(stored?.finishedAt).toBe(5000);
+  });
+
+  it("stores no score when nothing was graded", async () => {
+    const session = await createQuizSession({ workspaceId: "ungraded", items: [open] });
+    await saveQuizAnswer(session.id, 0, { kind: "open", text: "one" });
+    await finishQuizSession(session.id, 1, { allowUngraded: true });
+    expect((await getQuizSession(session.id))?.score).toBeUndefined();
   });
 });
 

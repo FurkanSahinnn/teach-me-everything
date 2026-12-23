@@ -5,6 +5,7 @@
 // Dexie transaction so the pair never drifts.
 
 import { newId } from "@/lib/utils/id";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import type {
   PodcastBlobRecord,
   PodcastChapter,
@@ -115,9 +116,9 @@ export async function setPodcastStatus(
 ): Promise<void> {
   const patch: UpdatePodcastInput = { status };
   if (status === "error") {
-    patch.errorMessage = errorMessage ?? "Unknown error";
+    patch.errorMessage = redactSecrets(errorMessage ?? "Unknown error");
   } else if (errorMessage !== undefined) {
-    patch.errorMessage = errorMessage;
+    patch.errorMessage = redactSecrets(errorMessage);
   }
   await updatePodcast(id, patch);
 }

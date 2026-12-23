@@ -1,4 +1,5 @@
 import { newId } from "@/lib/utils/id";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { db } from "./schema";
 import type {
   EmbeddingStatus,
@@ -121,7 +122,7 @@ export async function setIngestStatus(
     ingestStatus: status,
     updatedAt: Date.now(),
   };
-  if (status === "error") patch.errorMessage = errorMessage ?? "Unknown error";
+  if (status === "error") patch.errorMessage = redactSecrets(errorMessage ?? "Unknown error");
   if (status === "ready") patch.errorMessage = undefined;
   await db.sources.update(id, patch);
 }
@@ -142,7 +143,7 @@ export async function setEmbeddingStatus(
   if (opts?.provider !== undefined) patch.embeddingProvider = opts.provider;
   if (opts?.model !== undefined) patch.embeddingModel = opts.model;
   if (status === "error") {
-    patch.embeddingError = opts?.errorMessage ?? "Unknown embedding error";
+    patch.embeddingError = redactSecrets(opts?.errorMessage ?? "Unknown embedding error");
   }
   if (status === "ready" || status === "embedding" || status === "queued") {
     patch.embeddingError = undefined;

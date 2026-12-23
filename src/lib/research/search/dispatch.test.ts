@@ -102,6 +102,15 @@ describe("searchWithFallback", () => {
     expect(out.attempted).toEqual([{ id: "brave", status: "ok" }]);
   });
 
+  it("does not report a key that the provider's error quotes", async () => {
+    getApiKeyMock.mockResolvedValue("plainkeywithoutprefix");
+    getSearchProviderMock.mockImplementation((id: string) =>
+      makeProvider({ id, result: async () => { throw new Error("bad token plainkeywithoutprefix"); } }),
+    );
+    const failure = searchWithFallback({ query: "x", providers: [{ id: "exa-search", enabled: true }] });
+    await expect(failure).rejects.toMatchObject({ attempted: [{ id: "exa-search", error: "bad token •••" }] });
+  });
+
   it("falls back to the next provider when the first throws", async () => {
     const providers: SearchProviderEntry[] = [
       { id: "brave", enabled: true },

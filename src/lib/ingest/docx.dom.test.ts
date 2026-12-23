@@ -3,7 +3,8 @@
 // function fed the same HTML mammoth would emit, so we drive it directly with
 // representative fixtures.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { parseDocx } from "./docx";
 import { htmlToPages } from "./docx-html";
 import { chunkPages } from "./chunker";
 
@@ -103,5 +104,40 @@ describe("htmlToPages → chunkPages integration", () => {
   it("yields zero chunks for empty HTML", () => {
     const pages = htmlToPages("");
     expect(chunkPages({ pages })).toEqual([]);
+  });
+});
+
+describe("parseDocx", () => {
+  it("builds pages and chunks on the main thread from the worker's HTML", async () => {
+    class FakeWorker {
+      private onMessage: ((e: { data: unknown }) => void) | null = null;
+      addEventListener(type: string, fn: (e: { data: unknown }) => void): void {
+        if (type === "message") this.onMessage = fn;
+      }
+      removeEventListener(): void {}
+      terminate(): void {}
+      postMessage(msg: { id: string }): void {
+        queueMicrotask(() =>
+          this.onMessage?.({
+            data: {
+              kind: "done",
+              id: msg.id,
+              html: "<h1>Alpha</h1><p>Body one.</p><h1>Beta</h1><p>Body two.</p>",
+              byteSize: 3,
+              contentHash: "abc",
+            },
+          }),
+        );
+      }
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    const file = {
+      size: 3,
+      arrayBuffer: async () => new ArrayBuffer(3),
+    } as unknown as File;
+    const parsed = await parseDocx(file).promise;
+    expect(parsed.meta).toEqual({ pageCount: 2, byteSize: 3, contentHash: "abc" });
+    expect(parsed.chunks.length).toBeGreaterThan(0);
+    vi.unstubAllGlobals();
   });
 });

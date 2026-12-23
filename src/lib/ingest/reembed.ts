@@ -3,8 +3,8 @@
 // hood and writes setChunkEmbedding with the 3.3.D opts so embeddingDim and
 // embeddingProvider stay aligned.
 //
-// Cancel is soft: in-flight setChunkEmbedding writes are idempotent (Dexie
-// update by id) so terminating the worker mid-batch never corrupts state.
+// Cancel only takes effect before the vectors are written (one transaction), so
+// a cancelled run leaves every source exactly as it was.
 
 import {
   EMBED_PRESETS,
@@ -181,8 +181,10 @@ export async function planReembed(
   };
 }
 
+export type ReembedResult = { done: number; total: number; cancelled?: true };
+
 export type ReembedHandle = {
-  promise: Promise<{ done: number; total: number }>;
+  promise: Promise<ReembedResult>;
   cancel: () => void;
 };
 
@@ -197,12 +199,12 @@ export function runReembed(args: RunReembedArgs): ReembedHandle {
   let cancelled = false;
   let cancelEmbed: (() => void) | null = null;
 
-  const promise = (async (): Promise<{ done: number; total: number }> => {
+  const promise = (async (): Promise<ReembedResult> => {
     const preset = EMBED_PRESETS[args.presetId];
     const providerId = PRESET_TO_PROVIDER[args.presetId];
     const targetDim = resolvePresetDim(preset);
     const chunks = await readChunksForScope(args.scope);
-    if (cancelled) return { done: 0, total: 0 };
+    if (cancelled) return { done: 0, total: 0, cancelled: true };
 
     const toReembed = chunks.filter((c) => !matchesTargetPreset(preset, c));
 
@@ -211,12 +213,29 @@ export function runReembed(args: RunReembedArgs): ReembedHandle {
     }
 
     const sourceIds = Array.from(new Set(toReembed.map((c) => c.sourceId)));
+    const before = (await db.sources.bulkGet(sourceIds)).filter((s) => s !== undefined);
+    // The old vectors are untouched at this point, so only the status goes back;
+    // renames and deletes made meanwhile stay.
+    const restore = async (): Promise<ReembedResult> => {
+      await db.transaction("rw", db.sources, async () => {
+        for (const s of before) {
+          await db.sources.update(s.id, {
+            embeddingStatus: s.embeddingStatus,
+            embeddingProvider: s.embeddingProvider,
+            embeddingModel: s.embeddingModel,
+            embeddingError: s.embeddingError,
+          });
+        }
+      });
+      return { done: 0, total: toReembed.length, cancelled: true };
+    };
     for (const sourceId of sourceIds) {
       await setEmbeddingStatus(sourceId, "embedding", {
         provider: String(providerId),
         model: preset.model,
       });
     }
+    if (cancelled) return restore();
 
     const handle = embedSourceChunks({
       apiKey: args.apiKey,
@@ -231,6 +250,7 @@ export function runReembed(args: RunReembedArgs): ReembedHandle {
     try {
       result = await handle.promise;
     } catch (err) {
+      if (cancelled) return restore();
       for (const sourceId of sourceIds) {
         await setEmbeddingStatus(sourceId, "error", {
           provider: String(providerId),
@@ -238,22 +258,22 @@ export function runReembed(args: RunReembedArgs): ReembedHandle {
           errorMessage: err instanceof Error ? err.message : String(err),
         });
       }
-      if (cancelled) return { done: 0, total: toReembed.length };
       throw err;
     }
+    if (cancelled) return restore();
 
     const dim = result.dim || targetDim;
     let written = 0;
     await db.transaction("rw", db.chunks, db.sources, async () => {
       // Re-chunking or deleting a source while the request was in flight must
-      // not mark replacement rows ready with vectors for the old text.
+      // not attach a vector for the old text. The other vectors were paid for
+      // and are still right, so only the changed chunks are skipped.
       const current = await db.chunks.bulkGet(toReembed.map((c) => c.id));
-      if (current.some((c, i) => !c || c.text !== toReembed[i]?.text)) {
-        for (const sourceId of sourceIds) await setEmbeddingStatus(sourceId, "missing");
-        return;
-      }
+      const unchanged = new Set(
+        toReembed.filter((c, i) => current[i]?.text === c.text).map((c) => c.id),
+      );
       for (const e of result.embeddings) {
-        if (cancelled) break;
+        if (!unchanged.has(e.id)) continue;
         await setChunkEmbedding(e.id, e.vector, result.model, {
           dim,
           provider: result.providerId,

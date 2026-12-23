@@ -13,7 +13,7 @@ import {
   WorkspaceCard,
 } from "@/components/workspaces/WorkspaceCard";
 import { WorkspaceFormModal } from "@/components/workspaces/WorkspaceFormModal";
-import { useWorkspaces } from "@/lib/db/hooks";
+import { useLoadedWorkspaces } from "@/lib/db/hooks";
 import type { WorkspaceRecord } from "@/lib/db/types";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { normalizeSearch } from "@/lib/utils/normalize-search";
@@ -22,7 +22,8 @@ export default function WorkspacesPage() {
   const t = useTranslations("dashboard");
   const pick = useLocalePick();
   const { toast } = useToast();
-  const loadedWorkspaces = useWorkspaces();
+  const loadedWorkspaces = useLoadedWorkspaces();
+  const loading = loadedWorkspaces === undefined;
   const workspaces = useMemo(() => loadedWorkspaces ?? [], [loadedWorkspaces]);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -87,7 +88,11 @@ export default function WorkspacesPage() {
           </section>
         ) : null}
 
-        {!hasAny ? (
+        {loading ? (
+          <p role="status" className="py-10 text-center text-[13px] text-ink-3">
+            {pick("Yükleniyor…", "Loading…")}
+          </p>
+        ) : !hasAny ? (
           <Card
             variant="sunken"
             padding="md"

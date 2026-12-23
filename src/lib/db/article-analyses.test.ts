@@ -39,6 +39,18 @@ function makeInput(
   };
 }
 
+it("stores error texts without the key they may quote", async () => {
+  const { id } = await createAnalysis(makeInput());
+  await setAnalysisStatus(id, "error", {
+    errorMessage: "Incorrect API key: sk-abcdef123456",
+    fallbackReason: "critique: Bearer abcdef123456",
+  });
+  expect(await getAnalysis(id)).toMatchObject({
+    errorMessage: "Incorrect API key: •••",
+    fallbackReason: "critique: Bearer •••",
+  });
+});
+
 const PAYLOAD: ArticleAnalysisPayload = {
   tldr: "A transformer.",
   ataGlance: {

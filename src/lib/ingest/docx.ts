@@ -29,6 +29,29 @@ function newJobId(): string {
   return `docxj_${Date.now().toString(36)}_${jobCounter}`;
 }
 
+// Runs on the main thread: `htmlToPages` needs `DOMParser`.
+function toParsedSource(
+  parsed: { html: string; byteSize: number; contentHash: string },
+  onProgress?: (p: DocxParseProgress) => void,
+): DocxParsedSource {
+  const pages = htmlToPages(parsed.html);
+  onProgress?.({ phase: "chunking", pct: 80 });
+  // Extracted text has no `#` headings to auto-detect from, and a stray
+  // `# comment` inside a code listing must not flip the whole document into
+  // markdown mode — that would switch off the heading heuristics `section`
+  // (and every `[§section]` citation) depends on.
+  const chunks = chunkPages({ pages, format: "plain" });
+  onProgress?.({ phase: "chunking", pct: 96 });
+  return {
+    meta: {
+      pageCount: pages.length, // logical "pages" = top-level h1 section count
+      byteSize: parsed.byteSize,
+      contentHash: parsed.contentHash,
+    },
+    chunks,
+  };
+}
+
 export function parseDocx(
   file: File,
   options?: { onProgress?: (p: DocxParseProgress) => void },
@@ -67,8 +90,9 @@ export function parseDocx(
           | {
               kind: "done";
               id: string;
-              meta: DocxParsedSource["meta"];
-              chunks: ChunkerOutput;
+              html: string;
+              byteSize: number;
+              contentHash: string;
             }
           | { kind: "error"; id: string; message: string };
         if (!msg || msg.id !== id) return;
@@ -77,8 +101,12 @@ export function parseDocx(
           return;
         }
         if (msg.kind === "done") {
-          resolve({ meta: msg.meta, chunks: msg.chunks });
           cleanup();
+          try {
+            resolve(toParsedSource(msg, options?.onProgress));
+          } catch (err) {
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
           return;
         }
         if (msg.kind === "error") {

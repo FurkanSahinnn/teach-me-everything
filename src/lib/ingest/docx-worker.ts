@@ -1,8 +1,8 @@
 /// <reference lib="webworker" />
 
-// Web Worker: parses DOCX (mammoth browser bundle) into HTML, hands the HTML
-// to the pure `htmlToPages` transform, then chunks. DOCX is page-less so
-// `page` carries our synthetic h1-grouped section index instead.
+// Web Worker: parses DOCX (mammoth browser bundle) into HTML. Turning that HTML
+// into pages needs `DOMParser`, which workers do not have, so `parseDocx` does
+// that step (and the chunking) on the main thread.
 //
 // Mammoth's pre-built browser bundle (`mammoth/mammoth.browser.min.js`)
 // bundles all of mammoth's deps for use in workers / browsers. We import the
@@ -11,8 +11,6 @@
 // we probe both.
 
 import mammoth from "mammoth/mammoth.browser.min.js";
-import { chunkPages, type ChunkerOutput } from "./chunker";
-import { htmlToPages } from "./docx-html";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -27,14 +25,15 @@ type Outgoing =
   | {
       kind: "progress";
       id: string;
-      phase: "parsing" | "chunking";
+      phase: "parsing";
       pct: number;
     }
   | {
       kind: "done";
       id: string;
-      meta: { pageCount: number; byteSize: number; contentHash: string };
-      chunks: ChunkerOutput;
+      html: string;
+      byteSize: number;
+      contentHash: string;
     }
   | { kind: "error"; id: string; message: string };
 
@@ -68,26 +67,7 @@ async function runParse(msg: Incoming): Promise<void> {
 
     post({ kind: "progress", id, phase: "parsing", pct: 60 });
 
-    const pages = htmlToPages(html);
-
-    post({ kind: "progress", id, phase: "chunking", pct: 80 });
-    // Extracted text has no `#` headings to auto-detect from, and a stray
-    // `# comment` inside a code listing must not flip the whole document into
-    // markdown mode — that would switch off the heading heuristics `section`
-    // (and every `[§section]` citation) depends on.
-    const chunks = chunkPages({ pages, format: "plain" });
-    post({ kind: "progress", id, phase: "chunking", pct: 96 });
-
-    post({
-      kind: "done",
-      id,
-      meta: {
-        pageCount: pages.length, // logical "pages" = top-level h1 section count
-        byteSize,
-        contentHash,
-      },
-      chunks,
-    });
+    post({ kind: "done", id, html, byteSize, contentHash });
   } catch (err) {
     post({
       kind: "error",

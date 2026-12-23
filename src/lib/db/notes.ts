@@ -10,6 +10,7 @@ import { buildVaultIndex, parseMarkdown } from "@/lib/obsidian/markdown";
 import { newId } from "@/lib/utils/id";
 import type { NoteRecord } from "./types";
 import { db } from "./schema";
+import { markVaultFileDeleted } from "./vault-files";
 import { deleteSource, getNoteSourceByNoteId } from "./sources";
 import { extractTags, extractTitle, extractWikilinks } from "@/lib/notes/parser";
 
@@ -140,6 +141,11 @@ export async function updateNote(
   id: string,
   patch: NotePatch,
 ): Promise<void> {
+  // Read and write together: a concurrent save or move must not be undone.
+  await db.transaction("rw", [db.notes, db.noteFolders], async () => applyNotePatch(id, patch));
+}
+
+async function applyNotePatch(id: string, patch: NotePatch): Promise<void> {
   const existing = await db.notes.get(id);
   if (!existing || existing.obsidian?.linked) return;
   const nextContent = patch.content ?? existing.content;
@@ -215,7 +221,11 @@ export async function deleteNote(id: string): Promise<void> {
   if (linkedSource) {
     await deleteSource(linkedSource.id);
   }
-  await db.notes.delete(id);
+  // Marked with the delete so folder sync can tell it from a restore or reset.
+  await db.transaction("rw", [db.notes, db.vaultFiles], async () => {
+    await markVaultFileDeleted(id);
+    await db.notes.delete(id);
+  });
 }
 
 export async function listBacklinks(

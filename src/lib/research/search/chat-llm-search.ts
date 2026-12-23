@@ -14,6 +14,7 @@
 // One class, eight instances — every native-web-search-capable chat provider
 // becomes a `*-search` priority-list entry without duplicating logic.
 
+import { getPreset } from "@/lib/ai/providers/presets";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatRequest,
@@ -299,11 +300,16 @@ export class ChatLlmSearchProvider implements UnifiedSearchProvider {
  * to a (chat provider, default model, label, cost) tuple. The registry uses
  * this to lazily construct providers; tests use it to enumerate the catalog.
  */
+// Follow the preset so a model retirement is handled in one place.
+function presetModel(id: ProviderId): string {
+  return getPreset(id)!.defaultModels.chat!;
+}
+
 export const CHAT_LLM_SEARCH_CATALOG: Record<string, ChatLlmSearchConfig> = {
   "anthropic-search": {
     searchId: "anthropic-search",
     chatProviderId: "anthropic",
-    modelId: "claude-sonnet-4-6",
+    modelId: presetModel("anthropic"),
     label: "Claude (web search)",
     costPerCallUsd: 0.01,
   },
@@ -313,42 +319,43 @@ export const CHAT_LLM_SEARCH_CATALOG: Record<string, ChatLlmSearchConfig> = {
     // built-in tool is only accepted on `/v1/responses`, Chat Completions
     // rejects it with HTTP 400.
     chatProviderId: "openai-responses",
-    modelId: "gpt-5-mini",
+    // openai-responses has no preset of its own; it serves the OpenAI models.
+    modelId: presetModel("openai"),
     label: "OpenAI (web search)",
     costPerCallUsd: 0.03,
   },
   "gemini-search": {
     searchId: "gemini-search",
     chatProviderId: "google-gemini",
-    modelId: "gemini-2.5-flash",
+    modelId: presetModel("google-gemini"),
     label: "Gemini (google search)",
     costPerCallUsd: 0.035,
   },
   "perplexity-search": {
     searchId: "perplexity-search",
     chatProviderId: "perplexity",
-    modelId: "sonar",
+    modelId: presetModel("perplexity"),
     label: "Perplexity Sonar",
     costPerCallUsd: 0.005,
   },
   "xai-search": {
     searchId: "xai-search",
     chatProviderId: "xai",
-    modelId: "grok-4",
+    modelId: presetModel("xai"),
     label: "Grok (live search)",
     costPerCallUsd: 0.025,
   },
   "mistral-search": {
     searchId: "mistral-search",
     chatProviderId: "mistral",
-    modelId: "mistral-large-latest",
+    modelId: presetModel("mistral"),
     label: "Mistral (agents)",
     costPerCallUsd: 0.03,
   },
   "glm-search": {
     searchId: "glm-search",
     chatProviderId: "glm",
-    modelId: "glm-4.6",
+    modelId: presetModel("glm"),
     label: "GLM (web search)",
     costPerCallUsd: 0.005,
   },
@@ -357,7 +364,7 @@ export const CHAT_LLM_SEARCH_CATALOG: Record<string, ChatLlmSearchConfig> = {
     // Default fallback when the user hasn't picked one in Settings. The
     // Settings UI lets the user override this via prefs.searchProviders[].config.modelId.
     chatProviderId: "openrouter",
-    modelId: "z-ai/glm-5",
+    modelId: presetModel("openrouter"),
     label: "OpenRouter `:online`",
     costPerCallUsd: 0.004,
   },

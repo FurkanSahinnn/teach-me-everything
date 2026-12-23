@@ -111,7 +111,11 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
           title: pick("Çalışma alanı oluşturuldu", "Workspace created"),
         });
       } else if (initial) {
-        await updateWorkspace(initial.id, payload);
+        await updateWorkspace(initial.id, {
+          ...payload,
+          // The translated goal goes too, or the English view would keep it.
+          ...(trimmedGoal ? {} : { goal: undefined, goalEn: undefined }),
+        });
         toast({
           variant: "success",
           title: pick("Çalışma alanı güncellendi", "Workspace updated"),

@@ -7,6 +7,7 @@ import {
   moveNoteFolder,
   renameNoteFolder,
 } from "./note-folders";
+import { createNoteSource, getSource } from "./sources";
 import { db } from "./schema";
 import { createWorkspace } from "./workspaces";
 
@@ -163,5 +164,22 @@ describe("note-folders repo", () => {
     const inside = await listNotesByFolder(ws.id, folder.id);
     expect(inside).toHaveLength(1);
     expect(inside[0]?.title).toBe("First");
+  });
+});
+
+describe("deleteNoteFolder cascade and embedded notes", () => {
+  it("removes the note-sources and chunks of the notes it deletes", async () => {
+    const folder = await createNoteFolder({ workspaceId: "ws", name: "Ders" });
+    const note = await createNote({ workspaceId: "ws", folderId: folder.id, content: "# Atom" });
+    const source = await createNoteSource({ noteId: note.id, workspaceId: "ws" });
+    await db.chunks.add({
+      id: "c1", sourceId: source.id, workspaceId: "ws", index: 0, text: "Atom", tokenCount: 1, createdAt: 1,
+    } as never);
+
+    await deleteNoteFolder(folder.id, { kind: "cascade" });
+
+    expect(await getNote(note.id)).toBeUndefined();
+    expect(await getSource(source.id)).toBeUndefined();
+    expect(await db.chunks.where("sourceId").equals(source.id).count()).toBe(0);
   });
 });

@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 
 // SearchSourcesModal — "Konu ara → Kaynak ekle".
 //
@@ -29,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { hasApiKey } from "@/lib/db/api-keys-repo";
 import { ingestResearchUrl } from "@/lib/research/ingest";
@@ -303,7 +303,20 @@ export function SearchSourcesModal({
     );
     setIngestProgress(initial);
 
-    const apiKey = await resolveResearchCredential(ingestProvider);
+    let apiKey: string | undefined;
+    try {
+      apiKey = (await resolveResearchCredential(ingestProvider)) ?? undefined;
+    } catch (err) {
+      // Nothing was added yet: give the dialog back instead of spinning.
+      setIngesting(false);
+      setIngestProgress(new Map());
+      toast({
+        variant: "error",
+        title: pick("Kaynak eklenemedi", "Could not add sources"),
+        description: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
     const successIds: string[] = [];
     for (const item of toRun) {
       setIngestProgress((prev) => {
@@ -328,7 +341,7 @@ export function SearchSourcesModal({
         const message = err instanceof Error ? err.message : String(err);
         setIngestProgress((prev) => {
           const next = new Map(prev);
-          next.set(item.url, { phase: "error", error: message });
+          next.set(item.url, { phase: "error", error: redactSecrets(message, apiKey) });
           return next;
         });
       }
@@ -398,8 +411,8 @@ export function SearchSourcesModal({
         description={(() => {
           if (liveChain.length === 0) {
             return pick(
-              "Sağlayıcı zinciri boş. Settings → Tercihler → Arama sağlayıcı zinciri üzerinden ekle.",
-              "Provider chain empty. Add one via Settings → Preferences → Search provider chain.",
+              "Sağlayıcı zinciri boş. Ayarlar → Arama ve araştırma bölümünden ekle.",
+              "Provider chain empty. Add one in Settings → Search & research.",
             );
           }
           const chainLabels = liveChain
@@ -528,8 +541,8 @@ export function SearchSourcesModal({
             ) : noKeyForAnyProvider ? (
               <div className="rounded-md border border-rule bg-paper-2 px-3 py-2 text-[11.5px] text-warn">
                 {pick(
-                  "Zincirdeki hiçbir sağlayıcının anahtarı yok. Settings → Anahtarlar üzerinden ekle ya da Tercihler → Arama sağlayıcı zinciri üzerinden farklı bir sağlayıcı seç.",
-                  "No provider in the chain has a key. Add one in Settings → Keys, or pick a different provider via Preferences → Search provider chain.",
+                  "Zincirdeki hiçbir sağlayıcının anahtarı yok. Ayarlar → Arama ve araştırma bölümünden anahtar ekle (sohbet modeliyle arayanlar için Ayarlar → Sağlayıcılar) ya da zincirden farklı bir sağlayıcı seç.",
+                  "No provider in the chain has a key. Add one in Settings → Search & research (Settings → Providers for chat-model search), or pick a different provider in the chain.",
                 )}
               </div>
             ) : null}
@@ -584,7 +597,7 @@ export function SearchSourcesModal({
           {searchError ? (
             <div role="alert" className="space-y-2">
               <div className="rounded-md border border-rule bg-paper-2 px-3 py-2 text-[12px] text-warn">
-                {searchError}
+                {redactSecrets(searchError)}
               </div>
               {searchAttempts && searchAttempts.length > 0 ? (
                 <ul
@@ -607,7 +620,7 @@ export function SearchSourcesModal({
                           className={`mt-1.5 inline-flex h-1.5 w-1.5 shrink-0 rounded-full ${desc.tone}`}
                         />
                         <span className="flex-1 text-ink-2">
-                          <span className="text-ink-1">{label}</span>
+                          <span className="text-ink">{label}</span>
                           <span className="text-ink-3"> · {desc.text}</span>
                         </span>
                       </li>
@@ -679,7 +692,11 @@ export function SearchSourcesModal({
                   tabIndex={ingesting ? -1 : 0}
                   aria-pressed={isSelected}
                   aria-disabled={ingesting ? "true" : undefined}
-                  onClick={handleToggle}
+                  onClick={(e) => {
+                    // The link's click must bubble on: the desktop shell opens
+                    // links from a listener on the window.
+                    if (!(e.target as Element).closest("a")) handleToggle();
+                  }}
                   onKeyDown={(e) => {
                     if (ingesting) return;
                     if (e.key === "Enter" || e.key === " ") {
@@ -708,20 +725,11 @@ export function SearchSourcesModal({
                       <Square className="h-4 w-4 text-ink-3" />
                     )}
                   </span>
-                  {r.faviconUrl ? (
-                    <Image unoptimized
-                      src={r.faviconUrl}
-                      alt=""
-                      width={16}
-                      height={16}
-                      className="mt-0.5 h-4 w-4 rounded-sm"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <Globe className="mt-0.5 h-4 w-4 text-ink-3" aria-hidden />
-                  )}
+                  {/* A local icon on purpose: a remote favicon is blocked by the
+                      desktop CSP and tells a third party which hosts were seen. */}
+                  <Globe className="mt-0.5 h-4 w-4 text-ink-3" aria-hidden />
                   <span className="flex-1 space-y-0.5">
-                    <span className="block text-[13px] font-medium text-ink-1">
+                    <span className="block text-[13px] font-medium text-ink">
                       {r.title}
                     </span>
                     <span className="block font-mono text-[10.5px] text-ink-3">
@@ -733,19 +741,23 @@ export function SearchSourcesModal({
                         {r.description}
                       </span>
                     ) : null}
+                    {progress?.phase === "error" && progress.error ? (
+                      <span className="block text-[12px] text-err">
+                        {progress.error}
+                      </span>
+                    ) : null}
                   </span>
                   <a
                     href={r.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => e.stopPropagation()}
                     aria-label={pick(
                       `${r.title} adresini yeni sekmede aç`,
                       `Open ${r.title} in a new tab`,
                     )}
                     data-testid="search-result-open"
-                    className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-rule bg-paper-1 px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.06em] text-ink-2 transition-colors hover:border-accent hover:bg-paper-3 hover:text-ink-1 focus:outline-none focus-visible:border-accent"
+                    className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded border border-rule bg-paper px-2 py-1 font-mono text-[10.5px] uppercase tracking-[0.06em] text-ink-2 transition-colors hover:border-accent hover:bg-paper-3 hover:text-ink focus:outline-none focus-visible:border-accent"
                   >
                     <ExternalLink className="h-3 w-3" aria-hidden />
                     {pick("Aç", "Open")}
@@ -827,7 +839,7 @@ function describeAttempt(
     case "error":
       return {
         tone: "bg-warn",
-        text: attempt.error ?? pick("hata", "error"),
+        text: attempt.error ? redactSecrets(attempt.error) : pick("hata", "error"),
       };
     case "ok":
       return { tone: "bg-ok", text: pick("başarılı", "ok") };

@@ -26,7 +26,7 @@ const ID: ResearchProviderId = "readability";
 export type ReadabilityFetchOpts = {
   /**
    * Route the upstream HTML fetch through the same-origin `/api/ai/research`
-   * Edge proxy. Default is `true` because:
+   * dev proxy. Default is `true` because:
    *   1. CSP `connect-src` does not whitelist arbitrary origins — direct
    *      `fetch("https://news.site/article")` is blocked at the browser
    *      layer in production.

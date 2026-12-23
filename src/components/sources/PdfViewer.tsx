@@ -21,7 +21,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type {
+  PDFDocumentLoadingTask,
+  PDFDocumentProxy,
+  RenderTask,
+} from "pdfjs-dist";
 import type { TextLayerBuilder } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import type { PdfReaderView } from "@/lib/db/types";
 import { cn } from "@/lib/utils/cn";
@@ -139,7 +143,7 @@ export function PdfViewer({ blob, pick, className, onMouseUp, initialView, onVie
   // Load pdfjs + open document.
   useEffect(() => {
     let cancelled = false;
-    let pdfDoc: PDFDocumentProxy | null = null;
+    let loadingTask: PDFDocumentLoadingTask | null = null;
 
     void (async () => {
       try {
@@ -157,9 +161,9 @@ export function PdfViewer({ blob, pick, className, onMouseUp, initialView, onVie
         const data = await blob.arrayBuffer();
         if (cancelled) return;
 
-        const loadingTask = lib.getDocument({ data: new Uint8Array(data) });
-        pdfDoc = await loadingTask.promise;
-        if (cancelled || !pdfDoc) return;
+        loadingTask = lib.getDocument({ data: new Uint8Array(data) });
+        const pdfDoc = await loadingTask.promise;
+        if (cancelled) return;
 
         setPdf(pdfDoc);
         setPageCount(pdfDoc.numPages);
@@ -178,11 +182,8 @@ export function PdfViewer({ blob, pick, className, onMouseUp, initialView, onVie
 
     return () => {
       cancelled = true;
-      try {
-        pdfDoc?.destroy?.();
-      } catch {
-        // best-effort cleanup
-      }
+      // Also stops a load that is still in flight.
+      void loadingTask?.destroy().catch(() => undefined);
     };
   }, [blob]);
 

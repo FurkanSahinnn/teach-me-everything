@@ -28,7 +28,12 @@ import type {
   PodcastBlobRecord,
   PodcastRecord,
 } from "@/lib/podcast/types";
-import type { NoteFolderRecord, NoteRecord } from "./types";
+import type {
+  NoteFolderRecord,
+  NoteRecord,
+  VaultFileRecord,
+  VaultWorkspaceRecord,
+} from "./types";
 import type {
   ModelDescriptor,
   ProviderId,
@@ -130,6 +135,8 @@ export class TmeDb extends Dexie {
   obsidianVaults!: Table<Vault, string>;
   obsidianAssets!: Table<Asset, string>;
   obsidianRuns!: Table<ImportRun, string>;
+  vaultFiles!: Table<VaultFileRecord, string>;
+  vaultWorkspaces!: Table<VaultWorkspaceRecord, string>;
   seedFlags!: Table<SeedFlagRecord, string>;
 
   constructor() {
@@ -1100,6 +1107,12 @@ export class TmeDb extends Dexie {
       obsidianVaults: "id, workspaceId, &[workspaceId+sourceKey]",
       obsidianAssets: "id, workspaceId, vaultId, &[vaultId+path]",
       obsidianRuns: "id, workspaceId, vaultId, startedAt",
+    });
+
+    // Folder-sync links between notes and files. Device-local, pure additive.
+    this.version(32).stores({
+      vaultFiles: "noteId, workspaceId, [root+pathKey]",
+      vaultWorkspaces: "workspaceId, root",
     });
   }
 }

@@ -1,4 +1,5 @@
 import { newId } from "@/lib/utils/id";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { db } from "./schema";
 import type {
   AnalysisModelSnapshot,
@@ -127,10 +128,10 @@ export async function setAnalysisStatus(
     ...(extra?.brief !== undefined ? { brief: extra.brief } : {}),
     ...(extra?.usage !== undefined ? { usage: extra.usage } : {}),
     ...(extra?.fallbackReason !== undefined
-      ? { fallbackReason: extra.fallbackReason }
+      ? { fallbackReason: extra.fallbackReason && redactSecrets(extra.fallbackReason) }
       : {}),
     ...(extra?.errorMessage !== undefined
-      ? { errorMessage: extra.errorMessage }
+      ? { errorMessage: extra.errorMessage && redactSecrets(extra.errorMessage) }
       : {}),
   });
 }

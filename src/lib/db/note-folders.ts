@@ -6,7 +6,7 @@
 import { newId } from "@/lib/utils/id";
 import type { NoteFolderRecord } from "./types";
 import { db } from "./schema";
-import { recomputeNotePathsForFolder, updateNote } from "./notes";
+import { deleteNote, recomputeNotePathsForFolder, updateNote } from "./notes";
 
 export type CreateNoteFolderInput = {
   id?: string;
@@ -193,10 +193,10 @@ export async function deleteNoteFolder(
         .primaryKeys();
       noteIds.push(...ids.map((k) => String(k)));
     }
-    await db.transaction("rw", [db.notes, db.noteFolders], async () => {
-      if (noteIds.length > 0) await db.notes.bulkDelete(noteIds);
-      await db.noteFolders.bulkDelete(folderIdsToRemove);
-    });
+    // One by one through deleteNote, so embedded sources and their chunks go
+    // too. Folders go last: a failure leaves them in place to retry.
+    for (const noteId of noteIds) await deleteNote(noteId);
+    await db.noteFolders.bulkDelete(folderIdsToRemove);
     return;
   }
 

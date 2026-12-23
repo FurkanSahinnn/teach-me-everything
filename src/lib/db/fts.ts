@@ -1,4 +1,6 @@
+import { normalizeSearch } from "@/lib/utils/normalize-search";
 import { db } from "./schema";
+import type { ChunkRecord } from "./types";
 
 export type SearchResultKind =
   | "workspace"
@@ -32,10 +34,30 @@ const KIND_ORDER: Record<SearchResultKind, number> = {
   chunk: 5,
 };
 
-const CHUNK_SCAN_CAP = 100;
+// Rows are read in batches so a large library never sits in memory at once and
+// the UI gets a turn between reads.
+const CHUNK_BATCH = 500;
+
+const matches = (q: string, ...values: (string | undefined)[]): boolean =>
+  values.some((value) => value !== undefined && normalizeSearch(value).includes(q));
+
+async function searchChunks(q: string, max: number): Promise<ChunkRecord[]> {
+  const found: ChunkRecord[] = [];
+  let after = "";
+  while (found.length < max) {
+    const batch = await db.chunks.where(":id").above(after).limit(CHUNK_BATCH).toArray();
+    for (const chunk of batch) {
+      if (matches(q, chunk.text)) found.push(chunk);
+    }
+    if (batch.length < CHUNK_BATCH) break;
+    after = batch[batch.length - 1]!.id;
+  }
+  return found.slice(0, max);
+}
 
 function makeSnippet(text: string, q: string, radius = 60): string {
-  const haystack = text.toLowerCase();
+  // Folding keeps the length of composed text, so the offset carries over.
+  const haystack = normalizeSearch(text);
   const idx = haystack.indexOf(q);
   if (idx < 0) return text.slice(0, radius * 2).trim();
   const start = Math.max(0, idx - radius);
@@ -49,7 +71,7 @@ export async function searchAll(
   query: string,
   opts: SearchOptions = {},
 ): Promise<SearchResult[]> {
-  const q = query.trim().toLowerCase();
+  const q = normalizeSearch(query);
   if (q.length === 0) return [];
 
   const limit = opts.limit ?? 30;
@@ -58,55 +80,26 @@ export async function searchAll(
   const [workspaces, sources, highlights, flashcards, chunks, notes] =
     await Promise.all([
       db.workspaces
-        .filter((w) => {
-          if (w.archivedAt !== null) return false;
-          const name = w.name.toLowerCase();
-          if (name.includes(q)) return true;
-          if (w.nameEn && w.nameEn.toLowerCase().includes(q)) return true;
-          if (w.goal && w.goal.toLowerCase().includes(q)) return true;
-          if (w.goalEn && w.goalEn.toLowerCase().includes(q)) return true;
-          return false;
-        })
+        .filter(
+          (w) => w.archivedAt === null && matches(q, w.name, w.nameEn, w.goal, w.goalEn),
+        )
         .limit(perGroup)
         .toArray(),
       db.sources
-        .filter((s) => {
-          if (s.title.toLowerCase().includes(q)) return true;
-          if (s.titleEn && s.titleEn.toLowerCase().includes(q)) return true;
-          if (s.author && s.author.toLowerCase().includes(q)) return true;
-          return false;
-        })
+        .filter((src) => matches(q, src.title, src.titleEn, src.author))
         .limit(perGroup)
         .toArray(),
       db.highlights
-        .filter((h) => h.text.toLowerCase().includes(q))
+        .filter((h) => matches(q, h.text))
         .limit(perGroup)
         .toArray(),
       db.flashcards
-        .filter((c) => {
-          if (c.question.toLowerCase().includes(q)) return true;
-          if (c.questionEn && c.questionEn.toLowerCase().includes(q))
-            return true;
-          if (c.answer.toLowerCase().includes(q)) return true;
-          if (c.answerEn && c.answerEn.toLowerCase().includes(q)) return true;
-          return false;
-        })
+        .filter((c) => matches(q, c.question, c.questionEn, c.answer, c.answerEn))
         .limit(perGroup)
         .toArray(),
-      db.chunks
-        .limit(CHUNK_SCAN_CAP)
-        .toArray()
-        .then((rows) =>
-          rows
-            .filter((c) => c.text.toLowerCase().includes(q))
-            .slice(0, perGroup),
-        ),
+      searchChunks(q, perGroup),
       db.notes
-        .filter((n) => {
-          if (n.title.toLowerCase().includes(q)) return true;
-          if (n.content.toLowerCase().includes(q)) return true;
-          return false;
-        })
+        .filter((n) => matches(q, n.title, n.content))
         .limit(perGroup)
         .toArray(),
     ]);
@@ -155,7 +148,9 @@ export async function searchAll(
       title: h.text.slice(0, 80),
       subtitle: h.userNote,
       snippet: makeSnippet(h.text, q),
-      href: `/w/${h.workspaceId}/read/${h.sourceId}?h=${h.id}`,
+      href: h.chunkId
+        ? `/w/${h.workspaceId}/read/${h.sourceId}?chunk=${h.chunkId}`
+        : `/w/${h.workspaceId}/read/${h.sourceId}`,
     });
   }
 
@@ -166,7 +161,7 @@ export async function searchAll(
       workspaceId: ck.workspaceId,
       title: ck.section ?? `Chunk ${ck.index + 1}`,
       snippet: makeSnippet(ck.text, q),
-      href: `/w/${ck.workspaceId}/read/${ck.sourceId}#chunk-${ck.id}`,
+      href: `/w/${ck.workspaceId}/read/${ck.sourceId}?chunk=${ck.id}`,
     });
   }
 

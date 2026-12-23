@@ -344,6 +344,34 @@ export type WikilinkRef = {
 // real `.md` file on disk via `note.path`. `tags` and `wikilinks` are
 // denormalised at write time so the multiEntry indexes on the table can
 // answer backlink + tag-panel queries in O(matches) without a full scan.
+// Folder sync: the file a note is linked to under the chosen root.
+export type VaultFileRecord = {
+  noteId: string;
+  workspaceId: string;
+  root: string;
+  /** POSIX path relative to the root. */
+  relPath: string;
+  /** NFC + lowercase of relPath: NTFS and APFS ignore case. */
+  pathKey: string;
+  /** Content hash both sides had after the last successful sync. */
+  baseHash: string;
+  diskMtimeMs: number | null;
+  diskSize: number;
+  syncedAt: number;
+  state: "linked" | "detached";
+  /** Where the app would put the note; a rename happens only when this changes. */
+  want: string;
+  /** Set when the user deleted the note, until the file is dealt with. */
+  deletedAt?: number;
+};
+
+// Folder sync: the directory chosen once for a workspace under a root.
+export type VaultWorkspaceRecord = {
+  workspaceId: string;
+  root: string;
+  folder: string;
+};
+
 export type NoteRecord = {
   obsidian?: import("@/lib/obsidian/types").Origin;
   /** A restored copy must not join generic chat just because it lost its device binding. */

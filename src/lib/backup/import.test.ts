@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db/schema";
 import { createWorkspace } from "@/lib/db/workspaces";
@@ -775,5 +776,143 @@ describe("backup/import round-trip", () => {
     expect(await db.lessonNotes.count()).toBe(1);
     // ...and only the v11-only table normalises to empty.
     expect(await db.crossAnalyses.count()).toBe(0);
+  });
+});
+
+describe("restore keeps embeddings, references and podcast state consistent", () => {
+  async function seed() {
+    const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
+    const now = Date.now();
+    const note = await createNote({ workspaceId: ws.id, title: "N", content: "body" });
+    const deck = await createDeck({ workspaceId: ws.id, name: "D", color: "#fff" });
+    const src = await createSource({
+      workspaceId: ws.id,
+      type: "note",
+      title: "N",
+      noteId: note.id,
+      embeddingProvider: "voyage",
+    });
+    await bulkAddChunks([
+      { workspaceId: ws.id, sourceId: src.id, index: 0, text: "a", tokenCount: 1 },
+    ]);
+    const chunk = (await db.chunks.toArray())[0]!;
+    await db.chunks.update(chunk.id, {
+      embedding: new Float32Array([1, 2]),
+      embeddingModel: "voyage-3",
+      embeddingDim: 2,
+      embeddingProvider: "voyage",
+    });
+    await db.roadmaps.add({
+      id: "rm", workspaceId: ws.id, title: "r", topic: "t", timeframe: "weekly",
+      level: "beginner", usedSources: true, model: "m", createdAt: now, updatedAt: now,
+    });
+    await db.roadmapNodes.add({
+      id: "rn", roadmapId: "rm", parentId: null, depth: 0, title: "n", description: "",
+      status: "todo", noteId: note.id, deckId: deck.id, createdAt: now, updatedAt: now,
+    });
+    await db.chatThreads.add({
+      id: "th", workspaceId: ws.id, title: "t", pinned: false,
+      selectedSourceIds: [src.id], createdAt: now, updatedAt: now,
+    });
+    await createFlashcard({
+      workspaceId: ws.id, deckId: deck.id, question: "q", answer: "a",
+      generatedFrom: { kind: "chat", threadId: "th", generatedAt: now },
+    });
+    await createNote({ workspaceId: ws.id, title: "L", content: `see [[source:${src.id}]]` });
+    for (const [id, status] of [["pod-ready", "ready"], ["pod-err", "error"]] as const) {
+      await db.podcasts.add({
+        id, workspaceId: ws.id, title: id, locale: "en", sourceIds: [src.id],
+        segments: [{ speaker: "alev", text: "hi" }], chapters: [], voices: [],
+        modelId: "m", generationPromptVersion: "1", status, createdAt: now, updatedAt: now,
+      });
+    }
+    const cross = buildCrossAnalysis(ws.id, src.id);
+    cross.payload!.contradictions[0]!.a.citation = { quote: "a", chunkId: chunk.id };
+    await db.crossAnalyses.add(cross);
+    return { ws, note, src, deck };
+  }
+
+  it("round-trips the chunk embedding provider and dimension", async () => {
+    await seed();
+    const blob = await exportBackup();
+    await db.delete();
+    await db.open();
+    await importBackup(blobToFile(blob));
+    const chunk = (await db.chunks.toArray())[0]!;
+    expect(chunk.embeddingProvider).toBe("voyage");
+    expect(chunk.embeddingDim).toBe(2);
+  });
+
+  it("derives provider and dimension for backups written without them", async () => {
+    await seed();
+    const parsed = JSON.parse(await (await exportBackup()).text());
+    const { integrity: _integrity, ...body } = parsed;
+    void _integrity;
+    for (const c of body.chunks) {
+      delete c.embeddingDim;
+      delete c.embeddingProvider;
+    }
+    const old = { ...body, integrity: await sha256HexOf(body) };
+    await db.delete();
+    await db.open();
+    await importBackup(blobToFile(new Blob([JSON.stringify(old)])));
+    const chunk = (await db.chunks.toArray())[0]!;
+    expect(chunk.embeddingProvider).toBe("voyage");
+    expect(chunk.embeddingDim).toBe(2);
+  });
+
+  it("remaps every cross reference when restored over existing data", async () => {
+    const before = await seed();
+    await importBackup(blobToFile(await exportBackup()));
+
+    const ws = (await db.workspaces.toArray()).find((w) => w.id !== before.ws.id)!;
+    const inCopy = <T extends { workspaceId: string }>(rows: T[]): T[] =>
+      rows.filter((r) => r.workspaceId === ws.id);
+    const source = inCopy(await db.sources.toArray())[0]!;
+    const note = inCopy(await db.notes.toArray()).find((n) => n.content === "body")!;
+    const linking = inCopy(await db.notes.toArray()).find((n) => n.content.startsWith("see"))!;
+    const deck = inCopy(await db.decks.toArray())[0]!;
+    const thread = inCopy(await db.chatThreads.toArray())[0]!;
+    const card = inCopy(await db.flashcards.toArray())[0]!;
+    const roadmap = inCopy(await db.roadmaps.toArray())[0]!;
+    const node = (await db.roadmapNodes.where("roadmapId").equals(roadmap.id).toArray())[0]!;
+    const chunk = inCopy(await db.chunks.toArray())[0]!;
+    const cross = inCopy(await db.crossAnalyses.toArray())[0]!;
+
+    expect(source.noteId).toBe(note.id);
+    expect(node.noteId).toBe(note.id);
+    expect(node.deckId).toBe(deck.id);
+    expect(thread.selectedSourceIds).toEqual([source.id]);
+    expect(card.generatedFrom?.threadId).toBe(thread.id);
+    expect(linking.content).toBe(`see [[source:${source.id}]]`);
+    expect(linking.wikilinks).toEqual([source.id]);
+    expect(cross.payload?.contradictions[0]?.a.citation?.chunkId).toBe(chunk.id);
+  });
+
+  it("marks a ready podcast without audio as needing synthesis", async () => {
+    await seed();
+    const blob = await exportBackup();
+    await db.delete();
+    await db.open();
+    await importBackup(blobToFile(blob));
+    expect((await db.podcasts.get("pod-ready"))?.status).toBe("scripted");
+    expect((await db.podcasts.get("pod-err"))?.status).toBe("error");
+  });
+
+  it("reads all tables inside one transaction", async () => {
+    await seed();
+    const seen = new Set<unknown>();
+    const record = <T>(row: T): T => {
+      seen.add(Dexie.currentTransaction);
+      return row;
+    };
+    const tables = [db.workspaces, db.sources, db.chunks, db.podcasts] as const;
+    for (const table of tables) table.hook("reading", record);
+    try {
+      await exportBackup();
+    } finally {
+      for (const table of tables) table.hook("reading").unsubscribe(record);
+    }
+    expect(seen.size).toBe(1);
   });
 });

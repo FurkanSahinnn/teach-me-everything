@@ -142,6 +142,33 @@ describe("chats repo — thread management", () => {
     expect((await listMessages(thread.id)).length).toBe(4);
   });
 
+  it("forkThread does not copy the usage that was already billed", async () => {
+    const ws = await createWorkspace({ name: "WS", color: "#000", initials: "W" });
+    const thread = await createThread({ workspaceId: ws.id, title: "Source" });
+    const answer = await addMessage({
+      threadId: thread.id,
+      workspaceId: ws.id,
+      role: "assistant",
+      content: "a",
+    });
+    await db.chatMessages.update(answer.id, {
+      model: "m",
+      tokensIn: 10,
+      tokensOut: 20,
+      cacheReadTokens: 3,
+      cacheCreationTokens: 4,
+    });
+
+    const { newThreadId } = await forkThread(thread.id, answer.id);
+
+    const all = await db.chatMessages.toArray();
+    expect(all.reduce((sum, m) => sum + (m.tokensIn ?? 0) + (m.tokensOut ?? 0), 0)).toBe(30);
+    const [copy] = await listMessages(newThreadId);
+    expect(copy?.model).toBe("m");
+    expect(copy?.cacheReadTokens).toBeUndefined();
+    expect(copy?.cacheCreationTokens).toBeUndefined();
+  });
+
   it("forkThread throws when message is not in the thread", async () => {
     const ws = await createWorkspace({ name: "WS", color: "#000", initials: "W" });
     const thread = await createThread({ workspaceId: ws.id, title: "Source" });

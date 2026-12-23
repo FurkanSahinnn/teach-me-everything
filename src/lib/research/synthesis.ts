@@ -11,7 +11,7 @@
 // enrich (and pay for it) by ingesting first.
 
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatProvider,
@@ -26,7 +26,7 @@ import type { SearchResultItem } from "./search/types";
 export type SynthesisInput = {
   /** Selected search results to compare. Must be in [MIN_RESULTS, MAX_RESULTS]. */
   results: SearchResultItem[];
-  /** Vault-decrypted API key. Empty string only allowed for local providers. */
+  /** Stored API key. Empty string only allowed for local providers. */
   apiKey: string;
   /** Stored `prefs.modelBindings.chat` value — e.g. `"anthropic::claude-sonnet-4-6"`. */
   modelId: string;
@@ -215,7 +215,7 @@ export function parseSynthesisOutput(
 }
 
 function estimateSynthesisCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
