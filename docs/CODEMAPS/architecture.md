@@ -8,7 +8,7 @@ Where things live at the top level and how a request travels. Details per area: 
 |---|---|
 | `src/app/` | Next.js App Router: pages, layouts, `api/ai/*` route handlers, `globals.css` (Tailwind v4 tokens) |
 | `src/components/<domain>/` | UI grouped by domain; `mounts/` holds headless mount-once components |
-| `src/lib/` | All non-UI logic: `ai/`, `db/`, `embed-local/`, `ingest/`, `obsidian/`, `research/`, `podcast/`, `vault/`, `backup/`, `tauri/`, `notes/`, `markdown/`, `srs/`, `quiz/`, `study/`, `roadmap/`, `concepts/`, `article-analysis/`, `cross-analysis/`, `storage/`, `crypto/`, `reader/`, `dashboard/`, `utils/` |
+| `src/lib/` | All non-UI logic: `ai/`, `db/`, `embed-local/`, `ingest/`, `obsidian/`, `research/`, `podcast/`, `vault/`, `backup/`, `tauri/`, `notes/`, `markdown/`, `srs/`, `review/`, `cloze/`, `exam/`, `anki/`, `quiz/`, `study/`, `roadmap/`, `concepts/`, `article-analysis/`, `cross-analysis/`, `storage/`, `crypto/`, `reader/`, `dashboard/`, `utils/` |
 | `src/stores/` | Zustand stores: `prefs.ts`, `selection.ts`, `vault.ts` (stub) |
 | `src/hooks/` | Cross-feature hooks (`useApiKeyManager`, `useProviderChatModels`, `useSystemCheck`, `useHydrated`, `useCurrentTime`) |
 | `src/i18n/` + `messages/{tr,en}.json` | next-intl provider and message catalogs (`messages/` is at the repo root) |

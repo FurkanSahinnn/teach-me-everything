@@ -16,6 +16,7 @@ Versions are the ranges in `package.json` and `src-tauri/Cargo.toml`; read those
 | Math styling | `katex` | CSS import in `src/app/globals.css` only |
 | Note editor | `@codemirror/{state,view,commands,language,autocomplete,search,lang-markdown}`, `@lezer/markdown` | `lib/notes` (extensions, live preview), `components/notes` |
 | Ingest | `pdfjs-dist` 6, `mammoth`, `@mozilla/readability` 0.6, `turndown`, `js-yaml` (Obsidian front matter) | `lib/ingest`, `components/sources/PdfViewer.tsx`, `lib/research` |
+| Anki import and export | `sql.js`, `fflate`, `fzstd` | `lib/anki` (loaded only when the dialog is used) |
 | On-device embeddings | `@huggingface/transformers` | `lib/embed-local`, `lib/ai/providers/embed-local.ts` |
 | Export | `html2pdf.js` | `lib/study` (PDF export) |
 | YouTube | `youtube-transcript` | `src/app/api/ai/research/youtube/route.ts` |

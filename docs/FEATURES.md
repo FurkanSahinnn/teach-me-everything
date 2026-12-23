@@ -9,12 +9,12 @@ Bileşen yolları `src/components/<alan>/` altındadır, repo'lar `src/lib/db/` 
 | Rota | Dosya |
 |---|---|
 | `/` | `src/app/page.tsx` |
-| `/dashboard`, `/workspaces`, `/settings` | `src/app/<ad>/page.tsx` |
+| `/dashboard`, `/today`, `/workspaces`, `/settings` | `src/app/<ad>/page.tsx` |
 | `/setup/[step]` | `src/app/setup/[step]/page.tsx` |
 | `/w/[id]` | `src/app/w/[id]/page.tsx` |
 | `/w/[id]/read/[sourceId]` | `src/app/w/[id]/read/[sourceId]/page.tsx` |
 | `/w/[id]/chat`, `notes`, `cards`, `quiz`, `map`, `research` | `src/app/w/[id]/<ad>/page.tsx` |
-| `/w/[id]/study/[lessonId]`, `/w/[id]/study/journal` | `src/app/w/[id]/study/...` |
+| `/w/[id]/study`, `/w/[id]/study/[lessonId]`, `/w/[id]/study/journal` | `src/app/w/[id]/study/...` |
 | `/w/[id]/audio`, `/w/[id]/audio/[podcastId]` | Ses özeti arşivi ve podcast oynatıcı |
 | `/w/[id]/roadmap`, `/w/[id]/roadmap/[roadmapId]` | `src/app/w/[id]/roadmap/...` |
 | `/w/[id]/analysis`, `/w/[id]/analysis/[analysisId]` | `src/app/w/[id]/analysis/...` |
@@ -27,11 +27,19 @@ Tanıtım sayfası. `Brand` (shell) ve `FirstRunGate` (setup) kullanır; ilk ça
 
 ## Dashboard (`/dashboard`)
 
-Çalışma alanı kartları, öğrenme ipuçları, bugün ve son aktivite bölümleri. Bileşenler: `AppShell`, `WorkspaceCard`, `WorkspaceFormModal`. Okur: `workspaces` (`useWorkspaces`). Yazar: çalışma alanı oluşturma/düzenleme. İstatistikler ve son aktivite Dexie'den hesaplanır. AI yok.
+Çalışma alanı kartları, öğrenme ipuçları, bugün ve son aktivite bölümleri. Bileşenler: `AppShell`, `WorkspaceCard`, `WorkspaceFormModal`. Bugün tekrar edilecek kart varsa üstte `/today` sayfasına götüren bant görünür (`TodayStartBanner`). Okur: `workspaces` (`useWorkspaces`). Yazar: çalışma alanı oluşturma/düzenleme. İstatistikler ve son aktivite Dexie'den hesaplanır. AI yok.
+
+## Bugün (`/today`)
+
+Arşivlenmemiş bütün çalışma alanlarının vadesi gelen ve yeni kartlarını tek oturumda toplar.
+
+- Sıra `lib/review/today-queue.ts` içinde kurulur: günlük sınırlar her çalışma alanına ayrı uygulanır, önce vadesi gelen, sonra yeni kartlar sorulur ve iki grupta da çalışma alanları dönüşümlü gelir. Oturum `FlashcardStudySession` ile çalışır ve her kartta çalışma alanının adı görünür.
+- Sınav planı (`ExamPanel`, `lib/exam/plan.ts`): sınav tarihi olan alanlar için kalan gün, bugünün hedefleri, zayıf konular ve plan bağlantısı. Son 3 gün tekrara ayrılır. Plan daha fazla yeni kart istiyorsa günlük yeni kart sınırı yalnız o alan için yükselir (`effectiveNewLimit`; `/today` ve kartlar sayfası aynı işlevi kullanır).
+- Tablolar: `workspaces`, `flashcards`, `reviewLogs`, `quizSessions`. AI yok.
 
 ## Çalışma alanları (`/workspaces`)
 
-Çalışma alanlarını listeler; oluşturma, düzenleme, silme. `WorkspaceCard`, `WorkspaceFormModal`. Tablo: `workspaces`. AI yok.
+Çalışma alanlarını listeler; oluşturma, düzenleme, silme, arşivleme. `WorkspaceCard`, `WorkspaceFormModal` (isteğe bağlı sınav tarihi dahil), `ArchivedWorkspaces`. Arşivlenen alan menüde, aramada, sayaçlarda ve `/today` içinde görünmez; verisi durur, listeden açılır ve geri alınır. Tablo: `workspaces`. AI yok.
 
 ## Ayarlar (`/settings/*`)
 
@@ -46,7 +54,7 @@ Solda gruplu menü (`SettingsSidebarNav`, arama kutulu), sağda başlık + kart 
 - `/settings/usage` **Kullanım** (`UsageView`): Maliyet / Token / Limitler sekmeleri, 24 saat–90 gün aralığı. Bu bilgisayardaki Claude Code ve Codex günlüklerini yalnız okuyarak (`usage_scan`) toplam, sağlayıcı ve model dökümü, günlük grafik, türe göre dağılım ve önbellek tasarrufu gösterir; maliyet liste fiyatlarıyla API tahminidir. Limitler sekmesi oturum / haftalık / model bazlı pencereleri ve sıfırlanma süresini gösterir; OpenCode için `opencode stats` özeti yer alır. Altında uygulama içi maliyet tercihleri (`CostSection`).
 - `/settings/research` araştırma anahtarları, `SearchProvidersSection`, `WebSearchSection` · `/settings/audio` `TtsProviderSection`, `PodcastFeatureSection`.
 - `/settings/concepts` `ConceptsSection` · `/settings/notes` `NoteEditorSection`, `VaultSection`, `DailyNotesSection`.
-- `/settings/data` `ObsidianImport`, `BackupSection`, `QuotaSection` · `/settings/updates` `UpdatesSection` · `/settings/about`.
+- `/settings/data` `ObsidianImport`, `BackupSection`, `AutoBackupSettings` (yalnız masaüstü), `QuotaSection` · `/settings/updates` `UpdatesSection` · `/settings/about`.
 
 ## Kurulum sihirbazı (`/setup/[step]`)
 
@@ -58,6 +66,8 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 
 - Kaynak tablosu: sıralama (başlık, tür, güncellenme, özel sıra), sayfalama, silme, yeniden gömme (`lib/ingest/reembed`). Masaüstü tabloda sürükle-bırak ile elle sıralama (`reorderSources`, `lib/utils/reorder`; sıra `sources.sortOrder`).
 - Ekleme: `SourceUploader` (PDF, DOCX, MD, TXT; dosya sürükle-bırak dahil), `AddUrlModal` (URL, DOI, arXiv, YouTube), `SearchSourcesModal` (konu araması), `GenerateScriptModal` (podcast betiği, `podcast/`).
+- Kaynak eklendikten sonra `SourceNextSteps` sıradaki adımı önerir: oku, kart üret (`/w/[id]/cards?generate=<sourceId>`), quiz çöz (`/w/[id]/quiz?source=<sourceId>`). Bağlantılar pencereyi yalnız açar; AI çağrısı kullanıcı onaylayınca başlar.
+- Sınav tarihi ve gün gün plan: `ExamOverview` (`?plan=1` planı açık getirir).
 - Okur/yazar: `sources`, `chunks`, `sourceBlobs`, `highlights`, `flashcards`, `podcasts`.
 - AI: gömme `embedPresetId`; URL içe aktarma `researchProvider`; podcast betiği `chat` binding'i.
 
@@ -131,9 +141,15 @@ Kod `src/lib/folder-study/` ve `src/components/folder-study/` altında. Menü `s
 
 SM-2 aralıklı tekrar (`lib/srs/sm2`). Desteler, vadesi gelenler ve deste bazlı tekrar oturumu; günlük yeni/tekrar sınırları tercihlerden gelir. Klavye: 1-4 derecelendirme, Boşluk çevir, E düzenle, Ctrl/Cmd+Z geri al. Bileşenler: `FlashcardEditModal`, `GenerateBatchModal` (`flashcardGen`), `FlashcardProposalModal`, `LeechBadge`, `IntervalHistogram` (`srs/`). Not klasöründen üretilen kartlarda cevap açılınca kaynak notun bağlantısı (`PassageLink`) görünür. Tablolar: `decks`, `flashcards`, `reviewLogs`.
 
+**Boşluk doldurma kartları** (`lib/cloze`, `ClozeEditor`, `ClozeSentence`): metin `{{c1::kelime::ipucu}}` biçiminde saklanır ve her numara ayrı bir karttır. Kartlar `flashcards.cloze` alanındaki `groupId` ile aynı cümleye bağlıdır; cümleyi düzenlemek hepsini birlikte günceller ve kalan kartların tekrar geçmişini korur. Aynı cümlenin kartları oturumda art arda gelmez (`lib/srs/siblings.ts`). AI ile üretimde soru-cevap, boşluk doldurma veya karışık seçilir.
+
+**Kart metni** (`CardText`, `lib/cloze/card-markdown.ts`): kalın, italik, kod, tablo, web bağlantısı ve `$…$` / `$$…$$` formülleri biçimlenir. Satır başındaki `#`, `1.`, `-` ile tek `$`, `_` ve `<` gibi işaretler yazıldığı gibi kalır; eski düz metin kartların anlamı değişmez.
+
+**Anki** (`lib/anki`, `components/anki`, `lib/db/anki-import.ts`): `.apkg`, `.colpkg`, `.txt`, `.csv` ve `.tsv` dosyasından deste seçerek kart alınır; istenirse tekrar ilerlemesi de gelir. Aynı dosya yeniden alınınca kartlar çoğalmaz. Kartlar `.apkg` veya metin olarak dışa aktarılır. Okuma Web Worker içinde, `sql.js`, `fflate` ve `fzstd` ile cihazda yapılır. Görsel ve ses alınmaz; yerlerine işaret konur ve sonuçta sayısı söylenir.
+
 ## Quiz (`/w/[id]/quiz`)
 
-Kaynaktan çoktan seçmeli (`mcq`), açık uçlu (`open`) veya karışık (`mixed`) oturum üretir; açık uçlu cevapları AI değerlendirir. `SessionReportModal` oturum raporu, `GenerateBatchModal` kart üretimi. Modüller: `quiz-gen`, `quiz-eval`, `translate`, `content-language`. Binding'ler: `chat` (üretim), `summary` (değerlendirme). Not klasöründen üretilen quiz `?session=<id>` ile doğrudan açılır, geçmişte klasör yoluyla listelenir. Yanıt kontrol edilince sorunun dayandığı notun bağlantısı görünür. Tablolar: `quizSessions`, `chunks`, `sources`.
+Kaynaktan çoktan seçmeli (`mcq`), açık uçlu (`open`) veya karışık (`mixed`) oturum üretir; açık uçlu cevapları AI değerlendirir. `SessionReportModal` oturum raporu, `GenerateBatchModal` kart üretimi. Modüller: `quiz-gen`, `quiz-eval`, `translate`, `content-language`. Binding'ler: `chat` (üretim), `summary` (değerlendirme). Not klasöründen üretilen quiz `?session=<id>` ile doğrudan açılır, geçmişte klasör yoluyla listelenir. Yanıt kontrol edilince sorunun dayandığı notun bağlantısı görünür. Sonuç ekranında yanlış cevaplanan sorular tek tek ya da topluca karta çevrilir; AI çağrısı yapılmaz (`lib/quiz/cards.ts`, `makeQuizCards`). Tablolar: `quizSessions`, `chunks`, `sources`, `flashcards`.
 
 ## Zihin haritası (`/w/[id]/map`)
 
@@ -143,11 +159,11 @@ Konsept grafı: `MindMapCanvas`, `ConceptInspector`. Okur: `concepts`, `conceptE
 
 Web araması sonuçları başlık, URL ve özet üzerinden filtrelenir. Seçim filtre değişince korunur. Kaynaklar tek tek veya toplu eklenebilir ve daha önce eklenen sonuçlar doğrudan okuyucuda açılır. `lib/research/ingest` kaynak ve parçalarını tek işlemde kaydeder. Karşılaştırma, arama sonuçlarının başlık ve özetlerine dayanır. Üretimde kullanılan sonuçlara bağlı kalır ve not olarak kaydedilebilir. Arama sağlayıcıları `lib/research/search/`, içerik sağlayıcıları `lib/research/providers/` altında. Model ayarları karşılaştırma için `chat`, içerik çıkarımı için `researchProvider`.
 
-## Çalışma / Study
+## Ders planı / Study plan
 
+- `/w/[id]/study`: kaynaklardan ders planı (`StudyPlanView`). Plan AI ile (`curriculum-generation`, maliyet önce gösterilir) ya da ücretsiz hızlı plan olarak hazırlanır. Taslakta dersler yeniden adlandırılır, sıralanır, çıkarılır; kabul edilince ilerleme izlenir. Plan silinince dersler ve boş taslak notlar gider; kullanıcının ya da AI'ın yazdığı ders notları ve günlük girişleri kalır (`lib/db/study.ts`).
 - `/w/[id]/study/[lessonId]`: müfredat dersinin notu. `MarkdownPreview`, `RegenerateLessonModal` (`lesson-note-generation`, `summary`), dışa aktarma (`lib/study/export`). Okur: `curriculumItems`, `lessonNotes`, `chunks`, `studyJournalEntries`.
 - `/w/[id]/study/journal`: çalışma günlüğü; giriş listesi, silme, dışa aktarma. Girişler okuyucudaki `SaveJournalEntryModal` ile kaydedilir (`study-journal-generation`, `quick`). Tablolar: `studyJournalEntries`, `lessonNotes`.
-- Eksik: `GenerateCurriculumModal` (`study/`) ve `curriculum-generation` kodda var ama hiçbir sayfa modalı bağlamıyor; müfredat oluşturmak için UI giriş noktası yok.
 
 ## Ses özeti (`/w/[id]/audio`)
 
@@ -165,7 +181,7 @@ Kayıtlı PDF, arXiv veya DOCX kaynağından ya da yeni PDF yükleyerek analiz b
 - Liste: `AnalysisCard`, durum ve başlık filtresi, `AnalysisGenerateModal` (kaynak seçimi/PDF yükleme, ilerleme ve maliyet tahmini).
 - Detay: `ArticleBriefView` bölüm gezintisi, kaynak pasajlarına doğrudan geçiş ve analize özgü okuma asistanı sunar. Önceki biçim `AnalysisDetailView` ile okunur. Kaydedilmiş taslaklar PDF’ye aktarılabilir (`lib/article-analysis/pdf-export`).
 - Binding'ler: `analysisExtract` (Map), `analysisSynthesize` (Reduce + final), `analysisCritique` (eleştirmen). Tablo: `articleAnalyses`.
-- Yalnızca arka uç: `lib/ai/cross-analysis.ts`, `lib/db/cross-analyses.ts` (`crossAnalyses` tablosu, yedeğe dahil). `src/app` ve `src/components` içinde UI referansı yok.
+- Karşılaştırma: tamamlanmış 2-4 analiz seçilip yan yana tablo, çelişkiler ve sentez üretilir (`components/cross-analysis/`, `lib/ai/runners/cross-analysis-runner.ts`, `lib/ai/cross-analysis.ts`). Tablo model çağrılmadan kurulur; yarım kalan bölüm tek başına yeniden denenebilir. Aynı sayfada `?compare=<id>` ile açılır. Binding'ler: `analysisCritique`, `analysisSynthesize`. Tablo: `crossAnalyses`.
 
 ## Ortak özellikler
 
@@ -176,6 +192,7 @@ Kayıtlı PDF, arXiv veya DOCX kaynağından ya da yeni PDF yükleyerek analiz b
 - **Kaynak içe aktarma:** PDF (pdf.js worker), DOCX (mammoth), Markdown/TXT, URL, DOI, arXiv, YouTube transkripti (`lib/ingest/`, `lib/research/ingest`). Parçalama `lib/ingest/chunker.ts`, ardından gömme.
 - **Yeniden parçalama / gömme:** `RechunkSection` (`lib/ingest/rechunk`); `ReembedModal` ve kaynak başına yeniden gömme (`lib/ingest/reembed`).
 - **Klasör senkronu:** notlar ve `.md` klasörü (yukarıda, Notlar); `WorkspaceVaultMount` çalışma alanı açıkken çalıştırır.
+- **Otomatik yedek (yalnız masaüstü):** `AutoBackupMount` seçilen klasöre günlük, haftalık veya aylık yedek yazar (`lib/backup/auto-backup*.ts`). Yeni dosya geri okunup denetlenmeden eskisi silinmez; yalnız uygulamanın yazdığı `tme-auto-*.tmebak` dosyaları silinir. Yeni yedek eskilerin yarısından küçükse (veri kaybı olabilir) dolu yedeklerin en yenisi ayrıca saklanır ve ayarlarda belirtilir. İçerik elle alınan yedekle aynıdır.
 - **Yedek:** `BackupSection`, `lib/backup/export.ts` / `import.ts` (JSON; ikili blob'lar, klasör senkronu bağlantıları ve diskteki dosyalar hariç).
 - **Kaynak sürükle-bırak sıralama:** özet sayfasında, bkz. `/w/[id]`.
 - **Yarım kalan işler:** uygulama kapanınca yarıda kalan içe aktarma, gömme, podcast ve analiz işleri açılışta başarısız işaretlenir ve yeniden denenebilir (`StaleWorkMount`).

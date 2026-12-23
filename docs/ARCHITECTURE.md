@@ -41,13 +41,13 @@ directly but through `src/lib/ai` modules or runners; `src/lib/tauri` is the onl
 
 ## 3. Routing
 
-- Top level: `/` (landing), `/dashboard`, `/workspaces`, `/setup/[step]`, and settings: `/settings` (general) plus one
+- Top level: `/` (landing), `/dashboard`, `/today`, `/workspaces`, `/setup/[step]`, and settings: `/settings` (general) plus one
   static route per section (`/settings/providers`, `/settings/usage`, `/settings/models`, …). `src/app/settings/layout.tsx`
   renders the shell and left nav; sections, groups, search keywords and the redirect of old `/settings#tab` links live in
   `src/components/settings/layout/settings-nav.ts`.
 - Workspace: `/w/[id]` plus `read/[sourceId]`, `chat`, `notes`, `cards`, `quiz`, `map`, `research`,
-  `study/[lessonId]`, `study/journal`, `audio/[podcastId]`, `roadmap`, `roadmap/[roadmapId]`,
-  `analysis`, `analysis/[analysisId]`. There is no `/w/[id]/study` index page.
+  `study`, `study/[lessonId]`, `study/journal`, `audio/[podcastId]`, `roadmap`, `roadmap/[roadmapId]`,
+  `analysis`, `analysis/[analysisId]`.
 - No auth: the app is single-user and local.
 
 Static export cannot pre-render runtime workspace ids, so only `/w/_/...` shells exist and three mechanisms map

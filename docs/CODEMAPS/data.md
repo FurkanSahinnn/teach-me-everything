@@ -43,8 +43,8 @@ Workspace-scoped tables also index `workspaceId`. To change the schema, add a ne
 
 ## Preferences (`src/stores/prefs.ts`)
 
-- Zustand `persist` to `localStorage` key `tme:prefs`; `PREFS_VERSION = 26` (same file). The whole state is persisted (no `partialize`).
-- State groups: appearance (`theme`, `themeFollowsSystem`, `density`, `locale`, `readerWidth`); AI (`preferredAnthropicAuth`, `strictAnthropicAuth`, `aiResponseLocale`, `customEndpoints`, `agentCli` (paths, `claudeHome`/`codexHome`, proxy `env`), `disabledProviders` (hidden from model pickers), `modelBindings` with `DEFAULT_MODEL_BINDINGS`); `webSearchPrefs`, `searchProviders`; `srs`, `costPrefs`, `curriculumGeneration`; `notesUi`; `vault` (`VaultPrefs`: folder path, setup flag, autoSync, conflict policy); `ttsProvider`, `podcastFeatureEnabled`, `autoCheckUpdates`.
+- Zustand `persist` to `localStorage` key `tme:prefs`; `PREFS_VERSION = 27` (same file). The whole state is persisted (no `partialize`).
+- State groups: appearance (`theme`, `themeFollowsSystem`, `density`, `locale`, `readerWidth`); AI (`preferredAnthropicAuth`, `strictAnthropicAuth`, `aiResponseLocale`, `customEndpoints`, `agentCli` (paths, `claudeHome`/`codexHome`, proxy `env`), `disabledProviders` (hidden from model pickers), `modelBindings` with `DEFAULT_MODEL_BINDINGS`); `webSearchPrefs`, `searchProviders`; `srs`, `costPrefs`, `curriculumGeneration`; `notesUi`; `vault` (`VaultPrefs`: folder path, setup flag, autoSync, conflict policy); `ttsProvider`, `podcastFeatureEnabled`, `autoCheckUpdates`; `autoBackup` (`lib/backup/auto-backup-prefs.ts`).
 - Migration: exported `migratePrefs(persisted, version)` applies cumulative `if (version < N)` steps. A strict `isValidModelBindings` check resets the whole `modelBindings` object when a required key is missing, so new binding keys must be patched in place inside the migration. Tests: `src/stores/prefs*.test.ts`.
 
 ## Backup (`src/lib/backup/`)
@@ -53,6 +53,7 @@ Workspace-scoped tables also index `workspaceId`. To change the schema, add a ne
 - `import.ts` accepts a contiguous range from `OLDEST_SUPPORTED_BACKUP_VERSION` (2) to `BACKUP_SCHEMA_VERSION`, normalizes older payloads, and backfills arrays missing from older v11 files (roadmaps, analyses).
 - Included: workspaces, sources, chunks (embeddings as base64), highlights, decks, flashcards, reviewLogs, chatThreads, chatMessages, quizSessions, concepts, conceptEdges, curricula, curriculumItems, lessonNotes, studyJournalEntries, podcasts, notes, noteFolders, roadmaps, roadmapNodes, roadmapEdges, articleAnalyses, crossAnalyses.
 - Excluded: `apiKeys` (never exported), `sourceBlobs`, `podcastBlobs`, `providerModelsCache`, `seedFlags`, the Obsidian and folder-sync tables, prefs in `localStorage`, and files on disk.
+- `auto-backup.ts` (engine, injected I/O), `auto-backup-run.ts` (wiring and schedule) and `auto-backup-folder.ts` write scheduled copies on desktop; a new file is read back and checked before an old `tme-auto-*.tmebak` is removed.
 - A newly exported table needs a new `BackupV<n>` shape, a version bump and import tests.
 
 ## Source blobs and storage
