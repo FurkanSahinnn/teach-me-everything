@@ -91,17 +91,26 @@ export async function embedNoteAsSource(
   }
   const sourceId = source.id;
 
+  // Vectors of different models are not comparable, so only those made by this
+  // embedder may stay. Rows restored from a backup carry no provider.
+  const existingChunks = await db.chunks
+    .where("sourceId")
+    .equals(sourceId)
+    .toArray();
+  const fromThisModel = (c: ChunkRecord): boolean =>
+    c.embeddingModel === embedder.model &&
+    (c.embeddingProvider === undefined || c.embeddingProvider === embedder.providerId);
+  const embedded = existingChunks.filter((c) => c.embedding);
+  const consistent =
+    embedded.every(fromThisModel) && new Set(embedded.map((c) => c.embedding?.length)).size <= 1;
+
   // 2. Hash-based fast path. If nothing changed since the last embed,
   // skip the chunker + provider call entirely.
   const fullHash = await computeNoteHash(note.content);
-  if (source.lastEmbeddedContentHash === fullHash) {
-    const chunkCount = await db.chunks
-      .where("sourceId")
-      .equals(sourceId)
-      .count();
+  if (source.lastEmbeddedContentHash === fullHash && consistent) {
     return {
       sourceId,
-      chunkCount,
+      chunkCount: existingChunks.length,
       embedsRun: 0,
       tokensUsed: 0,
       costUsd: 0,
@@ -137,17 +146,12 @@ export async function embedNoteAsSource(
   }
 
   // 4. Per-chunk content-hash cache. Key on the chunk *text*: two chunks
-  // with identical body produce identical embeddings (provider + model
-  // permitting), so we can carry forward the existing vector without
-  // calling the provider. Mismatched chunks (new text, edited body) fall
-  // through to the embed pass.
-  const existingChunks = await db.chunks
-    .where("sourceId")
-    .equals(sourceId)
-    .toArray();
+  // with identical body produce identical embeddings under one model, so we
+  // can carry forward the existing vector without calling the provider.
+  // Mismatched chunks (new text, edited body) fall through to the embed pass.
   const cache = new Map<string, Float32Array>();
-  for (const c of existingChunks) {
-    if (c.embedding) cache.set(c.text, c.embedding);
+  for (const c of embedded) {
+    if (c.embedding && fromThisModel(c)) cache.set(c.text, c.embedding);
   }
 
   const toEmbed: Array<{ index: number; text: string }> = [];
@@ -165,20 +169,29 @@ export async function embedNoteAsSource(
   // full slice and rely on the `EmbedderHandle.embed` contract to keep
   // ordering. Tokens approximated via char/4 (see estimateTokenCount).
   let tokensUsed = 0;
-  if (toEmbed.length > 0) {
-    const inputs = toEmbed.map((c) => c.text);
-    const vectors = await embedder.embed(inputs);
-    if (vectors.length !== toEmbed.length) {
+  let embedsRun = 0;
+  const embedInto = async (batch: typeof toEmbed): Promise<void> => {
+    const vectors = await embedder.embed(batch.map((c) => c.text));
+    if (vectors.length !== batch.length) {
       throw new Error(
-        `embedNoteAsSource: provider returned ${vectors.length} vectors for ${toEmbed.length} inputs`,
+        `embedNoteAsSource: provider returned ${vectors.length} vectors for ${batch.length} inputs`,
       );
     }
-    for (let i = 0; i < toEmbed.length; i += 1) {
-      const entry = toEmbed[i]!;
-      const vec = vectors[i]!;
-      embeddingsByIndex.set(entry.index, vec);
+    for (let i = 0; i < batch.length; i += 1) {
+      const entry = batch[i]!;
+      embeddingsByIndex.set(entry.index, vectors[i]!);
       tokensUsed += estimateTokenCount(entry.text);
     }
+    embedsRun += batch.length;
+  };
+  if (toEmbed.length > 0) {
+    const carried = chunked.filter((c) => embeddingsByIndex.has(c.index));
+    await embedInto(toEmbed);
+    // The same model name can come back with another dimension (provider
+    // setting changed); carried vectors are then useless as well.
+    const dim = embeddingsByIndex.get(toEmbed[0]!.index)?.length;
+    const outdated = carried.filter((c) => embeddingsByIndex.get(c.index)?.length !== dim);
+    if (outdated.length > 0) await embedInto(outdated.map((c) => ({ index: c.index, text: c.text })));
   }
 
   // 6. Atomic chunk swap + source bookkeeping. We rewrite the chunk set
@@ -221,7 +234,7 @@ export async function embedNoteAsSource(
   return {
     sourceId,
     chunkCount: newChunks.length,
-    embedsRun: toEmbed.length,
+    embedsRun,
     tokensUsed,
     costUsd,
     reused: false,

@@ -17,6 +17,7 @@
 import { ChevronDown, ChevronRight, Tag } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import { useTagsByWorkspace } from "@/lib/db/hooks";
 import { buildTagTree, isTagTreeEmpty, type TagTreeNode } from "@/lib/notes/tag-tree";
 import { cn } from "@/lib/utils/cn";
@@ -127,6 +128,7 @@ type TagRowProps = {
 };
 
 function TagRow({ node, expanded, activeTag, onToggle, onSelect }: TagRowProps) {
+  const pick = useLocalePick();
   const isExpanded = expanded.has(node.fullPath);
   const isActive = activeTag === node.fullPath;
   const hasChildren = node.children.length > 0;
@@ -148,7 +150,7 @@ function TagRow({ node, expanded, activeTag, onToggle, onSelect }: TagRowProps) 
             type="button"
             onClick={() => onToggle(node.fullPath)}
             className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-3 hover:bg-paper-3 hover:text-ink"
-            aria-label={isExpanded ? "Collapse" : "Expand"}
+            aria-label={isExpanded ? pick("Daralt", "Collapse") : pick("Genişlet", "Expand")}
           >
             {isExpanded ? (
               <ChevronDown className="h-3 w-3" aria-hidden />

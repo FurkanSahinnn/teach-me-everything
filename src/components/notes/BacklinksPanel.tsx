@@ -104,7 +104,7 @@ export function BacklinksPanel({
                     aria-hidden
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-[13px] font-medium text-ink-1">
+                    <span className="truncate text-[13px] font-medium text-ink">
                       {item.title}
                     </span>
                     {item.excerpt.length > 0 ? (

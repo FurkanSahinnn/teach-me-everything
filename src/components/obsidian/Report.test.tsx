@@ -13,6 +13,18 @@ beforeEach(async () => {
 });
 afterEach(async () => { cleanup(); await db.delete(); });
 
+it("formats dates in the interface language", async () => {
+  const format = vi.spyOn(Date.prototype, "toLocaleString");
+  await db.obsidianRuns.add({
+    id: "or", workspaceId: "ws", vaultId: "gone", name: "Kasa", startedAt: 1, status: "done",
+    added: [], updated: [], skipped: [], issues: [],
+  });
+  render(<History workspaceId="ws" />);
+  await screen.findByText("Kasa");
+  expect(format).toHaveBeenCalledWith("en");
+  format.mockRestore();
+});
+
 it("says a connected vault's vanished files are no longer in the source folder", async () => {
   await db.obsidianVaults.add({
     id: "ov", workspaceId: "ws", name: "Kasa", sourceKey: "k", root: "D:/Kasa", linked: true, lastSync: 1,

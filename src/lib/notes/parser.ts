@@ -70,8 +70,9 @@ export function extractWikilinks(md: string): WikilinkRef[] {
   const masked = stripCodeBlocks(md);
   const out: WikilinkRef[] = [];
   // Lazy `.+?` so adjacent links (`[[a]][[b]]`) parse as two, not one.
-  // Disallow `]` inside the target to keep parsing local.
-  const re = /(\\?)\[\[([^\]\n]+?)\]\](?!\])/g;
+  // Disallow brackets inside the target: it keeps parsing local, and a run of
+  // unclosed `[[` cannot make each one scan the rest of the line.
+  const re = /(\\?)\[\[([^[\]\n]+?)\]\](?!\])/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(masked)) !== null) {
     if (match[1] === "\\") continue;

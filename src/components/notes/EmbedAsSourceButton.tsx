@@ -29,10 +29,7 @@ import { cn } from "@/lib/utils/cn";
  * every prerequisite is satisfied; otherwise returns `null` plus the
  * specific `reason` so the parent's toast surface can distinguish "vault
  * is locked" from "no API key for the selected preset" from the rarer
- * fallback paths. The 4-bucket reason was always available on the factory
- * (`resolveEmbedderFromPrefs(): EmbedderResolution`); 6.9 originally
- * collapsed it to a single bucket at the button seam, which sent users
- * with a locked vault to the wrong settings tab.
+ * fallback paths, so the toast can point at the right settings section.
  */
 export type EmbedderResolveResult =
   | { handle: EmbedderHandle; reason: null }
@@ -202,14 +199,14 @@ function renderVisuals(
         icon: <Check className="h-3.5 w-3.5" />,
         label: t("synced"),
         className:
-          "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15",
+          "border-ok/30 bg-ok/10 text-ok hover:bg-ok/15",
       };
     case "dirty":
       return {
         icon: <AlertCircle className="h-3.5 w-3.5" />,
         label: t("dirty"),
         className:
-          "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15",
+          "border-warn/30 bg-warn/10 text-warn hover:bg-warn/15",
       };
     case "embedding":
       return {
@@ -222,7 +219,7 @@ function renderVisuals(
         icon: <RotateCcw className="h-3.5 w-3.5" />,
         label: t("error_retry"),
         className:
-          "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 hover:bg-red-500/15",
+          "border-err/30 bg-err/10 text-err hover:bg-err/15",
       };
   }
 }

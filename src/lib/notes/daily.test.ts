@@ -328,3 +328,17 @@ describe("daily / findOrCreateDailyNote", () => {
     expect(await db.noteFolders.count()).toBe(2);
   });
 });
+
+describe("findOrCreateDailyNote concurrency", () => {
+  it.each(["Daily", ""])("creates one note and folder for parallel calls (folder %j)", async (folderName) => {
+    await db.delete();
+    await db.open();
+    const input = { workspaceId: "ws", folderName, dateString: "2026-12-23", template: "# Daily-{{date}}", locale: "en" as const };
+
+    const results = await Promise.all([findOrCreateDailyNote(input), findOrCreateDailyNote(input)]);
+
+    expect(results.map((r) => r.created).sort()).toEqual([false, true]);
+    expect(await db.notes.count()).toBe(1);
+    expect(await db.noteFolders.count()).toBe(folderName ? 1 : 0);
+  });
+});
