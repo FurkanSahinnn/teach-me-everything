@@ -11,7 +11,7 @@ tarihli doğrulama raporları burada tutulmaz (git geçmişindedir).
 3. **[FEATURES.md](FEATURES.md)**: sayfa sayfa özellikler, kullanılan bileşenler, tablolar ve AI çağrıları.
 4. **[DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)**: tasarım token'ları, temalar, UI bileşenleri.
 5. **[PROVIDERS.md](PROVIDERS.md)**: bulut sağlayıcılar, anahtarlar, CORS/proxy, fiyat tablosu.
-6. **[PROVIDERS_LOCAL.md](PROVIDERS_LOCAL.md)**: yerel ve kendi sunucunuzdaki modeller; Claude Code ve Codex CLI
+6. **[PROVIDERS_LOCAL.md](PROVIDERS_LOCAL.md)**: yerel ve kendi sunucunuzdaki modeller; Claude Code, Codex ve OpenCode CLI
    sağlayıcıları.
 7. **[STATIC_EXPORT_WORKSPACE_ROUTING.md](STATIC_EXPORT_WORKSPACE_ROUTING.md)**: statik export altında `/w/[id]`
    rotaları ve yeni rota ekleme kontrol listesi.

@@ -33,7 +33,7 @@ Rules for dynamic routes: pages under `/w/[id]/...` read params with `useRoutePa
 | Dir | Main components |
 |---|---|
 | `shell/` | `AppShell`, `Sidebar`, `Topbar` (hosts `CommandPalette`, `ShortcutsHelpModal`), `BottomBar`, `MobileDrawer`, `Brand`, `TweaksPanel` |
-| `ui/` | Primitives: `Button`, `Card`, `Chip`, `Input`, `Modal`, `ConfirmDeleteModal`, `EmptyState`, `Kbd`, `SegmentedControl`, `Skeleton`, `Switch`, `ThemeToggle`, `Toast` (`ToastProvider`), `Tooltip` |
+| `ui/` | Primitives: `Button`, `Card`, `Chip`, `Input`, `Modal`, `ConfirmDeleteModal`, `ConfirmModal`, `EmptyState`, `Kbd`, `SegmentedControl`, `Skeleton`, `Switch`, `ThemeToggle`, `Toast` (`ToastProvider`) |
 | `notebook/` | Chat UI: `WorkspaceChatPanel`, `ChatBubble`, `ChatThreadSidebar`, `ContextBar`, `SourceScopePicker`, `CitationChip`, `WebCitationChip`, `WebCitationPeekModal` |
 | `sources/` | `SourceUploader`, `AddUrlModal`, `PdfViewer` |
 | `research/` | `SearchSourcesModal` |
@@ -44,15 +44,16 @@ Rules for dynamic routes: pages under `/w/[id]/...` read params with `useRoutePa
 | `podcast/` | `GenerateScriptModal`, `InstallModelModal`, `CompatibilityChip` |
 | `roadmap/` | `RoadmapCanvas`, `NodeInspector`, `RoadmapCard`, `RoadmapEmptyState`, `RoadmapWizardModal` |
 | `article-analysis/` | `AnalysisDetailView`, `AnalysisCard`, `AnalysisGenerateModal`, `AnalysisEmptyState` |
-| `settings/` | `layout/` (`SettingsSidebarNav`, `SettingsPrimitives`: `SettingsPage`/`SettingsSection`/`SettingsGroup`/`SettingsRow`, `settings-nav.ts`); `providers/` (`ProvidersManager`, `ProviderList`, `CliProviderDetail`, `ApiProviderDetail`); `models/` (`ChatModelPicker`, `ListPicker`, `AnchoredPopover` portal panel, `picker-utils`); `usage/` (`UsageView`, `UsageLimitsPanel`, `UsageTotalsPanel`, `UsageDailyChart`, `LimitMeter`, formatters); shared rows (`ApiKeyRow`, `ModelBindingRows`, `PreferenceRows`); one `*Section.tsx` per block (Backup, Vault, Embed, WebSearch, SearchProviders, CustomEndpoint, Cost, Quota, Updates, AutoLaunch, TtsProvider, …) plus `ReembedModal`, `ExtractConceptsModal` |
+| `settings/` | `layout/` (`SettingsSidebarNav`, `SettingsPrimitives`: `SettingsPage`/`SettingsSection`/`SettingsGroup`/`SettingsRow`, `settings-nav.ts`); `providers/` (`ProvidersManager`, `ProviderList`, `CliProviderDetail`, `ApiProviderDetail`); `models/` (`ChatModelPicker`, `ListPicker`, `AnchoredPopover` portal panel, `picker-utils`); `usage/` (`UsageView`, `UsageLimitsPanel`, `UsageTotalsPanel`, `UsageDailyChart`, `LimitMeter`, formatters); shared rows (`ApiKeyRow`, `ModelBindingRows`, `PreferenceRows`); one `*Section.tsx` per block (Backup, Vault, Embed, WebSearch, SearchProviders, LocalEmbedModels, Cost, Quota, Updates, AutoLaunch, TtsProvider, …) plus `ReembedModal`, `ExtractConceptsModal`, `CustomEndpointModal` |
 | `setup/` | `FirstRunGate`, `WelcomeStep`, `PresetChooser`, `ExamplesStep`, `DoneStep` |
 | `workspaces/` | `WorkspaceCard`, `WorkspaceFormModal` |
 | `vault/` | `VaultSetupBoot`, `VaultSetupModal`, `WorkspaceVaultMount`, `VaultReconcilerProvider` |
-| `palette/`, `shortcuts/`, `markdown/`, `icons/` | `CommandPalette` (cmdk), `ShortcutsHelpModal`, `MarkdownPreview`, icon re-exports |
+| `folder-study/`, `obsidian/` | Study from a note folder; Obsidian import, linking and watch |
+| `palette/`, `shortcuts/`, `markdown/`, `icons/` | `CommandPalette` (cmdk), `ShortcutsHelpModal`, `MarkdownPreview`, `RemoteImage`, icon re-exports |
 
 ### `mounts/` (headless, render `null`, mounted once)
 
-`TrayMount`, `DeepLinkMount`, `MenuMount`, `EventBridgeMount`, `UpdateCheckMount` are mounted in `src/app/layout.tsx`. Example data is seeded only by the setup wizard (`ExamplesStep`). `TrayMount`, `MenuMount` and `DeepLinkMount` subscribe to native Tauri events and re-dispatch them as window CustomEvents; `EventBridgeMount` routes those to app actions (navigation, create note, daily note, sidebar toggle via `SIDEBAR_TOGGLE_EVENT`). They no-op outside Tauri (`isTauriEnv`).
+`TrayMount`, `DeepLinkMount`, `MenuMount`, `EventBridgeMount`, `UpdateCheckMount`, `StaleWorkMount` are mounted in `src/app/layout.tsx`. Example data is seeded only by the setup wizard (`ExamplesStep`). `TrayMount`, `MenuMount` and `DeepLinkMount` subscribe to native Tauri events and re-dispatch them as window CustomEvents; `EventBridgeMount` routes those to app actions (navigation, create note, daily note, sidebar toggle via `SIDEBAR_TOGGLE_EVENT`). `DeepLinkMount` also imports `.md` files the OS asked the app to open. These Tauri mounts no-op outside Tauri (`isTauriEnv`). `StaleWorkMount` marks work interrupted by a restart as failed.
 
 ## State, hooks, i18n
 

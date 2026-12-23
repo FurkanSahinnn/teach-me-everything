@@ -27,7 +27,7 @@ Tanıtım sayfası. `Brand` (shell) ve `FirstRunGate` (setup) kullanır; ilk ça
 
 ## Dashboard (`/dashboard`)
 
-Çalışma alanı kartları, öğrenme ipuçları, bugün ve son aktivite bölümleri. Bileşenler: `AppShell`, `WorkspaceCard`, `WorkspaceFormModal`. Okur: `workspaces` (`useWorkspaces`). Yazar: çalışma alanı oluşturma/düzenleme. AI yok. Bazı bölümler `src/lib/fixtures/dashboard.ts` içindeki örnek veriye dayanır.
+Çalışma alanı kartları, öğrenme ipuçları, bugün ve son aktivite bölümleri. Bileşenler: `AppShell`, `WorkspaceCard`, `WorkspaceFormModal`. Okur: `workspaces` (`useWorkspaces`). Yazar: çalışma alanı oluşturma/düzenleme. İstatistikler ve son aktivite Dexie'den hesaplanır. AI yok.
 
 ## Çalışma alanları (`/workspaces`)
 
@@ -41,9 +41,9 @@ Solda gruplu menü (`SettingsSidebarNav`, arama kutulu), sağda başlık + kart 
 - `/settings/appearance` tema, yazı tipi, yoğunluk · `/settings/learning` SRS sınırları.
 - `/settings/providers` **Sağlayıcılar** (`ProvidersManager`): solda liste (Bu bilgisayarda / Yerel sunucular / Bulut / Özel uç noktalar), her satırda durum ve açma-kapama anahtarı (`disabledProviders`; kapalı sağlayıcı model seçicilerde görünmez). Sağda ayrıntı:
   - Claude Code ve Codex CLI (`CliProviderDetail`): kurulu sürüm, oturum durumu, e-posta ve plan (ör. "Claude Max", "ChatGPT Plus"), kullanım limitleri, ikili dosya yolu, `CLAUDE_CONFIG_DIR` / `CODEX_HOME` klasörü, vekil sunucu değişkenleri. Bilgiler CLI'ların kendisinden okunur (`lib/ai/agent-status`); token dosyası okunmaz.
-  - Bulut ve yerel sağlayıcılar (`ApiProviderDetail`): anahtar alanları (`ApiKeyRow`), adres, araç kullanımı, model sayısı; özel uç noktalar için bilgi ve silme. "Sağlayıcı ekle" `CustomEndpointModal` açar.
-- `/settings/models` varsayılan model binding'leri: her görev tek satır; sağdaki seçici (`ChatModelPicker`) solda sağlayıcılar, sağda aranabilir model listesi, altta katalog durumu/yenile, özel model ID alanı ve eksik anahtar uyarısı olan bir panel açar. Embedding satırı aynı görünümde tek listeli `ListPicker` kullanır. · `/settings/embedding` `EmbedSection`, `RechunkSection`.
-- `/settings/usage` **Kullanım** (`UsageView`): Maliyet / Token / Limitler sekmeleri, 24 saat–90 gün aralığı. Bu bilgisayardaki Claude Code ve Codex günlüklerini yalnız okuyarak (`usage_scan`) toplam, sağlayıcı ve model dökümü, günlük grafik, türe göre dağılım ve önbellek tasarrufu gösterir; maliyet liste fiyatlarıyla API tahminidir. Limitler sekmesi oturum / haftalık / model bazlı pencereleri ve sıfırlanma süresini gösterir. Altında uygulama içi maliyet tercihleri (`CostSection`).
+  - Bulut ve yerel sağlayıcılar (`ApiProviderDetail`): anahtar alanları (`ApiKeyRow`), adres, araç kullanımı, model sayısı; özel uç noktalar için bilgi ve silme. "Sağlayıcı ekle" `CustomEndpointModal` açar; özel uç noktaların model listesi sunucudan çekilir.
+- `/settings/models` varsayılan model binding'leri: her görev tek satır; sağdaki seçici (`ChatModelPicker`) solda sağlayıcılar, sağda aranabilir model listesi, altta katalog durumu/yenile, özel model ID alanı ve eksik anahtar uyarısı olan bir panel açar. Embedding satırı aynı görünümde tek listeli `ListPicker` kullanır. · `/settings/embedding` `LocalEmbedModelsSection` (cihazda çalışan ONNX modellerini isteğe bağlı kurma/silme), `EmbedSection`, `RechunkSection`.
+- `/settings/usage` **Kullanım** (`UsageView`): Maliyet / Token / Limitler sekmeleri, 24 saat–90 gün aralığı. Bu bilgisayardaki Claude Code ve Codex günlüklerini yalnız okuyarak (`usage_scan`) toplam, sağlayıcı ve model dökümü, günlük grafik, türe göre dağılım ve önbellek tasarrufu gösterir; maliyet liste fiyatlarıyla API tahminidir. Limitler sekmesi oturum / haftalık / model bazlı pencereleri ve sıfırlanma süresini gösterir; OpenCode için `opencode stats` özeti yer alır. Altında uygulama içi maliyet tercihleri (`CostSection`).
 - `/settings/research` araştırma anahtarları, `SearchProvidersSection`, `WebSearchSection` · `/settings/audio` `TtsProviderSection`, `PodcastFeatureSection`.
 - `/settings/concepts` `ConceptsSection` · `/settings/notes` `NoteEditorSection`, `VaultSection`, `DailyNotesSection`.
 - `/settings/data` `ObsidianImport`, `BackupSection`, `QuotaSection` · `/settings/updates` `UpdatesSection` · `/settings/about`.
@@ -65,11 +65,11 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 
 Kaynak okuyucu ve kaynağa bağlı sohbet. Masaüstünde yan yana, mobilde Kaynak/Sohbet sekmesi.
 
-- Okuma: `PdfViewer` (`sources/`, PDF), `MarkdownPreview` (diğer türler), metin seçerek vurgu, `TweaksPanel` (görünüm).
+- Okuma: `PdfViewer` (`sources/`, PDF), `MarkdownPreview` (diğer türler; uzak resimler tıklanınca yüklenir), metin seçerek vurgu, `TweaksPanel` (görünüm).
 - Sohbet: `ChatThreadSidebar`, `ChatBubble`, `CitationChip` (tıklanınca ilgili parçaya atlar, `.citation-pulse`), `WebCitationChip` (`ChatBubble` içinde) / `WebCitationPeekModal`. İstek sahibi `ChatSession` (`useChatSession`): uygulama içi gezinme akışı iptal etmez; yazımı `stream-writer` yapar.
 - Araçlar (`lib/ai/tools.ts`, `tool-handlers.ts`): `add_flashcard`, `open_citation`. Ayrıca sohbeti çatallama, `GenerateBatchModal` ile toplu kart, `SaveJournalEntryModal` ile günlüğe kayıt.
 - Okur/yazar: `chunks`, `highlights`, `chatThreads`, `chatMessages`, `flashcards`, `notes`, `studyJournalEntries`.
-- AI: `chat` binding'i; RAG `lib/ai/retrieval` (`topKChunks`); isteğe bağlı web araması (`lib/ai/web-search`); araştırma içe aktarma `researchProvider`.
+- AI: `chat` binding'i; RAG `lib/ai/retrieval` (`topKChunks`); isteğe bağlı web araması (`lib/ai/web-search`; anahtar yalnız web aramasını destekleyen sağlayıcıda etkindir); araştırma içe aktarma `researchProvider`.
 
 ## Çalışma alanı sohbeti (`/w/[id]/chat`)
 
@@ -94,7 +94,13 @@ Obsidian tarzı üç bölmeli çalışma alanı. Sol: `NoteTree` / `TagPanel` (y
 - **Durum çubuğu** (`editor/EditorStatusBar.tsx`): kelime, karakter, okuma süresi, kayıt durumu, editör genişliği kaydırıcısı (not bazında `editor-width: 0-100` frontmatter'ı geçersiz kılar).
 - Kısayollar: Ctrl+B/I/U, Ctrl+Shift+X üstü çizili, Ctrl+Shift+H vurgu, Ctrl+. / Ctrl+, üst/alt simge, Ctrl+K bağlantı, Ctrl+Enter görev, Ctrl+Alt+1-6 başlık, Ctrl+E okuma görünümü (web'de tarayıcı kısayolu öne geçebilir). Boş liste maddesinde Enter Obsidian gibi girintiyi azaltır ya da listeyi bitirir (`list-keymap.ts`).
 
-Tablolar: `notes`, `noteFolders`, `sources`, `concepts`. Gömme `embedPresetId` ile. Üretken AI çağrısı yalnızca klasörden çalışma akışında ve kullanıcı onayından sonra yapılır (aşağıya bak).
+Uzak resimler hem canlı önizlemede hem okuma görünümünde kendiliğinden yüklenmez. Masaüstünde işletim sisteminden açılan `.md` dosyası (dosya ilişkilendirmesi, "Birlikte aç") açık çalışma alanına not olarak eklenir (`DeepLinkMount`; en çok 5 MB).
+
+### Klasörle senkron (vault, yalnız masaüstü)
+
+Ayarlar → Notlar'da bir kök klasör seçilir (`VaultSection`, `VaultSetupModal`). Her çalışma alanı kökün altında kendi klasörünü alır; not klasörleri alt klasör, notlar `.md` dosyası olur. Senkron çalışma alanı açıkken iki yönlü çalışır. Diskte silinen dosya notu silmez. Uygulamada silinen notun dosyası, diskte değişmediyse, `.trash/` klasörüne taşınır. İki taraf da değiştiyse seçili çakışma ilkesi (son yazan / her zaman disk / her zaman uygulama) uygulanır; diğer sürüm kopya not olarak ya da geri al eylemiyle korunur. Klasördeki yeni `.md` dosyaları nota dönüşür. Kökün altındaki bağlantılar (symlink, junction) izlenmez; onların ardındaki dosyalara dokunulmaz. Kod: `src/lib/vault/`.
+
+Tablolar: `notes`, `noteFolders`, `sources`, `concepts`, `vaultFiles`, `vaultWorkspaces`. Gömme `embedPresetId` ile. Üretken AI çağrısı yalnızca klasörden çalışma akışında ve kullanıcı onayından sonra yapılır (aşağıya bak).
 
 ### Klasörden çalışma materyali
 
@@ -165,11 +171,12 @@ Kayıtlı PDF, arXiv veya DOCX kaynağından ya da yeni PDF yükleyerek analiz b
 
 - **Komut paleti:** `CommandPalette` (`palette/`), Ctrl/Cmd+K. Arama `lib/db/fts.ts`: çalışma alanı, kaynak, vurgu, kart, parça, not.
 - **Kısayollar:** `?` yardım penceresini açar (`ShortcutsHelpModal`); Esc kapatır ve sohbeti durdurur; sohbette Ctrl/Cmd+Enter gönderir; kartlarda 1-4, Boşluk, E.
-- **Temalar:** white, sepia, dark, github; yoğunluk compact/normal/comfy; `ThemeToggle`, `TweaksPanel`, sistemi takip seçeneği. Ayrıntı [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
+- **Temalar:** 10 tema (white, github-light, sepia, dark, github, dracula, monokai, nord, catppuccin, tokyo-night); yoğunluk compact/normal/comfy; `ThemeToggle`, `TweaksPanel`, sistemi takip seçeneği. Ayrıntı [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 - **i18n:** TR/EN, `messages/{tr,en}.json`, `useLocalePick`; AI çıktı dili `AILocaleSection` ile ayrıca seçilir.
 - **Kaynak içe aktarma:** PDF (pdf.js worker), DOCX (mammoth), Markdown/TXT, URL, DOI, arXiv, YouTube transkripti (`lib/ingest/`, `lib/research/ingest`). Parçalama `lib/ingest/chunker.ts`, ardından gömme.
 - **Yeniden parçalama / gömme:** `RechunkSection` (`lib/ingest/rechunk`); `ReembedModal` ve kaynak başına yeniden gömme (`lib/ingest/reembed`).
-- **Vault senkronu:** çalışma alanı `.md` klasörüyle iki yönlü senkron (`lib/vault/`; `VaultSection`, `VaultSetupModal`, `WorkspaceVaultMount`); `VaultSection` Tauri ortamını denetler.
-- **Yedek:** `BackupSection`, `lib/backup/export.ts` / `import.ts` (JSON; ikili blob'lar ve vault hariç).
+- **Klasör senkronu:** notlar ve `.md` klasörü (yukarıda, Notlar); `WorkspaceVaultMount` çalışma alanı açıkken çalıştırır.
+- **Yedek:** `BackupSection`, `lib/backup/export.ts` / `import.ts` (JSON; ikili blob'lar, klasör senkronu bağlantıları ve diskteki dosyalar hariç).
 - **Kaynak sürükle-bırak sıralama:** özet sayfasında, bkz. `/w/[id]`.
-- **Masaüstü kabuğu:** tray, derin bağlantı, menü, güncelleme denetimi (`components/mounts/`).
+- **Yarım kalan işler:** uygulama kapanınca yarıda kalan içe aktarma, gömme, podcast ve analiz işleri açılışta başarısız işaretlenir ve yeniden denenebilir (`StaleWorkMount`).
+- **Masaüstü kabuğu:** tek örnek, tray, derin bağlantı, `.md` dosyası açma, menü, güncelleme denetimi (`components/mounts/`).

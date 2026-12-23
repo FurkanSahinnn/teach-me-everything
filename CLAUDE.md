@@ -39,8 +39,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --offline
 
 On Windows PowerShell use `npm.cmd` if `npm` is blocked by the execution policy.
 
-There is no PR CI workflow (only `.github/workflows/release.yml`). Run typecheck, lint and `test:run` yourself,
-plus the Rust tests for native changes. Never pipe a gate command through `tail`/`head`: the pipeline reports the
+There is no PR CI workflow: the `verify` job in `.github/workflows/release.yml` runs these gates only after a push
+to `main` or a tag. Run typecheck, lint and `test:run` yourself, plus the Rust tests for native changes. Never pipe a gate command through `tail`/`head`: the pipeline reports the
 last command's exit code and hides failures.
 
 ## Read before changing
@@ -69,7 +69,8 @@ last command's exit code and hides failures.
   `SettingsGroup` / `SettingsRow` (`src/components/settings/layout/`); a new section is registered in `settings-nav.ts`.
 - `src/stores/` — Zustand (`prefs.ts` persisted with migrations). `src/i18n/` + `messages/{tr,en}.json`.
 - `src-tauri/` — Rust shell: `lib.rs` (plugins, commands, asset fallback), `agent_cli.rs` + `agent_process.rs`,
-  `keychain.rs`, `tts.rs`, `sysinfo.rs`; permissions in `capabilities/default.json` + `permissions/*.toml`.
+  `keychain.rs`, `tts.rs`, `embed.rs`, `usage.rs`, `open_file.rs`, `sysinfo.rs`; permissions in
+  `capabilities/default.json` + `permissions/*.toml`.
 - `tests/e2e/` — Playwright specs (`*.e2e.ts`). `scripts/` — Piper fetch, release check, routing repro.
 
 ## Conventions
@@ -81,7 +82,9 @@ the config runs without the alias resolver. Exported functions declare their typ
 
 **Next.js and static export.** Pages under `/w/[id]` read params with `useRouteParams()` from
 `src/lib/utils/route-params.ts`, never bare `useParams()` (the export only contains `_` placeholders). Add
-`'use client'` only where needed. Gate desktop behaviour with `isTauriEnvWithOverride()`.
+`'use client'` only where needed. Gate desktop behaviour with `isTauriEnvWithOverride()`;
+while rendering use the `useIsTauri()` hook, and never seed `useState` or a run-once effect from a prefs hook value (the
+first render after a page load still has the defaults).
 
 **Data.** All CRUD goes through the Dexie repos in `src/lib/db/`; components read through `src/lib/db/hooks.ts`.
 Schema versions are append-only. A table that must survive backup also needs `src/lib/backup` changes and a bump of
@@ -92,7 +95,7 @@ must be `.tsx` (jsdom is selected by `vitest.config.ts` `environmentMatchGlobs`)
 machine, layouts, vault primitives, migrations) needs Vitest coverage. Bug fixes start with a failing test.
 
 **Components.** A component leaves its route file once it is used by more than one route, is independently
-testable, or pushes the page past ~600 lines. Several large pages (`read/[sourceId]`, `settings`, `w/[id]`) already
+testable, or pushes the page past ~600 lines. Several large pages (`read/[sourceId]`, `w/[id]`) already
 exceed this: extract when you touch them, do not add to them. Folders are named after the domain, not the route.
 
 **UI.** Design tokens in `src/app/globals.css` and [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) are the gate: no new
@@ -101,7 +104,8 @@ colors or fonts without updating both. Themes switch with `data-theme`; never us
 
 **AI.** Prompt builders live in `src/lib/ai/prompts/`. Go through `getChatProvider(id).streamChat()` and the existing
 credential helpers; do not add a new `/api` route or provider path for a feature. Credential gates use
-`presetIsKeyless()`, not `isLocalUrl()` alone. Model defaults come from `DEFAULT_MODEL_BINDINGS` in
+`presetIsKeyless()`, not `isLocalUrl()` alone; to send a request, use `resolveChatCredentialForPreset()`, which also
+finds custom endpoints and a key stored for a local server. Model defaults come from `DEFAULT_MODEL_BINDINGS` in
 `src/stores/prefs.ts`; do not hard-code model ids in features. No mock or stub code paths in production.
 
 **Git.** `main` must always work. Branches `feat/…`, `fix/…`. Conventional commits (`feat:`, `fix:`, `refactor:`,
@@ -114,8 +118,8 @@ credential helpers; do not add a new `/api` route or provider path for a feature
   `src-tauri/src/lib.rs`, and a `[childId]/layout.tsx` whose `generateStaticParams` returns only `_`.
 - A new `#[tauri::command]` is denied until it has a `permissions/*.toml` entry and an identifier in
   `capabilities/default.json`. `invoke` then rejects with a bare string, so `err instanceof Error` loses the reason.
-- A new cloud provider host: the web CSP picks it up from the presets automatically, but the Tauri plugin-http
-  allow list in `capabilities/default.json` must be edited by hand.
+- A new cloud provider host needs no allow list edit: the web CSP is derived from the presets and plugin-http
+  allows any host. The desktop CSP does restrict the webview's own `fetch`, so upstream calls go through `tauriFetch`.
 - Prefs migrations (`src/stores/prefs.ts`) reset `modelBindings` to defaults when a strict shape check fails. Patch new
   fields in place in their own version step and add a migration test.
 - Local agent CLI providers (`claude-cli`, `codex-cli`) have an empty `baseUrl` and `externalAuth: true`; their family

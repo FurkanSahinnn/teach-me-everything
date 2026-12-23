@@ -42,7 +42,9 @@ Kaynaklarınızdaki temel kavramları, yöntemleri ve birbirleriyle olan ilişki
 
 ### Seçenek A: Hazır Masaüstü Kurulum Paketini İndirin (Kullanıcılar İçin Önerilen)
 1. [**GitHub Releases (Son Sürüm)**](https://github.com/FurkanSahinnn/teach-me-everything/releases/latest) sayfasına gidin.
-2. Sisteminize uygun kurulum paketini (`.msi` veya `-setup.exe`) indirip kurun.
+2. Sisteminize uygun paketi indirip kurun.
+   - **Windows x64:** `.msi` veya `-setup.exe`.
+   - **Linux x64:** dağıtımdan bağımsız **AppImage**, Ubuntu/Debian için **DEB**, Fedora için **RPM** (`sudo apt install ./<dosya>.deb` veya `sudo dnf install ./<dosya>.rpm`). AppImage'ı açmadan önce çalıştırılabilir yapın (`chmod +x`); FUSE yoksa `--appimage-extract-and-run` kullanın. Anahtar kaydetmek için çalışan bir Secret Service sağlayıcısı (ör. GNOME Keyring) gerekir.
 3. **Teach Me Everything**'i başlatın — yeni bir güncelleme yayınlandığında uygulamayı açtığınızda sizi doğrudan **Güncelleme Karşılama Paneli** karşılar (veya *Ayarlar → Güncellemeler* altından tam otomatik kurulumu açabilirsiniz).
 
 ### Seçenek B: Masaüstü Uygulamasını Kaynak Koddan Çalıştırma / Derleme
@@ -79,7 +81,7 @@ npm run test:e2e     # Uçtan uca testler (Playwright)
 
 ## 🔄 Otomatik Güncelleme Paneli & GitHub Release Mimarisi
 
-- **Otomatik Release Pipeline (`.github/workflows/release.yml`):** `main` dalına (branch) bir push veya merge geldiğinde (ya da yeni bir `v*` etiketi gönderildiğinde), GitHub Actions otomatik olarak bir sonraki sürüm numarasını belirler, imzalı Windows kurulum paketlerini (`.msi` ve NSIS `.exe`) ve `latest.json` güncelleme manifestosunu derler, `scripts/check-release.mjs` ile imzaları doğrular ve sürümü yayınlar (`--latest`).
+- **Otomatik Release Pipeline (`.github/workflows/release.yml`):** `main` dalına (branch) bir push veya merge geldiğinde (ya da yeni bir `v*` etiketi gönderildiğinde), GitHub Actions tip kontrolü, lint ve testleri çalıştırır, bir sonraki sürüm numarasını belirler, imzalı Windows (`.msi`, NSIS `.exe`) ve Linux (AppImage, DEB, RPM) paketlerini ve `latest.json` güncelleme manifestosunu derler, `scripts/check-release.mjs` ile doğrular ve sürümü yayınlar (`--latest`).
 - **Uygulama İçi Güncelleme Karşılama Paneli (`UpdateCheckMount`):** Masaüstü uygulamasının kurulu olduğu cihazlarda kullanıcı uygulamayı açtığında yeni bir sürüm tespit edilirse, sürüm notlarını ve **"Şimdi Güncelle ve Yeniden Başlat"** butonunu içeren **Yeni Güncelleme Hazır** paneli kullanıcıyı karşılar. İstenirse *"Sonraki güncellemeleri açılışta otomatik kur"* seçeneğiyle güncellemeler tamamen otomatikleştirilebilir.
 
 ---
@@ -93,7 +95,7 @@ npm run test:e2e     # Uçtan uca testler (Playwright)
 | Dil | **TypeScript 5** & **Rust (2021 Edition)** |
 | Arayüz & Temalar | **React 19**, **Tailwind CSS v4** + 10 Özel Tasarım Tema |
 | Durum & Veri Saklama | **Zustand** + **Dexie.js / IndexedDB** & Yerel Markdown Vault |
-| AI Sağlayıcıları (BYOK) | Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Perplexity, Ollama, LM Studio, llama.cpp |
+| AI Sağlayıcıları (BYOK) | Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, DeepSeek, GLM, Mistral, xAI, Together, Cerebras, Perplexity, Ollama, LM Studio, llama.cpp, özel uç noktalar; yerel Claude Code, Codex ve OpenCode CLI'ları (masaüstü) |
 | Yerel Ses Motoru | **Piper** çevrimdışı metin-okuma (TTS) motoru |
 
 ---
