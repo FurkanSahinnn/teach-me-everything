@@ -116,7 +116,7 @@ export function History({ workspaceId }: { workspaceId: string | undefined }) {
       }} className="border-b border-rule py-3 text-sm">
         <summary className="cursor-pointer break-words">
           <strong>{run.name}</strong> → {spaces.find((s) => s.id === run.workspaceId)?.name}
-          <span className="ml-2 text-xs text-ink-3">{new Date(run.startedAt).toLocaleString()} · +{run.added.length} · {undone ? pick("Geri alındı", "Undone") :
+          <span className="ml-2 text-xs text-ink-3">{new Date(run.startedAt).toLocaleString(pick("tr", "en"))} · +{run.added.length} · {undone ? pick("Geri alındı", "Undone") :
             run.status === "partial" ? pick("Yarım kaldı", "Incomplete") : linked ? pick("Bağlı", "Connected") : pick("Tamamlandı", "Done")}</span>
           {linked && (v.problem || v.missing.length > 0) && <span className="ml-2 text-accent-ink">{pick("Kontrol et", "Review")}</span>}
         </summary>
@@ -125,7 +125,7 @@ export function History({ workspaceId }: { workspaceId: string | undefined }) {
           {run.status === "partial" && !linked && <p>{pick("Devam etmek için aynı klasörü ve hedefi seç.", "Select the same folder and destination to resume.")}</p>}
           {linked && <>
             <p className="break-all text-xs text-ink-2">{v.root} · {v.problem === "unavailable" ? pick("Erişilemiyor, bağlantı duraklatıldı.", "Unavailable, sync paused.") :
-              v.lastSync ? new Date(v.lastSync).toLocaleString() : pick("Devam etmek için yenile.", "Refresh to resume.")}</p>
+              v.lastSync ? new Date(v.lastSync).toLocaleString(pick("tr", "en")) : pick("Devam etmek için yenile.", "Refresh to resume.")}</p>
             {v.problem === "partial" && <p>{pick("Bazı dosyalar okunamadı.", "Some files were unreadable.")}</p>}
             <Issues items={v.missing.map((path) => ({ path, reason: "gone" }))} />
           </>}

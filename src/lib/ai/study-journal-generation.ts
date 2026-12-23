@@ -7,12 +7,13 @@
 // without `vi.mock`-ing the registry.
 
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import {
   buildStudyJournalSystem,
   parseStudyJournalOutput,
   type ParsedStudyJournalMeta,
 } from "@/lib/ai/prompts/study-journal";
+import { MIN_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatProvider,
@@ -59,7 +60,8 @@ export class StudyJournalGenError extends Error {
       | "empty_input"
       | "stream_error"
       | "parse_error"
-      | "aborted",
+      | "aborted"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -68,7 +70,7 @@ export class StudyJournalGenError extends Error {
 }
 
 export function estimateStudyJournalCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -101,7 +103,7 @@ async function streamStudyJournalOnce(args: {
   citedSections?: string[] | undefined;
   signal?: AbortSignal;
   chatProvider?: ChatProvider;
-}): Promise<{ buffer: string; usage: Usage; model: string }> {
+}): Promise<{ buffer: string; usage: Usage; model: string; stopReason: string | null }> {
   const option = findChatOption(args.modelId);
   if (!option) {
     throw new StudyJournalGenError(
@@ -138,9 +140,7 @@ async function streamStudyJournalOnce(args: {
             : "Please produce the title + tags for this Q&A entry, conforming to the schema.",
       },
     ],
-    // Metadata-only output: title + 2-5 tags + optional 1-2 sentence
-    // summary fits comfortably in 600 tokens; floor at 800 for envelope.
-    maxTokens: 800,
+    maxTokens: MIN_OUTPUT_TOKENS,
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -148,6 +148,7 @@ async function streamStudyJournalOnce(args: {
   let buffer = "";
   let model = upstreamModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -157,6 +158,7 @@ async function streamStudyJournalOnce(args: {
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new StudyJournalGenError(
           "stream_error",
@@ -176,7 +178,7 @@ async function streamStudyJournalOnce(args: {
       err instanceof Error ? err.message : String(err),
     );
   }
-  return { buffer, usage, model };
+  return { buffer, usage, model, stopReason };
 }
 
 /**
@@ -213,12 +215,15 @@ export async function generateStudyJournalMeta(
   if (args.citedSections) streamArgs.citedSections = args.citedSections;
   if (args.signal) streamArgs.signal = args.signal;
   if (args.chatProvider) streamArgs.chatProvider = args.chatProvider;
-  const { buffer, usage, model } = await streamStudyJournalOnce(streamArgs);
+  const { buffer, usage, model, stopReason } = await streamStudyJournalOnce(streamArgs);
 
   let parsed: ParsedStudyJournalMeta;
   try {
     parsed = parseStudyJournalOutput(buffer);
   } catch (err) {
+    if (isOutputTruncated(stopReason)) {
+      throw new StudyJournalGenError("truncated", truncatedOutputMessage(args.locale));
+    }
     throw new StudyJournalGenError(
       "parse_error",
       err instanceof Error ? err.message : String(err),

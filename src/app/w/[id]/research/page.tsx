@@ -13,9 +13,8 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { findChatOption } from "@/lib/ai/model-options";
-import { getPreset } from "@/lib/ai/providers/presets";
 import { useSources, useWorkspace } from "@/lib/db/hooks";
 import type { SourceRecord } from "@/lib/db/types";
 import { researchProviderRequiresKey, resolveResearchCredential } from "@/lib/research/credential";
@@ -28,7 +27,7 @@ import type { SearchResultItem } from "@/lib/research/search/types";
 import { MAX_RESULTS, MIN_RESULTS, runSynthesis } from "@/lib/research/synthesis";
 import { classifyUrl, researchUrlKey } from "@/lib/research/url-classifier";
 import { useRouteParams } from "@/lib/utils/route-params";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 
 type SearchOutcome =
   | { kind: "results"; query: string; results: SearchResultItem[]; provider?: string }
@@ -244,9 +243,7 @@ function ResearchWorkspace({ workspaceId }: { workspaceId: string }) {
     try {
       const option = findChatOption(chatModel);
       if (!option) throw new Error(pick("Ayarlar’dan bir sohbet modeli seç.", "Choose a chat model in Settings."));
-      const baseUrl = getPreset(option.presetId)?.baseUrl ?? findCustomEndpoint(option.presetId)?.baseUrl ?? "";
-      const credential = await resolveChatCredentialForPreset(option.presetId)
-        ?? (presetIsKeyless(option.presetId, baseUrl) ? { apiKey: "" } : null);
+      const credential = await resolveChatCredentialForPreset(option.presetId);
       if (!credential) throw new Error(pick(`${option.label} için anahtar bulunamadı.`, `No credential for ${option.label}.`));
       controller.signal.throwIfAborted();
       const result = await runSynthesis({ results: sources, modelId: chatModel, ...credential, signal: controller.signal });

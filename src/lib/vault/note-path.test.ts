@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NoteFolderRecord, NoteRecord } from "@/lib/db/types";
-import {
-  buildNoteAbsolutePath,
-  parseAbsolutePathToVaultRelative,
-} from "./note-path";
+import { buildNoteAbsolutePath } from "./note-path";
 
 function note(over: Partial<NoteRecord>): NoteRecord {
   return {
@@ -95,62 +92,5 @@ describe("vault/note-path buildNoteAbsolutePath", () => {
       vaultRoot: "/vault",
     });
     expect(result.absPath).toBe("/vault/A-B-C.md");
-  });
-});
-
-describe("vault/note-path parseAbsolutePathToVaultRelative", () => {
-  it("decomposes a root-level POSIX path", () => {
-    expect(parseAbsolutePathToVaultRelative("/vault/Topic.md", "/vault")).toEqual({
-      folderPath: "",
-      filename: "Topic.md",
-    });
-  });
-
-  it("decomposes a nested POSIX path with multi-segment folder", () => {
-    expect(
-      parseAbsolutePathToVaultRelative("/vault/Parent/Child/Note.md", "/vault"),
-    ).toEqual({ folderPath: "Parent/Child", filename: "Note.md" });
-  });
-
-  it("decomposes a Windows backslash path into POSIX folder form", () => {
-    expect(
-      parseAbsolutePathToVaultRelative(
-        "C:\\vault\\Folder\\Note.md",
-        "C:\\vault",
-      ),
-    ).toEqual({ folderPath: "Folder", filename: "Note.md" });
-  });
-
-  it("handles vault roots with trailing separator", () => {
-    expect(
-      parseAbsolutePathToVaultRelative("/vault/Note.md", "/vault/"),
-    ).toEqual({ folderPath: "", filename: "Note.md" });
-  });
-
-  it("returns null for paths outside the vault", () => {
-    expect(
-      parseAbsolutePathToVaultRelative("/elsewhere/Note.md", "/vault"),
-    ).toBeNull();
-  });
-
-  it("returns null for the vault root itself (no filename)", () => {
-    expect(parseAbsolutePathToVaultRelative("/vault", "/vault")).toBeNull();
-  });
-
-  it("returns null for empty paths defensively", () => {
-    expect(parseAbsolutePathToVaultRelative("", "/vault")).toBeNull();
-    expect(parseAbsolutePathToVaultRelative("/vault/Note.md", "")).toBeNull();
-  });
-
-  it("does not match prefix-only collisions like /vault2 vs /vault", () => {
-    expect(
-      parseAbsolutePathToVaultRelative("/vault2/Note.md", "/vault"),
-    ).toBeNull();
-  });
-
-  it("collapses mixed-separator paths to single POSIX form", () => {
-    expect(
-      parseAbsolutePathToVaultRelative("/vault\\Parent/Note.md", "/vault"),
-    ).toEqual({ folderPath: "Parent", filename: "Note.md" });
   });
 });

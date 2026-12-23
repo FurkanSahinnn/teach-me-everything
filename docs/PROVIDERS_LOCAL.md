@@ -14,20 +14,20 @@ Bu sayfa iki ayrı konuyu kapsar: (A) kendi makinende veya ağında çalışan O
 | `lm-studio` | `http://localhost:1234/v1` | chat | `json` (istemde JSON protokolü) |
 | `llama-cpp` | `http://localhost:8080/v1` | chat | `json` |
 
-Embedding için Ollama preset'leri `ollama-nomic`, `ollama-mxbai`, `ollama-bge-m3` (`embed-presets.ts`). Bunların dışında bir sunucu (ör. vLLM veya başka bir OpenAI-uyumlu gateway) için hazır preset yoktur; Settings'teki özel sağlayıcılar bölümünden uç nokta eklenir (`CustomEndpointModal`, bkz. [PROVIDERS.md](./PROVIDERS.md) § 7). Porta göre `baseUrl` buradan değiştirilir.
+Embedding için Ollama preset'leri `ollama-nomic`, `ollama-mxbai`, `ollama-bge-m3` (`embed-presets.ts`). Bunların dışında bir sunucu (ör. vLLM veya başka bir OpenAI-uyumlu gateway) için hazır preset yoktur; Settings → Sağlayıcılar'dan özel uç nokta eklenir (`CustomEndpointModal`, bkz. [PROVIDERS.md](./PROVIDERS.md) § 7). Farklı bir port ya da adres de özel uç nokta olarak eklenir.
 
 Model listesi çalışan sunucudan çekilir (`model-fetch/ollama.ts`, `lm-studio.ts`, `llama-cpp.ts`; anahtar gerekmez). Önerilen varsayılanlar preset'te: Ollama için sohbette `qwen2.5:14b`, embedding'de `nomic-embed-text`; kurulu olmayan bir modeli önce indirmen gerekir (`ollama pull <model>`).
 
 ### A.2 Anahtarsız tespit ve proxy bypass
 
 - `isLocalUrl(url)` (`src/lib/ai/providers/local-bypass.ts`) yalnız `http(s)` URL'lerde şunları yerel sayar: `localhost`, `0.0.0.0`, `::1`, `*.local`, `127.0.0.0/8`, `10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`. Başka her şey bulut kabul edilir (yanlış tespit gizliliği değil işlevi bozar: bulut yolu anahtar ister ve proxy/izin kurallarına tabidir).
-- Yerel adreste istek proxy'ye ve `plugin-http`'ye uğramaz; `openai-compat.ts` doğrudan webview `fetch` ile `.../chat/completions` adresine gider. Anahtar girilmişse `Authorization: Bearer` eklenir, boşsa eklenmez.
-- Anahtar gerekliliği `presetIsKeyless(presetId, baseUrl)` (`src/lib/ai/anthropic-credential.ts`) ile kararlaştırılır: preset `externalAuth: true` ise ya da `isLocalUrl(baseUrl)` doğruysa anahtar istenmez.
+- Yerel adreste istek proxy'ye uğramaz; `openai-compat.ts` doğrudan `.../chat/completions` adresine gider: web'de `fetch`, masaüstünde `tauriFetch` (masaüstü CSP'si LAN adreslerini listeleyemez). Anahtar girilmişse `Authorization: Bearer` eklenir, boşsa eklenmez.
+- Anahtar gerekliliği `presetIsKeyless(presetId, baseUrl)` (`src/lib/ai/anthropic-credential.ts`) ile kararlaştırılır: preset `externalAuth: true` ise ya da `isLocalUrl(baseUrl)` doğruysa anahtar istenmez. İstek gönderen kod `resolveChatCredentialForPreset(presetId)` kullanır: özel uç noktanın adresini kendisi bulur ve yerel sunucu için kaydedilmiş bir anahtar varsa onu da gönderir.
 - CSP `connect-src` üretiminde yerel adresler bulut listesine alınmaz (`deriveConnectOrigins`); yerel kaynaklar `next.config.ts` içinde ayrıca eklenir.
 
 ### A.3 Sunucu tarafı CORS
 
-İstek tarayıcı/webview'den çıktığı için sunucunun TME'nin origin'ini kabul etmesi gerekir. Ayrıntılar sunucu sürümüne göre değişir; güncel yönerge için sunucunun kendi belgesine bak (preset `docsUrl` alanları: Ollama OpenAI uyumluluk sayfası, LM Studio local server, llama.cpp server README). Bilinen noktalar:
+Sunucu origin denetimi yapıyorsa TME'nin origin'ini kabul etmesi gerekir. Ayrıntılar sunucu sürümüne göre değişir; güncel yönerge için sunucunun kendi belgesine bak (preset `docsUrl` alanları: Ollama OpenAI uyumluluk sayfası, LM Studio local server, llama.cpp server README). Bilinen noktalar:
 
 - **Ollama:** `OLLAMA_ORIGINS` ortam değişkeni izinli origin'leri belirler; değiştirdikten sonra Ollama'yı yeniden başlat.
 - **LM Studio:** Developer → Local Server ayarlarında "Enable CORS" anahtarı.
@@ -62,7 +62,7 @@ Kayıtlar `presets.ts` içinde:
 
 `src-tauri/src/agent_cli.rs` ve `agent_process.rs`. Statik export'ta Node yoktur, bu yüzden `@anthropic-ai/claude-agent-sdk` kullanılamaz; CLI'nin NDJSON çıktısı doğrudan okunur.
 
-- **Komutlar:** `agent_cli_probe`, `agent_cli_start`, `agent_cli_write`, `agent_cli_stop`, `agent_cli_workspace` (`lib.rs` içinde kayıtlı).
+- **Komutlar:** `agent_cli_probe`, `agent_cli_opencode_stats`, `agent_cli_start`, `agent_cli_write`, `agent_cli_stop`, `agent_cli_workspace` (`lib.rs` içinde kayıtlı).
 - **Akış:** stdout satır satır `tauri::ipc::Channel<AgentCliEvent>` ile webview'e akar. Olaylar: `line`, `stderr`, `exit`, `error`. `exit` her zaman son `line`'lardan sonra gelir. Okuyucular açılış yazımından önce başlar (iki boruda kilitlenmeyi önlemek için); stderr her zaman boşaltılır, yalnız son ~8 KB tutulur ve çıkış kodu başarısızsa `error` olarak iletilir.
 - **Süreç ağacı** (`ProcessTree`): Windows'ta Job Object (`KILL_ON_JOB_CLOSE`, süreç askıda başlatılıp job'a atandıktan sonra devam ettirilir), Unix'te ayrı süreç grubu ve `SIGKILL`. Böylece npm sarmalayıcısının çocukları da ölür. Uygulama kapanırken (`RunEvent::Exit`) ve webview yeniden yüklenirken (`on_page_load`, `PageLoadEvent::Started`) `AgentCliState::shutdown` tüm oturumları sonlandırır.
 - **Sistem istemi:** `systemPrompt` geçici bir dosyaya yazılıp `--system-prompt-file` olarak eklenir (Windows komut satırı ~32k karakterle sınırlı); süreç bitince dosya silinir. Bu bayrak CLI'nin `--help` çıktısında belgelenmemiştir. OpenCode'da aynı dosya bayrakla değil, yapılandırmadaki `{file:}` başvurusuyla okunur (B.11).
@@ -79,7 +79,7 @@ Kayıtlar `presets.ts` içinde:
 
 Tauri 2 uygulama komutlarını varsayılan olarak reddeder. `src-tauri/permissions/agent-cli.toml` iki izin tanımlar ve ikisi de `capabilities/default.json` içinde verilir:
 
-- `allow-agent-cli-probe`: yalnız `agent_cli_probe` (sınırlı `--version` çağrısı).
+- `allow-agent-cli-probe`: `agent_cli_probe` (sınırlı `--version` çağrısı) ve `agent_cli_opencode_stats` (salt okunur `opencode stats` raporu).
 - `allow-agent-cli-session`: `agent_cli_start`, `agent_cli_write`, `agent_cli_stop`, `agent_cli_workspace` (çıkarım, model keşfi, stdin trafiği ve OpenCode çalışma klasörünün yolu).
 
 Genel `shell:allow-execute` verilmez; webview'e "herhangi bir ikiliyi çalıştır" yetkisi vermemek bu ayrımın nedenidir. Yeni bir Tauri komutu eklerken aynı şekilde izin dosyası ve capability kaydı gerekir, yoksa webview komutu "bulunamadı" olarak görür.
@@ -131,7 +131,7 @@ Yük tam satırlarla, `\n` ile bitmelidir; yarım bir satır sonraki yazımla bi
 
 **Model keşfi:** `readOpencodeCatalog` geçici bir ACP oturumu açar, `session/new` yanıtındaki `configOptions` içinden `id: "model"` seçeneğini okur (gruplu seçenekler düzleştirilir) ve oturumu siler. İstem gönderilmez, ücret yazılmaz. `listOpencodeModels` listenin başına "OpenCode default" girdisini koyar (id `default`, ipucu OpenCode'un şu anki modeli). Web build'de, CLI yokken ya da zaman aşımında `[]` döner ve seçici preset'teki tek girdiye düşer. Katman `inferModelTier` ile model id'sinden çıkarılır (`-free` ekli modeller "free" olur).
 
-**Durum yoklaması** (`probeOpencodeStatus`): OpenCode'da tek bir hesap yoktur ve ücretsiz modelleri oturum açmadan çalışır. Bu yüzden "hazır" şu demektir: ACP yanıt veriyor, `tme-tutor` ajanı yüklü ve en az bir model erişilebilir. Durum model sayısını ve sağlayıcıları gösterir (ör. `73 model · opencode, opencode-go`). `--version` 2'den küçükse süreç hiç başlatılmaz, hata döner. `opencode auth list` kullanılmaz, çünkü kimlik bilgisi basabilir.
+**Durum yoklaması** (`probeOpencodeStatus`): OpenCode'da tek bir hesap yoktur ve ücretsiz modelleri oturum açmadan çalışır. Bu yüzden "hazır" şu demektir: ACP yanıt veriyor, `tme-tutor` ajanı yüklü ve en az bir model erişilebilir. Durum model sayısını ve sağlayıcıları gösterir (ör. `73 model · opencode, opencode-go`). `--version` 2'den küçükse süreç hiç başlatılmaz, hata döner. `opencode auth list` kullanılmaz, çünkü kimlik bilgisi basabilir. Kullanım özeti `agent_cli_opencode_stats` ile `opencode stats` çıktısından okunur.
 
 ### B.7 Settings ve tercihler
 

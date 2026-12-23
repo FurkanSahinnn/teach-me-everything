@@ -5,9 +5,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useApiKeyManager } from "@/hooks/useApiKeyManager";
 import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
+import { smartFetch } from "@/lib/tauri/fetch";
 import { usePrefs, type CustomEndpoint, type CustomEndpointFamily } from "@/stores/prefs";
 
 type TestState =
@@ -17,16 +19,9 @@ type TestState =
   | { kind: "fail"; message: string }
   | { kind: "skip"; reason: string };
 
-export type CustomEndpointPrefill = {
-  label: string;
-  baseUrl: string;
-  family: CustomEndpointFamily;
-};
-
 type Props = {
   open: boolean;
   onClose: () => void;
-  prefill?: CustomEndpointPrefill | undefined;
   pick: (tr: string, en: string) => string;
 };
 
@@ -42,7 +37,7 @@ function joinModelsUrl(baseUrl: string): string {
   return `${trimmed}/models`;
 }
 
-export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): React.ReactElement {
+export function CustomEndpointModal({ open, onClose, pick }: Props): React.ReactElement {
   const addCustomEndpoint = usePrefs((s) => s.addCustomEndpoint);
   const keys = useApiKeyManager();
 
@@ -54,23 +49,19 @@ export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): Re
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Reset / hydrate every time the modal opens so each create flow starts
-  // with a clean form (or the requested quick-start prefill).
+  // Reset every time the modal opens so each create flow starts clean.
   useEffect(() => {
     if (!open) return;
-    const nextLabel = prefill?.label ?? "";
-    const nextBaseUrl = prefill?.baseUrl ?? "";
-    const nextFamily = prefill?.family ?? "openai-compat";
     queueMicrotask(() => {
-      setLabel(nextLabel);
-      setBaseUrl(nextBaseUrl);
-      setFamily(nextFamily);
+      setLabel("");
+      setBaseUrl("");
+      setFamily("openai-compat");
       setApiKey("");
       setTest({ kind: "idle" });
       setError(null);
       setBusy(false);
     });
-  }, [open, prefill]);
+  }, [open]);
 
   const trimmedUrl = baseUrl.trim();
   const trimmedLabel = label.trim();
@@ -103,7 +94,8 @@ export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): Re
     try {
       const headers: Record<string, string> = { accept: "application/json" };
       if (apiKey) headers.authorization = `Bearer ${apiKey}`;
-      const res = await fetch(joinModelsUrl(trimmedUrl), {
+      // The desktop CSP blocks the webview's own fetch to LAN addresses.
+      const res = await smartFetch(joinModelsUrl(trimmedUrl), {
         method: "GET",
         headers,
       });
@@ -127,7 +119,7 @@ export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): Re
     } catch (err) {
       setTest({
         kind: "fail",
-        message: err instanceof Error ? err.message : pick("Ağ hatası", "Network error"),
+        message: err instanceof Error ? redactSecrets(err.message) : pick("Ağ hatası", "Network error"),
       });
     }
   }
@@ -140,9 +132,6 @@ export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): Re
       const trimmedKey = apiKey.trim();
       const hasKey = trimmedKey.length > 0;
 
-      // (Post-Phase-9: the master-password vault is gone — `keys.isUnlocked`
-      // is a const-true stub, so the old "vault locked" guard here was dead
-      // code and has been removed. Keys persist directly via keys.save below.)
       const id = makeEndpointId();
       const provider = `custom:${id}` as const;
 
@@ -217,7 +206,7 @@ export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): Re
             placeholder="http://localhost:11434/v1"
           />
           {trimmedUrl && !urlIsValid ? (
-            <p className="mt-1 text-[12px] text-[color:var(--err)]">
+            <p className="mt-1 text-[12px] text-[color:var(--color-err)]">
               {pick("Geçerli bir http(s) URL gerekli.", "A valid http(s) URL is required.")}
             </p>
           ) : null}
@@ -291,7 +280,7 @@ export function CustomEndpointModal({ open, onClose, prefill, pick }: Props): Re
         </div>
 
         {error ? (
-          <div className="rounded-md border border-[color:color-mix(in_srgb,var(--err)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--err)_10%,transparent)] px-3 py-2 text-[12.5px] text-[color:var(--err)]">
+          <div className="rounded-md border border-[color:color-mix(in_srgb,var(--color-err)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-err)_10%,transparent)] px-3 py-2 text-[12.5px] text-[color:var(--color-err)]">
             <AlertCircle className="mr-1.5 inline h-3.5 w-3.5" aria-hidden />
             {error}
           </div>
@@ -328,7 +317,7 @@ function TestResult({
 }): React.ReactElement | null {
   if (test.kind === "ok") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[12px] text-[color:var(--moss)]">
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-[color:var(--color-moss)]">
         <Check className="h-3.5 w-3.5" aria-hidden />
         <span>{pick("Bağlantı başarılı", "Connected")}</span>
         <span className="font-mono text-[11px] text-ink-3">
@@ -342,7 +331,7 @@ function TestResult({
   }
   if (test.kind === "fail") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[12px] text-[color:var(--err)]">
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-[color:var(--color-err)]">
         <AlertCircle className="h-3.5 w-3.5" aria-hidden />
         <span className="font-mono text-[11.5px]">{test.message}</span>
       </span>

@@ -18,7 +18,6 @@ import {
   renameFile,
   writeTextFile,
 } from "./fs-adapter";
-import { markRecentWrite } from "./watcher-suppression";
 
 export async function atomicWriteTextFile(
   path: string,
@@ -37,11 +36,6 @@ export async function atomicWriteTextFile(
           path,
         });
   }
-  // Stamp the suppression BEFORE the rename so the watcher's debounced
-  // callback (~500 ms later) sees the destination as "ours" and drops the
-  // event instead of round-tripping it back through the reconciliation
-  // engine. The TTL covers the watcher window + FS propagation latency.
-  markRecentWrite(path);
   try {
     await renameFile(tmpPath, path);
   } catch (err) {

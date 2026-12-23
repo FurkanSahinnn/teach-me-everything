@@ -222,3 +222,26 @@ describe("flashcards.applyReview", () => {
     expect(all.filter((c) => c.leech)).toHaveLength(1);
   });
 });
+
+describe("deleteWorkspace schema coverage", () => {
+  // Enumerates the live schema, so a workspace-scoped table added later fails
+  // here until deleteWorkspace knows about it.
+  it("leaves no row in any table that has a workspaceId index", async () => {
+    const ws = await createWorkspace({ name: "X", color: "#000", initials: "X" });
+    const scoped = db.tables.filter((t) =>
+      t.schema.indexes.some((i) => i.name === "workspaceId"),
+    );
+    expect(scoped.length).toBeGreaterThan(20);
+    for (const table of scoped) {
+      await table.add({ [table.schema.primKey.name]: `row-${table.name}`, workspaceId: ws.id });
+    }
+
+    await deleteWorkspace(ws.id);
+
+    const left: string[] = [];
+    for (const table of scoped) {
+      if ((await table.where("workspaceId").equals(ws.id).count()) > 0) left.push(table.name);
+    }
+    expect(left).toEqual([]);
+  });
+});

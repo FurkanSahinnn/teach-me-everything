@@ -15,6 +15,9 @@ export type TopKInput = {
   chunks: ChunkRecord[];
   k?: number;
   maxTokens?: number;
+  /** Model that produced `queryEmbedding`. Inferred from the chunks if omitted. */
+  queryProvider?: string;
+  queryModel?: string;
 };
 
 export type TopKResult = {
@@ -24,6 +27,8 @@ export type TopKResult = {
 
 const DEFAULT_K = 10;
 const DEFAULT_MAX_TOKENS = 6000;
+const LEGACY_PROVIDER = "openai";
+const LEGACY_MODEL = "text-embedding-3-small";
 
 export function dotProduct(a: Float32Array, b: Float32Array): number {
   if (a.length !== b.length) return 0;
@@ -57,6 +62,16 @@ export function topKChunks(input: TopKInput): TopKResult {
   const queryDim = input.queryEmbedding.length;
   let skippedCount = 0;
 
+  // Same rule the callers use to choose the model they embed the query with.
+  const queryProvider =
+    input.queryProvider ??
+    input.chunks.find((c) => c.embedding && c.embeddingProvider)?.embeddingProvider ??
+    LEGACY_PROVIDER;
+  const queryModel =
+    input.queryModel ??
+    input.chunks.find((c) => c.embedding && c.embeddingModel)?.embeddingModel ??
+    LEGACY_MODEL;
+
   // Mismatched dims would short-circuit cosineSim() to 0 and silently degrade
   // ranking; explicit skip + counter lets the UI prompt the user to reembed.
   // Always loop (no early-return on k<=0) so skippedCount stays accurate even
@@ -67,7 +82,12 @@ export function topKChunks(input: TopKInput): TopKResult {
     // Fall back to embedding.length for legacy chunks that pre-date the
     // v6→v7 migration backfill (where embeddingDim was first persisted).
     const chunkDim = chunk.embeddingDim ?? chunk.embedding.length;
-    if (chunkDim !== queryDim) {
+    // Equal dimensions do not make two models' vectors comparable. Rows without
+    // a stored provider/model cannot be told apart and stay eligible.
+    const otherModel =
+      (chunk.embeddingProvider !== undefined && chunk.embeddingProvider !== queryProvider) ||
+      (chunk.embeddingModel !== undefined && chunk.embeddingModel !== queryModel);
+    if (chunkDim !== queryDim || otherModel) {
       skippedCount += 1;
       continue;
     }

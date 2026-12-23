@@ -9,6 +9,7 @@ import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { useNotesByWorkspace } from "@/lib/db/hooks";
 import { createNote, updateNote } from "@/lib/db/notes";
+import { keepConflictCopy } from "@/lib/notes/conflict-copy";
 import { newId } from "@/lib/utils/id";
 import { usePrefs } from "@/stores/prefs";
 
@@ -30,6 +31,25 @@ export function ReaderNotesPanel({ workspaceId, sourceId, sourceTitle }: {
   const note = notes.find((item) => item.id === selectedId) ?? notes[0];
   const label = pick("Doküman notu", "Document note");
   const createLabel = pick("Yeni not", "New note");
+
+  function keepOtherVersion(external: string, noteId: string) {
+    void keepConflictCopy(noteId, external, pick("diğer sürüm", "other version"))
+      .then(() =>
+        toast({
+          title: pick(
+            "Not başka yerde de değişti. Yazdığın korundu, diğer sürüm ayrı bir nota kaydedildi.",
+            "The note also changed elsewhere. Your text was kept; the other version was saved as a separate note.",
+          ),
+          variant: "warn",
+        }),
+      )
+      .catch(() =>
+        toast({
+          title: pick("Notun diğer sürümü saklanamadı", "Could not keep the other version of the note"),
+          variant: "error",
+        }),
+      );
+  }
 
   async function addNote() {
     if (creating) return;
@@ -83,10 +103,11 @@ export function ReaderNotesPanel({ workspaceId, sourceId, sourceTitle }: {
           </div>
           <div className="min-h-0 flex-1">
             <NoteEditor
-              key={note.id}
-              initialContent={note.content}
+              noteId={note.id}
+              content={note.content}
               placeholder={pick("Notunu yaz…", "Write your note…")}
-              onChange={(content) => updateNote(note.id, { content })}
+              onChange={(content, noteId) => updateNote(noteId, { content })}
+              onConflict={keepOtherVersion}
               prefs={prefs}
               onPrefsChange={setPrefs}
               onColorUsed={pushColor}

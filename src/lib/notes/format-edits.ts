@@ -204,8 +204,8 @@ export function toggleHighlightMarks(text: string, from: number, to: number): Ed
 
 // ---------------------------------------------------------------- clearing
 
-const LINK_RE = /(?<!!)\[([^\]\n]*)\]\([^)\n]*\)/g;
-const WIKILINK_RE = /(?<!!)\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g;
+const LINK_RE = /(?<!!)\[([^[\]\n]*)\]\((?:[^)\n\]]|\](?!\())*\)/g;
+const WIKILINK_RE = /(?<!!)\[\[([^[\]|#\n]+)(?:#[^[\]|\n]*)?(?:\|([^[\]\n]+))?\]\]/g;
 
 function stripMarkersInText(s: string): string {
   let t = s;

@@ -9,10 +9,10 @@ import type {
   StreamEvent,
   Usage,
 } from "./types";
+import { describeAnthropicError, readAnthropicHttpError } from "./anthropic-error";
+import { INCOMPLETE_STREAM_MESSAGE, parseSSE } from "./sse";
 
 const SSE_MIME = "text/event-stream";
-
-type SSEFrame = { event: string; data: string };
 
 // Anthropic SSE payload shape is canon — adapter normalises it into provider-agnostic StreamEvent.
 export type AnthropicStreamPayload =
@@ -45,7 +45,7 @@ export type AnthropicStreamPayload =
     }
   | { type: "message_stop" }
   | { type: "ping" }
-  | { type: "error"; error?: { message?: string } };
+  | { type: "error"; error?: { type?: string; message?: string } };
 
 export class AnthropicChatProvider implements ChatProvider {
   readonly id = "anthropic" as const;
@@ -122,22 +122,10 @@ export class AnthropicChatProvider implements ChatProvider {
       }
 
       if (!response.ok || !response.body) {
-        let message = `HTTP ${response.status}`;
-        let code: string | undefined;
-        try {
-          const errBody = (await response.json()) as {
-            code?: string;
-            error?: string;
-          };
-          message = errBody.error ?? message;
-          code = errBody.code;
-        } catch {
-          /* ignore */
-        }
         yield {
           kind: "error",
           status: response.status,
-          message: code ? `${code}: ${message}` : message,
+          message: await readAnthropicHttpError(response),
         };
         return;
       }
@@ -200,6 +188,8 @@ export async function* consumeAnthropicPayloads(
 ): AsyncGenerator<StreamEvent> {
   const usage: Usage = {};
   let model = opts.fallbackModel ?? "";
+  // A transport may carry several messages; each must be closed.
+  let complete = false;
   try {
     for await (const payload of payloads) {
       if (signal.aborted) {
@@ -212,6 +202,7 @@ export async function* consumeAnthropicPayloads(
       // this when no adapter is wired.
       yield { kind: "raw", payload };
       if (payload.type === "message_start") {
+        complete = false;
         model = payload.message?.model ?? model;
         if (payload.message?.usage) Object.assign(usage, payload.message.usage);
         yield { kind: "start", model, usage: { ...usage } };
@@ -249,20 +240,27 @@ export async function* consumeAnthropicPayloads(
         yield { kind: "tool_stop", index: payload.index ?? 0 };
       } else if (payload.type === "message_delta") {
         if (payload.usage) Object.assign(usage, payload.usage);
+        if (payload.delta?.stop_reason) complete = true;
         yield {
           kind: "delta",
           stopReason: payload.delta?.stop_reason ?? null,
           usage: { ...usage },
         };
       } else if (payload.type === "message_stop") {
+        complete = true;
         yield { kind: "stop" };
       } else if (payload.type === "error") {
         yield {
           kind: "error",
-          status: 500,
-          message: payload.error?.message ?? "Stream error",
+          ...describeAnthropicError(payload.error?.type, payload.error?.message ?? "Stream error"),
         };
+        return;
       }
+    }
+    if (signal.aborted) {
+      yield { kind: "abort" };
+    } else if (!complete) {
+      yield { kind: "error", status: 0, message: INCOMPLETE_STREAM_MESSAGE };
     }
   } catch (err) {
     if (signal.aborted) {
@@ -274,32 +272,6 @@ export async function* consumeAnthropicPayloads(
       status: 0,
       message: err instanceof Error ? err.message : "Stream read error",
     };
-  }
-}
-
-async function* parseSSE(
-  body: ReadableStream<Uint8Array>,
-): AsyncGenerator<SSEFrame> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf("\n\n")) !== -1) {
-      const raw = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      yield { event, data: dataLines.join("\n") };
-    }
   }
 }
 

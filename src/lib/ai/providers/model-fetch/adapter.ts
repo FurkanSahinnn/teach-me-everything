@@ -6,7 +6,9 @@
 // Perplexity intentionally has no entry — they don't publish a public
 // `/models` endpoint; the picker falls back to the static preset.
 
+import { findCustomEndpoint } from "@/stores/prefs";
 import type { ProviderId } from "../types";
+import { createOpenAICompatAdapter } from "./openai-compat";
 import { ANTHROPIC_MODEL_FETCH_ADAPTER } from "./anthropic";
 import { CEREBRAS_MODEL_FETCH_ADAPTER } from "./cerebras";
 import { CODEX_CLI_MODEL_FETCH_ADAPTER } from "./codex-cli";
@@ -57,9 +59,28 @@ export type ModelFetchProviderId = keyof typeof ADAPTERS;
 /** Returns the adapter for a provider preset, or null when unsupported. */
 export function getModelFetchAdapter(presetId: ProviderId): ModelFetchAdapter | null {
   if (typeof presetId !== "string") return null;
-  if (presetId.startsWith("custom:")) return null;
+  if (presetId.startsWith("custom:")) return customEndpointAdapter(presetId);
   const adapter = (ADAPTERS as Record<string, ModelFetchAdapter | undefined>)[presetId];
   return adapter ?? null;
+}
+
+/** A user's own endpoint: its model ids are only known to the server itself. */
+function customEndpointAdapter(presetId: ProviderId): ModelFetchAdapter | null {
+  const endpoint = findCustomEndpoint(presetId.slice("custom:".length));
+  if (!endpoint) return null;
+  if (endpoint.family === "gemini") {
+    return {
+      ...GEMINI_MODEL_FETCH_ADAPTER,
+      providerId: presetId,
+      fetch: (opts) => GEMINI_MODEL_FETCH_ADAPTER.fetch({ ...opts, baseUrl: endpoint.baseUrl }),
+    };
+  }
+  return createOpenAICompatAdapter({
+    providerId: presetId,
+    baseUrl: endpoint.baseUrl,
+    endpointLabel: `${endpoint.label} /models`,
+    requiresApiKey: endpoint.hasKey,
+  });
 }
 
 /** Enumerate every registered fetch adapter. Tests + admin tools use this. */

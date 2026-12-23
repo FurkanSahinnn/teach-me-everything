@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl" | "full";
@@ -50,6 +51,15 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
+// Open dialogs, oldest first: keys belong to the last one only.
+const openStack: string[] = [];
+
+const FIELD_SELECTOR = "input:not([type='hidden']):not([disabled]),textarea:not([disabled]),select:not([disabled])";
+
+function activeElement(): Element | null {
+  return typeof document === "undefined" ? null : document.activeElement;
+}
+
 function getFocusable(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (el) =>
@@ -70,7 +80,7 @@ export function Modal({
   closeOnEsc = true,
   hideClose = false,
   ariaLabel,
-  closeLabel = "Close",
+  closeLabel,
   initialFocusRef,
   className,
   bodyClassName,
@@ -78,7 +88,19 @@ export function Modal({
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previouslyFocusedRef = useRef<Element | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const pick = useLocalePick();
+  // Read during render: by the time effects run, an `autoFocus` field inside
+  // the dialog has already taken focus from whatever opened it.
+  const [opener, setOpener] = useState<{ open: boolean; element: Element | null }>(() => ({
+    open,
+    element: open ? activeElement() : null,
+  }));
+  if (opener.open !== open) setOpener({ open, element: open ? activeElement() : opener.element });
+  const openerRef = useRef<Element | null>(null);
+  useEffect(() => {
+    openerRef.current = opener.element;
+  }, [opener]);
   const [entered, setEntered] = useState(false);
 
   // Callers commonly pass inline arrow functions for onClose, which produces
@@ -102,15 +124,16 @@ export function Modal({
       return;
     }
 
-    previouslyFocusedRef.current = document.activeElement;
+    openStack.push(titleId);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
     const enterFrame = requestAnimationFrame(() => setEntered(true));
 
     function onKey(event: KeyboardEvent): void {
+      if (openStack[openStack.length - 1] !== titleId) return;
       if (event.key === "Escape" && closeOnEscRef.current) {
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         onCloseRef.current();
         return;
       }
@@ -145,11 +168,14 @@ export function Modal({
     window.addEventListener("keydown", onKey);
 
     const focusFrame = requestAnimationFrame(() => {
+      const dialog = dialogRef.current;
+      const explicit = initialFocusRefRef.current?.current;
+      // Focus already inside means a child claimed it (`autoFocus`).
+      if (!explicit && dialog?.contains(document.activeElement)) return;
       const target =
-        initialFocusRefRef.current?.current ??
-        (dialogRef.current
-          ? getFocusable(dialogRef.current)[0] ?? dialogRef.current
-          : null);
+        explicit ??
+        bodyRef.current?.querySelector<HTMLElement>(FIELD_SELECTOR) ??
+        (dialog ? getFocusable(dialog)[0] ?? dialog : null);
       target?.focus();
     });
 
@@ -158,10 +184,11 @@ export function Modal({
       cancelAnimationFrame(enterFrame);
       cancelAnimationFrame(focusFrame);
       document.body.style.overflow = prevOverflow;
-      const last = previouslyFocusedRef.current;
+      openStack.splice(openStack.lastIndexOf(titleId), 1);
+      const last = openerRef.current;
       if (last instanceof HTMLElement) last.focus();
     };
-  }, [open]);
+  }, [open, titleId]);
 
   if (!open) return null;
 
@@ -222,7 +249,7 @@ export function Modal({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label={closeLabel}
+                aria-label={closeLabel ?? pick("Kapat", "Close")}
                 className={cn(
                   "-m-1 grid h-8 w-8 place-items-center rounded-[8px] text-ink-3",
                   "transition-[background,color] duration-[120ms]",
@@ -236,6 +263,7 @@ export function Modal({
           </div>
         )}
         <div
+          ref={bodyRef}
           className={cn(
             "flex-1 overflow-auto px-5 py-4 text-[14px] text-ink",
             bodyClassName,

@@ -57,6 +57,12 @@ describe("WorkspaceQuickActions", () => {
     expect(cardText(/mind map/i)).toContain("12 concepts · 1 link");
   });
 
+  it("counts only graded answers when some were never graded", () => {
+    renderActions({ ...EMPTY, lastQuiz: { correct: 2, total: 5, ungraded: 2 } });
+
+    expect(cardText(/start quiz/i)).toContain("Last: 2/3 correct · 2 not graded");
+  });
+
   it("says nothing is due when cards exist but none are due", () => {
     renderActions({ ...EMPTY, flashcardCount: 5 });
 

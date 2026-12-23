@@ -84,7 +84,7 @@ export function RoadmapWizardModal({
         : locale === "en"
           ? "en"
           : "tr";
-  // The roadmap model is configured in Settings → Default models (full
+  // The roadmap model is configured in Settings → Models (full
   // catalog) rather than a cramped in-wizard picker.
   const roadmapModelId = usePrefs((s) => s.modelBindings.roadmapGen);
   const { toast } = useToast();
@@ -175,8 +175,8 @@ export function RoadmapWizardModal({
       if (!credential) {
         throw new Error(
           pick(
-            "API anahtarı bulunamadı. Ayarlar → API anahtarları üzerinden ekleyin.",
-            "No API key found. Add one under Settings → API keys.",
+            "API anahtarı bulunamadı. Ayarlar → Sağlayıcılar üzerinden ekleyin.",
+            "No API key found. Add one under Settings → Providers.",
           ),
         );
       }
@@ -190,6 +190,8 @@ export function RoadmapWizardModal({
               sourceIds: selectedSourceIds,
             })
           : undefined;
+      // Retrieval takes no signal; a cancel during it must stop before the model call.
+      controller.signal.throwIfAborted();
       const { primary, keepEnglishTerms, translateTo } = deriveGenLocale(
         langMode,
         locale,
@@ -317,6 +319,7 @@ export function RoadmapWizardModal({
       });
       onCreated(rmp.id);
     } catch (err) {
+      if (controller.signal.aborted) return;
       const msg =
         err instanceof RoadmapGenError
           ? aiErrorMessage(err, pick)
@@ -325,9 +328,18 @@ export function RoadmapWizardModal({
             : String(err);
       setError(msg);
     } finally {
-      setBusy(false);
-      abortRef.current = null;
+      // A cancelled run may settle after the next one has started.
+      if (abortRef.current === controller) {
+        setBusy(false);
+        abortRef.current = null;
+      }
     }
+  }
+
+  function cancelCreate(): void {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
   }
 
   function next(): void {
@@ -348,10 +360,9 @@ export function RoadmapWizardModal({
           <Button
             variant="ghost"
             size="sm"
-            onClick={step === 1 ? onClose : back}
-            disabled={busy}
+            onClick={busy ? cancelCreate : step === 1 ? onClose : back}
           >
-            {step === 1
+            {busy || step === 1
               ? pick("İptal", "Cancel")
               : pick("Geri", "Back")}
           </Button>
@@ -726,8 +737,8 @@ function StepThree(props: {
         </div>
         <span className="text-xs text-ink-3">
           {pick(
-            "Ayarlar → Varsayılan modeller → Roadmap üretimi'nden değiştir.",
-            "Change it under Settings → Default models → Roadmap generation.",
+            "Ayarlar → Modeller → Roadmap üretimi'nden değiştir.",
+            "Change it under Settings → Models → Roadmap generation.",
           )}
         </span>
       </div>

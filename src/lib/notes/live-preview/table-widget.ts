@@ -67,7 +67,7 @@ export function parseTable(source: string): ParsedTable | null {
 export type InlineToken = { kind: "text" | "strong" | "em" | "code" | "del" | "link"; text: string; href?: string };
 
 const INLINE_RE =
-  /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|~~([^~]+?)~~|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  /(`+)([^`]+?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|~~([^~]+?)~~|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^[\]]+)\]\(((?:[^)\s\]]|\](?!\())+)\)/g;
 
 /** Minimal inline markdown tokenizer for cells; everything else stays text. */
 export function tokenizeInline(src: string): InlineToken[] {

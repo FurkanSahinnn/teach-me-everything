@@ -52,7 +52,7 @@ export function wikilinkAutocomplete(
   });
 }
 
-const TRIGGER_RE = /\[\[([^\]\n]*)$/u;
+const TRIGGER_RE = /\[\[([^[\]\n]*)$/u;
 
 /**
  * The completion source. Exported for unit testing — feed it a synthetic

@@ -2,6 +2,7 @@
 
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Vault } from "@/lib/obsidian/types";
+import type { WorkspaceRecord } from "./types";
 import {
   countDueFlashcards,
   countFlashcards,
@@ -94,6 +95,11 @@ export function useWorkspaces(includeArchived = false) {
     [includeArchived],
     [],
   );
+}
+
+/** Like `useWorkspaces`, but `undefined` while loading instead of an empty list. */
+export function useLoadedWorkspaces(): WorkspaceRecord[] | undefined {
+  return useLiveQuery(() => listWorkspaces(), []);
 }
 
 export function useWorkspace(id: string | undefined) {
@@ -276,7 +282,8 @@ export function useLessonNotesByItem(curriculumItemId: string | undefined) {
 
 export function useLessonNote(id: string | undefined) {
   return useLiveQuery(
-    () => (id ? getLessonNote(id) : Promise.resolve(undefined)),
+    // null = deleted; undefined = still loading.
+    () => (id ? getLessonNote(id).then((r) => r ?? null) : Promise.resolve(null)),
     [id],
   );
 }
@@ -540,7 +547,12 @@ export function useCostByModel(opts?: {
   return result;
 }
 
-import { computeStreakDays, computeStreakHeatmap } from "@/lib/srs/streak";
+import {
+  computeStreakDays,
+  computeStreakHeatmap,
+  previousDay,
+  startOfDay,
+} from "@/lib/srs/streak";
 
 const STREAK_WINDOW_DAYS = 30;
 const STREAK_WINDOW_MS = STREAK_WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -560,6 +572,27 @@ export type DashboardStats = {
   streakHeatmap: number[];
   loading: boolean;
 };
+
+// A streak can be longer than the heatmap window. Earlier days are probed one at
+// a time on the index, so the cost follows the streak length, not the size of
+// the review history, and nothing before the first gap is read.
+async function countStreakDays(now: number, windowStamps: readonly number[]): Promise<number> {
+  let streak = computeStreakDays(windowStamps, now);
+  if (streak === 0) return 0;
+  let oldest = startOfDay(now);
+  for (let i = 1; i < streak; i += 1) oldest = previousDay(oldest);
+  for (;;) {
+    const day = previousDay(oldest);
+    const reviews = await db.reviewLogs
+      .where("reviewedAt")
+      .between(day, oldest, true, false)
+      .limit(1)
+      .count();
+    if (reviews === 0) return streak;
+    streak += 1;
+    oldest = day;
+  }
+}
 
 // Aggregates global counts across every Dexie table for the dashboard.
 // Each table is counted in its own live query so the panel re-renders as
@@ -609,6 +642,14 @@ export function useDashboardStats(): DashboardStats {
     return out;
   }, [now]);
 
+  const streak = useLiveQuery(
+    async () =>
+      recentReviewTimestamps === undefined
+        ? undefined
+        : countStreakDays(now, recentReviewTimestamps),
+    [now, recentReviewTimestamps],
+  );
+
   const values = [
     workspaceCount,
     sourceCount,
@@ -617,13 +658,14 @@ export function useDashboardStats(): DashboardStats {
     highlightCount,
     weeklyReviewCount,
     recentReviewTimestamps,
+    streak,
   ];
   const loading = values.some((v) => v === undefined || v === -1);
   const safe = (n: number | undefined): number =>
     n === undefined || n === -1 ? 0 : n;
 
   const timestamps = recentReviewTimestamps ?? [];
-  const streakDays = computeStreakDays(timestamps);
+  const streakDays = streak ?? 0;
   const streakHeatmap = computeStreakHeatmap(
     timestamps,
     now,

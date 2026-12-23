@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { listResearchOptions } from "@/lib/ai/model-options";
 import {
@@ -102,8 +103,8 @@ export function AddUrlModal({
     setRunning(true);
     const ctl = new AbortController();
     cancelRef.current = ctl;
+    let apiKey: string | undefined;
     try {
-      let apiKey: string | undefined;
       if (providerMatters && requiresKey) {
         const key = await resolveResearchCredential(provider);
         if (!key) {
@@ -111,8 +112,8 @@ export function AddUrlModal({
             401,
             "missing_key",
             pick(
-              `${provider} için anahtar gerekli. Settings → Anahtarlar üzerinden ekle.`,
-              `No API key stored for ${provider}. Add one in Settings → Keys.`,
+              `${provider} için anahtar gerekli. Ayarlar → Arama ve araştırma bölümünden ekle.`,
+              `No API key stored for ${provider}. Add one in Settings → Search & research.`,
             ),
           );
         }
@@ -150,7 +151,7 @@ export function AddUrlModal({
       toast({
         variant: "error",
         title: pick("Eklenemedi", "Failed to add"),
-        description: message,
+        description: redactSecrets(message, apiKey),
       });
     } finally {
       setRunning(false);
@@ -282,8 +283,8 @@ export function AddUrlModal({
                         "This provider needs a key; unlock the vault first.",
                       )
                     : pick(
-                        "Bu sağlayıcı için anahtar yok. Settings → Anahtarlar üzerinden ekle.",
-                        "No API key stored for this provider. Add one in Settings → Keys.",
+                        "Bu sağlayıcı için anahtar yok. Ayarlar → Arama ve araştırma bölümünden ekle.",
+                        "No API key stored for this provider. Add one in Settings → Search & research.",
                       )}
                 </span>
                 {isVaultLocked ? (

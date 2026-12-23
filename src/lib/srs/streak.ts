@@ -4,10 +4,17 @@
 
 const DAY_MS = 86_400_000;
 
-function startOfDay(ts: number): number {
+export function startOfDay(ts: number): number {
   const d = new Date(ts);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
+}
+
+// Calendar arithmetic, not -24h: days around a DST change are 23 or 25 hours.
+export function previousDay(dayStart: number): number {
+  const d = new Date(dayStart);
+  d.setDate(d.getDate() - 1);
+  return startOfDay(d.getTime());
 }
 
 function dayDiff(laterMs: number, earlierMs: number): number {
@@ -33,7 +40,7 @@ export function computeStreakDays(
   let cursor = startOfDay(now);
   while (dayKeys.has(cursor)) {
     streak += 1;
-    cursor -= DAY_MS;
+    cursor = previousDay(cursor);
   }
   return streak;
 }

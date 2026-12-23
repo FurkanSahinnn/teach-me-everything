@@ -7,8 +7,10 @@ import { isLocalEmbedModelId } from "@/lib/embed-local/catalog";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { useVault } from "@/stores/vault";
+import { useCurrentEmbedPreset } from "./use-current-embed-preset";
 import { getApiKey } from "@/lib/db/api-keys-repo";
 import {
   EMBED_PRESETS,
@@ -39,6 +41,7 @@ type Status =
   | { kind: "idle" }
   | { kind: "running"; done: number; total: number }
   | { kind: "done"; written: number; total: number }
+  | { kind: "cancelled" }
   | { kind: "error"; message: string };
 
 export function ReembedModal({
@@ -55,7 +58,8 @@ export function ReembedModal({
   const isUnlocked = useVault((s) => s.isUnlocked);
   const masterKey = useVault((s) => s.masterKey);
 
-  const [presetId, setPresetId] = useState<EmbedPresetId>("openai-3-small");
+  const currentPreset = useCurrentEmbedPreset();
+  const [presetId, setPresetId] = useState<EmbedPresetId>(currentPreset);
   const [installedEmbedIds, setInstalledEmbedIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     if (!open) return;
@@ -102,7 +106,7 @@ export function ReembedModal({
   const preset = EMBED_PRESETS[presetId];
   const availablePresetIds = filterInstalledEmbedOptions(
     listEmbedOptions(), installedEmbedIds,
-  ).filter((option) => !option.deprecated).map((option) => option.id as EmbedPresetId);
+  ).filter((option) => !option.deprecated || option.id === currentPreset).map((option) => option.id as EmbedPresetId);
 
   async function start(): Promise<void> {
     if (!preset.isLocal && (!isUnlocked || !masterKey)) {
@@ -160,12 +164,29 @@ export function ReembedModal({
 
     try {
       const r = await handle.promise;
+      if (r.cancelled) {
+        setStatus({ kind: "cancelled" });
+        toast({
+          variant: "info",
+          title: pick("Yeniden gömme iptal edildi", "Reembed cancelled"),
+          description: pick("Eski vektörler korunuyor.", "Existing vectors were kept."),
+        });
+        return;
+      }
       setStatus({ kind: "done", written: r.done, total: r.total });
-      toast({
-        variant: "success",
-        title: pick("Reembed tamamlandı", "Reembed complete"),
-        description: `${r.done}/${r.total}`,
-      });
+      toast(
+        r.done < r.total
+          ? {
+              variant: "warn",
+              title: pick("Yeniden gömme kısmen tamamlandı", "Reembed partly complete"),
+              description: partialMessage(r.done, r.total),
+            }
+          : {
+              variant: "success",
+              title: pick("Yeniden gömme tamamlandı", "Reembed complete"),
+              description: `${r.done}/${r.total}`,
+            },
+      );
     } catch (err) {
       setStatus({
         kind: "error",
@@ -176,10 +197,15 @@ export function ReembedModal({
     }
   }
 
+  function partialMessage(written: number, total: number): string {
+    return pick(
+      `${written}/${total} parça gömüldü. Kalanlar bu sırada değişti veya silindi; tamamlamak için yeniden çalıştır.`,
+      `${written}/${total} chunks were embedded. The rest changed or were deleted in the meantime; run it again to finish.`,
+    );
+  }
+
   function cancel(): void {
     handleRef.current?.cancel();
-    handleRef.current = null;
-    setStatus({ kind: "idle" });
   }
 
   const startDisabled =
@@ -247,7 +273,7 @@ export function ReembedModal({
             />
             <Row
               label={pick("Tahmini token", "Estimated tokens")}
-              value={plan.estTokens.toLocaleString()}
+              value={plan.estTokens.toLocaleString(pick("tr", "en"))}
             />
             <Row
               label={pick("Tahmini maliyet", "Estimated cost")}
@@ -280,13 +306,21 @@ export function ReembedModal({
         ) : null}
 
         {status.kind === "done" ? (
-          <p className="text-[13px] text-ok">
-            {pick("Tamamlandı.", "Done.")} {status.written}/{status.total}
-          </p>
+          status.written < status.total ? (
+            <p className="text-[13px] text-warn">{partialMessage(status.written, status.total)}</p>
+          ) : (
+            <p className="text-[13px] text-ok">
+              {pick("Tamamlandı.", "Done.")} {status.written}/{status.total}
+            </p>
+          )
+        ) : null}
+
+        {status.kind === "cancelled" ? (
+          <p className="text-[13px] text-ink-3">{pick("İptal edildi.", "Cancelled.")}</p>
         ) : null}
 
         {status.kind === "error" ? (
-          <p className="text-[13px] text-err">{status.message}</p>
+          <p className="text-[13px] text-err">{redactSecrets(status.message)}</p>
         ) : null}
       </div>
     </Modal>

@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import {
   WebCitationChip,
   citationDomainLabel,
-  googleFaviconUrl,
 } from "./WebCitationChip";
 import type { WebCitation } from "@/lib/ai/web-search/types";
 
@@ -45,24 +44,6 @@ describe("citationDomainLabel", () => {
   });
 });
 
-describe("googleFaviconUrl", () => {
-  it("produces a Google s2 favicon proxy for a valid http URL", () => {
-    const out = googleFaviconUrl("https://example.com/path");
-    expect(out).toBe(
-      "https://www.google.com/s2/favicons?sz=32&domain=example.com",
-    );
-  });
-
-  it("returns null for non-http schemes", () => {
-    expect(googleFaviconUrl("ftp://example.com")).toBeNull();
-    expect(googleFaviconUrl("javascript:alert(1)")).toBeNull();
-  });
-
-  it("returns null for malformed URLs", () => {
-    expect(googleFaviconUrl("not a url")).toBeNull();
-  });
-});
-
 describe("WebCitationChip", () => {
   it("renders the domain label and forwards click events", async () => {
     const onActivate = vi.fn();
@@ -98,5 +79,16 @@ describe("WebCitationChip", () => {
     const chip = screen.getByTestId("web-citation-chip");
     expect(chip).toHaveTextContent("example.com");
     expect(chip).not.toHaveTextContent(/^\d+/);
+  });
+
+  it("never requests a favicon from a third party", () => {
+    const withIcon: WebCitation = {
+      ...citation,
+      result: { ...citation.result, faviconUrl: "https://example.com/favicon.ico" },
+    };
+    const { container } = render(
+      <WebCitationChip citation={withIcon} onActivate={() => {}} />,
+    );
+    expect(container.querySelector("img")).toBeNull();
   });
 });

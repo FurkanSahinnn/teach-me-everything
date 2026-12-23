@@ -66,6 +66,12 @@ describe("podcasts repo", () => {
     expect(fetched?.title).toBe("Pilot bölüm");
   });
 
+  it("stores the error text without the key it may quote", async () => {
+    const rec = await createPodcast(defaultInput("ws"));
+    await setPodcastStatus(rec.id, "error", "Incorrect API key: sk-abcdef123456");
+    expect((await getPodcast(rec.id))?.errorMessage).toBe("Incorrect API key: •••");
+  });
+
   it("lists podcasts by workspace newest-first", async () => {
     const ws = await createWorkspace({
       name: "QFT",

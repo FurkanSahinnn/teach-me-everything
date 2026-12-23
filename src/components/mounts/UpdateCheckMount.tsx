@@ -54,7 +54,6 @@ type InstallState =
   | { kind: "error"; message: string };
 
 export function UpdateCheckMount(): React.ReactElement | null {
-  const autoCheck = usePrefs((s) => s.autoCheckUpdates);
   const autoInstall = usePrefs((s) => s.autoInstallUpdates);
   const setAutoInstall = usePrefs((s) => s.setAutoInstallUpdates);
   const { toast } = useToast();
@@ -66,6 +65,13 @@ export function UpdateCheckMount(): React.ReactElement | null {
 
   // Run exactly once per launch even under React StrictMode double-mount.
   const ran = useRef(false);
+
+  // The launch check runs once; a provider re-render while it is pending must not
+  // cancel it, so it reads these through a ref instead of depending on them.
+  const latest = useRef({ toast, pick });
+  useEffect(() => {
+    latest.current = { toast, pick };
+  }, [toast, pick]);
 
   const runInstall = useCallback(
     async (handle: UpdateHandle) => {
@@ -88,6 +94,7 @@ export function UpdateCheckMount(): React.ReactElement | null {
           }
         });
         setInstallState({ kind: "installed" });
+        const { toast, pick } = latest.current;
         toast({
           variant: "success",
           title: pick("Güncelleme tamamlandı", "Update installed"),
@@ -103,22 +110,26 @@ export function UpdateCheckMount(): React.ReactElement | null {
         setInstallState({ kind: "error", message });
       }
     },
-    [pick, toast],
+    [],
   );
 
   useEffect(() => {
     if (ran.current) return;
     ran.current = true;
-    if (!isTauriEnvWithOverride() || !autoCheck) return;
+    // Not through the hook: while a page hydrates it returns the default, not the
+    // saved choice, and this runs only once.
+    if (!isTauriEnvWithOverride() || !usePrefs.getState().autoCheckUpdates) return;
 
-    let cancelled = false;
+    // No cancel flag: `ran` blocks a second check, so dropping this result on a
+    // cleanup (including StrictMode's) would lose it for the whole session.
     void (async () => {
       try {
         const plugin = await getUpdaterPlugin();
         const handle = await plugin.check();
-        if (cancelled || !handle) return;
+        if (!handle) return;
         setUpdateHandle(handle);
         setModalOpen(true);
+        const { toast, pick } = latest.current;
         toast({
           variant: "info",
           title: pick("Güncelleme mevcut", "Update available"),
@@ -134,10 +145,7 @@ export function UpdateCheckMount(): React.ReactElement | null {
         // A failed background check must never interrupt the user.
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [autoCheck, toast, pick, runInstall]);
+  }, [runInstall]);
 
   if (!modalOpen || !updateHandle) return null;
 

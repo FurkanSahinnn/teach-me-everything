@@ -24,6 +24,7 @@
 // engine.
 
 import {
+  createReadStream,
   existsSync,
   mkdirSync,
   chmodSync,
@@ -35,6 +36,8 @@ import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { pipeline } from "node:stream/promises";
 
 // Pinned Piper release. When upstream cuts a new release, bump this and
 // verify the asset filenames in `TARGETS` still match. The version is the
@@ -48,31 +51,38 @@ const BINARIES_DIR = join(ROOT_DIR, "src-tauri", "binaries");
 
 // `process.platform-process.arch`  →  release asset metadata.
 //   archive = filename on the GitHub release
+//   sha256  = digest of that archive; upstream publishes none, so these were
+//             computed from the 2023-11-14 assets. Update them with the version.
 //   triple  = Rust target triple (used as the folder suffix)
 //   exe     = name of the executable inside the extracted `piper/` folder
 const TARGETS = {
   "win32-x64": {
     archive: "piper_windows_amd64.zip",
+    sha256: "f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea",
     triple: "x86_64-pc-windows-msvc",
     exe: "piper.exe",
   },
   "darwin-arm64": {
     archive: "piper_macos_aarch64.tar.gz",
+    sha256: "6b1eb03b3735946cb35216e063e7eebcc33a6bbf5dd96ec0217959bf1cdcb0cc",
     triple: "aarch64-apple-darwin",
     exe: "piper",
   },
   "darwin-x64": {
     archive: "piper_macos_x64.tar.gz",
+    sha256: "ced85c0a3df13945b1e623b878a48fdc2854d5c485b4b67f62857cf551deaf8b",
     triple: "x86_64-apple-darwin",
     exe: "piper",
   },
   "linux-x64": {
     archive: "piper_linux_x86_64.tar.gz",
+    sha256: "a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992",
     triple: "x86_64-unknown-linux-gnu",
     exe: "piper",
   },
   "linux-arm64": {
     archive: "piper_linux_aarch64.tar.gz",
+    sha256: "fea0fd2d87c54dbc7078d0f878289f404bd4d6eea6e7444a77835d1537ab88eb",
     triple: "aarch64-unknown-linux-gnu",
     exe: "piper",
   },
@@ -122,6 +132,15 @@ async function downloadFile(url, destPath) {
   } finally {
     out.end();
     await new Promise((resolve) => out.on("close", resolve));
+  }
+}
+
+async function verifyArchive(archivePath, expected) {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(archivePath), hash);
+  const actual = hash.digest("hex");
+  if (actual !== expected) {
+    throw new Error(`checksum mismatch for ${basename(archivePath)}: expected ${expected}, got ${actual}`);
   }
 }
 
@@ -178,6 +197,7 @@ async function main() {
     const archiveUrl = `${RELEASE_BASE}/${target.archive}`;
 
     await downloadFile(archiveUrl, archivePath);
+    await verifyArchive(archivePath, target.sha256);
     extractArchive(archivePath, stagingDir);
 
     // Every official Piper archive extracts a top-level `piper/` folder

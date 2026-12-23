@@ -25,14 +25,22 @@ import {
   type ReactNode,
 } from "react";
 import { ChatBubble as ChatBubbleStandalone } from "@/components/notebook/ChatBubble";
+import { DeleteThreadDialog, ThreadItem } from "@/components/notebook/ChatThreadSidebar";
+import { addCitationAsSource } from "@/components/notebook/citation-to-source";
 import { ContextBar } from "@/components/notebook/ContextBar";
+import { WebCitationPeekModal } from "@/components/notebook/WebCitationPeekModal";
 import { VaultConsentBanner, VaultScopePicker } from "@/components/obsidian/VaultChatScope";
 import { useOpenPassage } from "@/components/obsidian/useOpenPassage";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
+import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { ContextScope } from "@/lib/ai/context/types";
 import type { WorkspaceChatVault } from "@/lib/ai/obsidian";
+import { visibleMessages } from "@/lib/ai/runners/retry-turn";
+import { lastTurnStart } from "@/lib/ai/runners/turns";
+import { useStableCallback } from "@/lib/ai/runners/use-stable-callback";
+import type { WebCitation } from "@/lib/ai/web-search/types";
 import type {
   ChatMessageRecord,
   ChatThreadRecord,
@@ -40,6 +48,8 @@ import type {
   SourceRecord,
 } from "@/lib/db/types";
 import { cn } from "@/lib/utils/cn";
+import { usePrefs } from "@/stores/prefs";
+import { findChatOption } from "@/lib/ai/model-options";
 import { deriveContextFill, type ContextFill } from "@/lib/ai/context-window";
 
 // Structural mirror of the reader page's local `ChatStatus`. The workspace
@@ -49,7 +59,7 @@ import { deriveContextFill, type ContextFill } from "@/lib/ai/context-window";
 export type WorkspaceChatStatus =
   | { kind: "idle" }
   | { kind: "preparing" }
-  | { kind: "streaming"; messageId: string }
+  | { kind: "streaming"; messageId: string; replacing?: readonly string[] }
   | { kind: "error"; code: string; message: string };
 
 export type WorkspaceChatPanelProps = {
@@ -67,7 +77,8 @@ export type WorkspaceChatPanelProps = {
   setContextScopes: (next: ContextScope[]) => void;
   webSearchEnabled: boolean;
   setWebSearchEnabled: (next: boolean) => void;
-  sendMessage: (text: string) => void;
+  /** `onAccepted` runs once the question is stored, so the draft can be cleared. */
+  sendMessage: (text: string, onAccepted?: () => void) => void;
   cancelStream: () => void;
   retry: (messageId: string) => void;
   fork: (messageId: string) => void;
@@ -94,7 +105,7 @@ export function WorkspaceChatPanel({
   activeThreadId,
   selectThread,
   newThread,
-  messages,
+  messages: storedMessages,
   chunks,
   chatStatus,
   contextScopes,
@@ -114,6 +125,10 @@ export function WorkspaceChatPanel({
   const t = useTranslations("workspace_chat");
   const pick = useLocalePick();
   const router = useRouter();
+  const { toast } = useToast();
+  const chatBinding = usePrefs((s) => s.modelBindings.chat);
+  const webSupported = useMemo(() => findChatOption(chatBinding)?.supportsWebSearch ?? false, [chatBinding]);
+  const [peekCitation, setPeekCitation] = useState<WebCitation | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsId = useId();
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
@@ -132,12 +147,21 @@ export function WorkspaceChatPanel({
     [sources],
   );
 
+  const messages = useMemo(() => visibleMessages(storedMessages, chatStatus), [storedMessages, chatStatus]);
   const isStreaming = chatStatus.kind === "streaming";
   const isPreparing = chatStatus.kind === "preparing";
   const isBusy = isStreaming || isPreparing;
   const activeTitle =
     threads.find((thread) => thread.id === activeThreadId)?.title ||
     t("thread_default_title");
+
+  const sourceTitles = useMemo(
+    () =>
+      new Map(
+        (sources ?? []).map((s) => [s.id, s.titleEn ? [s.title, s.titleEn] : [s.title]]),
+      ),
+    [sources],
+  );
 
   // Same derivation as the reader panel: the last assistant message already
   // carries the model and all three token buckets, so no extra state is needed.
@@ -147,10 +171,16 @@ export function WorkspaceChatPanel({
   // navigate rather than scroll in-place because there is no adjacent reader.
   const handleJumpCitation = useCallback(
     (chunk: ChunkRecord) => {
-      router.push(`/w/${workspaceId}/read/${chunk.sourceId}`);
+      router.push(`/w/${workspaceId}/read/${chunk.sourceId}?chunk=${chunk.id}`);
     },
     [router, workspaceId],
   );
+
+  // Bubbles are memoized without comparing callbacks, so these stay stable and
+  // always reach the current ones.
+  const stableRetry = useStableCallback(retry);
+  const stableFork = useStableCallback(fork);
+  const turnStart = lastTurnStart(messages);
 
   const handleJumpVaultExcerpt = useOpenPassage(workspaceId);
 
@@ -169,10 +199,10 @@ export function WorkspaceChatPanel({
 
   const vaultBlocked = vault?.consentNeeded === true;
   const handleSend = useCallback(
-    (text: string) => {
+    (text: string, onAccepted: () => void) => {
       const trimmed = text.trim();
       if (!trimmed || isBusy || vaultBlocked) return;
-      sendMessage(trimmed);
+      sendMessage(trimmed, onAccepted);
     },
     [isBusy, sendMessage, vaultBlocked],
   );
@@ -242,6 +272,7 @@ export function WorkspaceChatPanel({
             onToggleScope={handleToggleScope}
             webEnabled={webSearchEnabled}
             onToggleWeb={setWebSearchEnabled}
+            webSupported={webSupported}
             sources={pickableSources}
             selectedSourceIds={selectedSourceIds ?? NO_SOURCE_IDS}
             disabled={isBusy}
@@ -276,6 +307,16 @@ export function WorkspaceChatPanel({
             disabled={isBusy}
           />
         </aside>
+        <WebCitationPeekModal
+          open={peekCitation !== null}
+          citation={peekCitation}
+          onClose={() => setPeekCitation(null)}
+          onMakeSource={async (citation) => {
+            const source = await addCitationAsSource(workspaceId, citation);
+            toast({ variant: "success", title: pick("Kaynak eklendi", "Source added"), description: source.title });
+            return source.id;
+          }}
+        />
 
         <Transcript
           key={activeThreadId ?? "new"}
@@ -303,7 +344,7 @@ export function WorkspaceChatPanel({
               ) : null}
             </div>
           ) : (
-            messages.map((message) => (
+            messages.map((message, index) => (
               <ChatBubbleStandalone
                 key={message.id}
                 message={message}
@@ -311,8 +352,10 @@ export function WorkspaceChatPanel({
                 isStreaming={chatStatus.kind === "streaming" && message.id === chatStatus.messageId}
                 onJumpCitation={handleJumpCitation}
                 onJumpVaultExcerpt={handleJumpVaultExcerpt}
-                onRetry={retry}
-                onFork={fork}
+                onWebCitationClick={setPeekCitation}
+                sourceTitles={sourceTitles}
+                {...(index > turnStart ? { onRetry: stableRetry } : {})}
+                onFork={stableFork}
                 wide
               />
             ))
@@ -425,6 +468,7 @@ function ThreadHistory({
   disabled: boolean;
 }) {
   const t = useTranslations("workspace_chat");
+  const [pendingDelete, setPendingDelete] = useState<ChatThreadRecord | null>(null);
   return (
     <nav aria-label={t("history")} className="mt-6 border-t border-rule pt-5">
       <h2 className="mb-2.5 flex items-center gap-2 px-2 text-sm font-semibold text-ink">
@@ -434,33 +478,20 @@ function ThreadHistory({
       {threads.length === 0 ? (
         <p className="px-2 text-[13px] text-ink-3">{t("history_empty")}</p>
       ) : (
-        <ul className="space-y-1">
-          {threads.map((thread) => {
-            const isActive = thread.id === activeThreadId;
-            const title = thread.title || t("thread_default_title");
-            return (
-              <li key={thread.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelect(thread.id)}
-                  disabled={disabled}
-                  aria-current={isActive || undefined}
-                  title={title}
-                  className={cn(
-                    "flex min-h-9 w-full items-center gap-2 rounded-[9px] border px-2.5 py-1.5 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-60",
-                    isActive
-                      ? "border-accent-soft bg-accent-wash font-semibold text-accent-ink"
-                      : "border-transparent text-ink-3 hover:bg-paper-3 hover:text-ink",
-                  )}
-                >
-                  <MessageSquare className="size-3.5 shrink-0" aria-hidden />
-                  <span className="truncate">{title}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div>
+          {threads.map((thread) => (
+            <ThreadItem
+              key={thread.id}
+              thread={thread.title ? thread : { ...thread, title: t("thread_default_title") }}
+              active={thread.id === activeThreadId}
+              onSelect={() => onSelect(thread.id)}
+              onRequestDelete={() => setPendingDelete(thread)}
+              disabled={disabled}
+            />
+          ))}
+        </div>
       )}
+      <DeleteThreadDialog thread={pendingDelete} onClose={() => setPendingDelete(null)} />
     </nav>
   );
 }
@@ -477,7 +508,7 @@ function Composer({
   contextFill,
   notice,
 }: {
-  onSend: (text: string) => void;
+  onSend: (text: string, onAccepted: () => void) => void;
   onCancel: () => void;
   isBusy: boolean;
   /** Sending waits for an approval shown in `notice`; typing stays possible. */
@@ -494,8 +525,9 @@ function Composer({
   function submit(): void {
     const trimmed = draft.trim();
     if (trimmed.length === 0 || isBusy || blocked) return;
-    onSend(trimmed);
-    setDraft("");
+    const typed = draft;
+    // A rejected send (busy, no model, no key) leaves the draft in place.
+    onSend(trimmed, () => setDraft((current) => (current === typed ? "" : current)));
   }
 
   return (

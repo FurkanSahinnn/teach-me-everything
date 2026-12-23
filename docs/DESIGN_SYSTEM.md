@@ -5,7 +5,7 @@ The token system and UI primitives of Teach Me Everything. The single source of 
 ## Rules
 
 - **Tokens first.** A new color, font, radius, shadow or spacing value is added as a token in `globals.css` (`@theme`, and every theme block if it varies by theme) and documented here before any component uses it. No raw hex values or ad hoc font stacks in components.
-- **No `dark:` prefix.** Themes switch through CSS variables under `data-theme`, so a token-based class (`bg-paper`, `text-ink`) is already correct in every theme. Tailwind's `dark:` variant follows `prefers-color-scheme`, not `data-theme`, and does not match the app's themes. (A few legacy usages remain in `src/components/notes/EmbedAsSourceButton.tsx`, and `src/components/notes/NoteTreeContextMenu.tsx`; do not copy them.)
+- **No `dark:` prefix.** Themes switch through CSS variables under `data-theme`, so a token-based class (`bg-paper`, `text-ink`) is already correct in every theme. Tailwind's `dark:` variant follows `prefers-color-scheme`, not `data-theme`, and does not match the app's themes. `src/app/design-tokens.test.ts` fails on a `dark:` prefix, an unknown token class or an undeclared CSS variable.
 - **Primitives before one-offs.** Use `src/components/ui/*` and the icon barrel before writing new markup.
 - Every UI string goes through i18n (TR + EN), see `messages/{tr,en}.json`.
 
@@ -91,9 +91,9 @@ Compose pages from `SettingsPage`, `SettingsSection`, `SettingsGroup` and `Setti
 | `Input` | `variant`: `default` or `mono`; `invalid`. |
 | `Modal` | `open`, `onClose`, `title`, `description`, `footer`, `size`: `sm`, `md`, `lg`, `xl`, `full`; `closeOnBackdrop`, `closeOnEsc`, `initialFocusRef`. |
 | `ConfirmDeleteModal` | Destructive confirm built on `Modal` and `Button variant="danger"`. |
+| `ConfirmModal` | Replacement for `window.confirm` (asynchronous in the desktop shell): `open`, `onClose`, `onConfirm`, `title`, `description`, `confirmLabel`, `cancelLabel`. |
 | `SegmentedControl<T>` | Generic option list; `size`: `sm`, `md`; `tone`: `default`, `inverted`. |
 | `Switch` | `size`: `sm`, `md`. |
-| `Tooltip` | `content`, `side`: `top`, `bottom`, `left`, `right`; `delay`, `hideOnMobile`. |
 | `Toast` | `ToastProvider` (mounted in `layout.tsx`) and `useToast()`; `variant`: `info`, `success`, `warn`, `error`; errors and warnings use `role="alert"`. |
 | `EmptyState` | `icon`, `title`, `description`, optional `action` (`label` plus `onClick` or `href`). |
 | `Skeleton` | `variant`: `text`, `rect`, `circle`; `lines` for multi-line text. |

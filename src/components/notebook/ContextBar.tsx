@@ -28,6 +28,8 @@ type ContextBarProps = {
   onToggleScope: (scope: ContextScope) => void;
   webEnabled: boolean;
   onToggleWeb: (next: boolean) => void;
+  /** Whether the bound chat provider can search the web. */
+  webSupported?: boolean;
   /** Ready sources for the source-scope picker. The picker only renders when
    *  there are ≥2 (no point narrowing among 0 or 1). */
   sources?: PickableSource[];
@@ -118,6 +120,7 @@ export function ContextBar({
   onToggleScope,
   webEnabled,
   onToggleWeb,
+  webSupported = true,
   sources,
   selectedSourceIds,
   onChangeSelectedSources,
@@ -125,6 +128,7 @@ export function ContextBar({
   disabled = false,
 }: ContextBarProps) {
   const t = useTranslations("workspace_chat");
+  const tWeb = useTranslations("web_search");
   const headingId = useId();
   const active = new Set(scopes);
   const items = vaultPicker === undefined ? SCOPES.filter((s) => s.scope !== "vault") : SCOPES;
@@ -137,8 +141,9 @@ export function ContextBar({
       </h2>
       <ul className="space-y-1 rounded-xl border border-rule bg-paper p-1.5">
         {items.map(({ scope, icon: Icon, labelKey, hintKey }) => {
-          const isOn = scope === "web" ? webEnabled : active.has(scope);
-          const hint = t(hintKey);
+          const unsupported = scope === "web" && !webSupported;
+          const isOn = scope === "web" ? webEnabled && webSupported : active.has(scope);
+          const hint = unsupported ? tWeb("toggle_unsupported") : t(hintKey);
           const hintId = `${headingId}-${scope}`;
           return (
             <li key={scope}>
@@ -149,7 +154,7 @@ export function ContextBar({
                 aria-describedby={hintId}
                 data-scope={scope}
                 data-testid={scope === "web" ? "workspace-web-toggle" : undefined}
-                disabled={disabled}
+                disabled={disabled || unsupported}
                 onClick={() => scope === "web" ? onToggleWeb(!webEnabled) : onToggleScope(scope)}
                 title={hint}
                 className={cn(

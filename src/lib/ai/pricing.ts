@@ -133,12 +133,13 @@ export const PRICING: Record<string, ModelPricing> = {
   "grok-2-vision-1212": { input: 2.0, output: 10.0, cacheRead: 0, cacheCreation: 0 },
 
   // Mistral
-  "mistral-large-latest": { input: 2.0, output: 6.0, cacheRead: 0, cacheCreation: 0 },
+  "mistral-large-latest": { input: 0.7, output: 2.1, cacheRead: 0.07, cacheCreation: 0 },
   "mistral-medium-latest": { input: 2.7, output: 8.1, cacheRead: 0, cacheCreation: 0 },
-  "mistral-small-latest": { input: 0.2, output: 0.6, cacheRead: 0, cacheCreation: 0 },
+  "mistral-small-latest": { input: 0.15, output: 0.6, cacheRead: 0, cacheCreation: 0 },
   "codestral-latest": { input: 0.2, output: 0.6, cacheRead: 0, cacheCreation: 0 },
-  "ministral-3b": { input: 0.04, output: 0.04, cacheRead: 0, cacheCreation: 0 },
-  "ministral-3b-latest": { input: 0.04, output: 0.04, cacheRead: 0, cacheCreation: 0 },
+  "ministral-3b": { input: 0.1, output: 0.1, cacheRead: 0, cacheCreation: 0 },
+  "ministral-3b-latest": { input: 0.1, output: 0.1, cacheRead: 0, cacheCreation: 0 },
+  "ministral-8b-latest": { input: 0.15, output: 0.15, cacheRead: 0, cacheCreation: 0 },
   "open-mistral-nemo": { input: 0.0, output: 0.0, cacheRead: 0, cacheCreation: 0 },
   "pixtral-large-latest": { input: 2.0, output: 6.0, cacheRead: 0, cacheCreation: 0 },
 
@@ -201,12 +202,18 @@ export interface UsageBreakdown {
 const PER_MILLION = 1_000_000;
 const warned = new Set<string>();
 
+// Providers report dated snapshots (`-20260101`, `-2026-01-01`) that bill like
+// the undated id.
+export function findModelPricing(model: string): ModelPricing | undefined {
+  return PRICING[model] ?? PRICING[model.replace(/-(\d{8}|\d{4}-\d{2}-\d{2})$/, "")];
+}
+
 // Returns USD cost for one request. Unknown models return 0 (with a one-shot
 // console warning) so an undeployed model never inflates the user's number;
 // the alternative — throwing — would break the chip the moment a user enabled
 // a fresh model alias.
 export function computeCostUsd(model: string, usage: UsageBreakdown): number {
-  const price = PRICING[model];
+  const price = findModelPricing(model);
   if (!price) {
     if (!warned.has(model)) {
       warned.add(model);

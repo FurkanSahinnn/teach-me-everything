@@ -5,6 +5,7 @@ import {
   type ChatProxyBody,
 } from "@/lib/ai/upstream/chat-request";
 import { isLocalUrl } from "./local-bypass";
+import { INCOMPLETE_STREAM_MESSAGE, parseSSE } from "./sse";
 import {
   buildJsonToolPrompt,
   renderBlocksAsJsonProtocolText,
@@ -29,8 +30,6 @@ import type { AnthropicToolChoice } from "../tools";
 
 const SSE_MIME = "text/event-stream";
 
-type SSEFrame = { event: string; data: string };
-
 type OpenAIToolCallDelta = {
   index?: number;
   id?: string;
@@ -42,6 +41,7 @@ type OpenAIChoiceDelta = {
   role?: string;
   content?: string | null;
   tool_calls?: OpenAIToolCallDelta[];
+  annotations?: unknown[];
 };
 
 type OpenAIStreamPayload = {
@@ -96,7 +96,10 @@ export class OpenAICompatChatProvider implements ChatProvider {
       //     the wire shape matches the (web-mode) /api/ai/chat proxy exactly.
       //  3. Web proxy — existing dev/web fallback hits /api/ai/chat which
       //     handles family routing + auth header swap server-side.
-      const isLocal = isLocalUrl(preset.baseUrl);
+      // Custom endpoints are always dialled directly: neither the proxy nor the
+      // upstream builder knows their URL.
+      const isCustom = providerId.startsWith("custom:");
+      const isLocal = isCustom || isLocalUrl(preset.baseUrl);
       const isTauri = !isLocal && isTauriEnvWithOverride();
 
       let url: string;
@@ -130,7 +133,7 @@ export class OpenAICompatChatProvider implements ChatProvider {
         } else {
           url = "/api/ai/chat";
           if (req.apiKey) headers.authorization = `Bearer ${req.apiKey}`;
-          // The Edge proxy keys upstream routing on `provider`; the local
+          // The dev proxy keys upstream routing on `provider`; the local
           // server only understands vanilla OpenAI shape and would 4xx on
           // unknown fields.
           body = JSON.stringify({ provider: providerId, ...requestBody });
@@ -145,7 +148,8 @@ export class OpenAICompatChatProvider implements ChatProvider {
 
       let response: Response;
       try {
-        response = isTauri
+        // Local runtimes included: the desktop CSP cannot list LAN addresses.
+        response = isTauriEnvWithOverride()
           ? await tauriFetch(url, { method: "POST", signal, headers, body })
           : await fetch(url, { method: "POST", signal, headers, body });
       } catch (err) {
@@ -194,7 +198,7 @@ export class OpenAICompatChatProvider implements ChatProvider {
       const baseStream = consumeOpenAICompatStream(
         response.body,
         signal,
-        { fallbackModel: req.model },
+        { fallbackModel: req.model, passThroughCitations: providerId === "openrouter" },
       );
 
       if (strategy !== "json") {
@@ -217,7 +221,7 @@ export class OpenAICompatChatProvider implements ChatProvider {
 export async function* consumeOpenAICompatStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
-  opts: { fallbackModel?: string } = {},
+  opts: { fallbackModel?: string; passThroughCitations?: boolean } = {},
 ): AsyncGenerator<StreamEvent> {
   const usage: Usage = {};
   let model = opts.fallbackModel ?? "";
@@ -229,6 +233,8 @@ export async function* consumeOpenAICompatStream(
   // cost is computed input-only.
   let lastStopReason: string | null = null;
   let emittedFinishDelta = false;
+  let sawDone = false;
+  let failed = false;
   // Tracks active tool_call slots by index — OpenAI streams arguments as incremental string fragments per index.
   const toolSlots = new Map<number, { id: string; name: string; opened: boolean }>();
 
@@ -240,12 +246,8 @@ export async function* consumeOpenAICompatStream(
       }
       const data = frame.data;
       if (data === "[DONE]") {
-        for (const idx of toolSlots.keys()) {
-          yield { kind: "tool_stop", index: idx };
-        }
-        toolSlots.clear();
-        yield { kind: "stop" };
-        return;
+        sawDone = true;
+        break;
       }
 
       let payload: OpenAIStreamPayload;
@@ -261,6 +263,7 @@ export async function* consumeOpenAICompatStream(
           status: 500,
           message: payload.error.message ?? "Stream error",
         };
+        failed = true;
         continue;
       }
 
@@ -272,6 +275,10 @@ export async function* consumeOpenAICompatStream(
 
       const choice = payload.choices?.[0];
       const delta = choice?.delta;
+      // The web-search adapter reads citations from the untouched payload.
+      if (opts.passThroughCitations && delta?.annotations) {
+        yield { kind: "raw", payload };
+      }
       if (delta?.content && typeof delta.content === "string") {
         yield { kind: "text", delta: delta.content };
       }
@@ -325,6 +332,10 @@ export async function* consumeOpenAICompatStream(
         };
       }
     }
+    if (signal.aborted) {
+      yield { kind: "abort" };
+      return;
+    }
     // Trailing usage frame: the loop above updated `usage` from the final
     // `choices:[]` chunk but emitted no delta for it. Re-emit one delta with
     // the complete usage so consumers (which replace, not sum, usage) get the
@@ -332,6 +343,15 @@ export async function* consumeOpenAICompatStream(
     if (emittedFinishDelta) {
       yield { kind: "delta", stopReason: lastStopReason, usage: { ...usage } };
     }
+    // A finish_reason is enough: some compatible servers omit [DONE].
+    if (!sawDone && !emittedFinishDelta && !failed) {
+      yield { kind: "error", status: 0, message: INCOMPLETE_STREAM_MESSAGE };
+      return;
+    }
+    for (const idx of toolSlots.keys()) {
+      yield { kind: "tool_stop", index: idx };
+    }
+    yield { kind: "stop" };
   } catch (err) {
     if (signal.aborted) {
       yield { kind: "abort" };
@@ -384,8 +404,20 @@ function buildRequestBody(
     stream_options: { include_usage: true },
   };
 
-  if (!useJson && req.tools && req.tools.length > 0) {
-    body["tools"] = toProviderTools(providerId, req.tools);
+  let tools = req.tools ?? [];
+  if (providerId === "openrouter") {
+    // OpenRouter enables web search with a plugin, not a tool; the chat layer
+    // hands the adapter's plugin block over inside `tools`.
+    const isPlugin = (t: object): boolean => "id" in t && t.id === "web";
+    const plugins = tools.filter(isPlugin);
+    if (plugins.length > 0) {
+      body["plugins"] = plugins;
+      tools = tools.filter((t) => !isPlugin(t));
+    }
+  }
+
+  if (!useJson && tools.length > 0) {
+    body["tools"] = toProviderTools(providerId, tools);
   }
 
   if (!useJson && req.tool_choice) {
@@ -492,32 +524,6 @@ function normalizeStopReason(reason: string | null | undefined): string | null {
       return "content_filter";
     default:
       return reason;
-  }
-}
-
-async function* parseSSE(
-  body: ReadableStream<Uint8Array>,
-): AsyncGenerator<SSEFrame> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf("\n\n")) !== -1) {
-      const raw = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      yield { event, data: dataLines.join("\n") };
-    }
   }
 }
 

@@ -16,11 +16,11 @@ Gerçek kaynak: `src/lib/ai/providers/presets.ts` (`PROVIDER_PRESETS`), `src/lib
 | `openrouter` | `openai-compat` | openrouter.ai/keys |
 | `groq`, `deepseek`, `glm`, `xai`, `mistral`, `together`, `cerebras`, `perplexity` | `openai-compat` | sağlayıcının kendi konsolu (preset'teki `docsUrl` alanı) |
 
-Anahtar gerektirmeyen preset'ler (`claude-cli`, `codex-cli`, `ollama`, `lm-studio`, `llama-cpp`) [PROVIDERS_LOCAL.md](./PROVIDERS_LOCAL.md) içindedir. Anthropic için ayrıca `claude-code-oauth` anahtar kaydı vardır (`claude setup-token` çıktısı); `src/lib/ai/anthropic-credential.ts` (`resolveAnthropicCredential`) OAuth ile API anahtarı arasındaki tercihi uygular. Her preset'in modelleri `availableModels`, varsayılanı `defaultModels` alanındadır.
+Anahtar gerektirmeyen preset'ler (`claude-cli`, `codex-cli`, `opencode-cli`, `ollama`, `lm-studio`, `llama-cpp`) [PROVIDERS_LOCAL.md](./PROVIDERS_LOCAL.md) içindedir. Anthropic için ayrıca `claude-code-oauth` anahtar kaydı vardır (`claude setup-token` çıktısı); `src/lib/ai/anthropic-credential.ts` (`resolveAnthropicCredential`) OAuth ile API anahtarı arasındaki tercihi uygular. Her preset'in modelleri `availableModels`, varsayılanı `defaultModels` alanındadır.
 
 ### Embedding
 
-`EMBED_PRESETS` aileleri: `openai-compat` (OpenAI, OpenRouter, Mistral, Ollama), `voyage`, `gemini`, `cohere`, `jina`, `huggingface`. Preset id örnekleri: `openai-3-small`, `voyage-3`, `gemini-embed-2`, `cohere-multilingual`, `jina-v3`, `mistral-embed`, `hf-bge-m3`, `ollama-nomic`. `deprecated: true` olan preset seçiciden gizlenir ama mevcut çalışma alanları bozulmasın diye çözümlenmeye devam eder. Embedding modelini değiştirmek mevcut chunk'ları yeniden gömmeyi gerektirir (Settings → Embedding → Reembed).
+`EMBED_PRESETS` aileleri: `openai-compat` (OpenAI, OpenRouter, Mistral, Ollama), `voyage`, `gemini`, `cohere`, `jina`, `huggingface`, `local-onnx` (cihazda çalışan, isteğe bağlı kurulan ONNX modelleri; `src/lib/embed-local`, Settings → Embedding). Preset id örnekleri: `openai-3-small`, `voyage-3`, `gemini-embed-2`, `cohere-multilingual`, `jina-v3`, `mistral-embed`, `hf-bge-m3`, `ollama-nomic`. `deprecated: true` olan preset seçiciden gizlenir ama mevcut çalışma alanları bozulmasın diye çözümlenmeye devam eder. Embedding modelini değiştirmek mevcut chunk'ları yeniden gömmeyi gerektirir (Settings → Embedding → Reembed).
 
 ### Araştırma ve arama
 
@@ -47,18 +47,18 @@ HTTP sağlayıcıları ortama göre dallanır (`isTauriEnvWithOverride()`, `src/
 
 | Ortam | Yol |
 |---|---|
-| Web dev | Tarayıcı bulut API'lerine CORS yüzünden doğrudan gidemez; istek `src/app/api/ai/*` proxy'lerinden geçer (`chat`, `chat-oauth`, `chat-responses`, `embed`, `test`, `research`). Proxy anahtarı `Authorization: Bearer` ile alır ve upstream'in beklediği başlığa çevirir. |
+| Web dev | Tarayıcı bulut API'lerine CORS yüzünden doğrudan gidemez; istek `src/app/api/ai/*` proxy'lerinden geçer (`chat`, `chat-oauth`, `chat-responses`, `embed`, `test`, `research`). Proxy anahtarı `Authorization: Bearer` ile alır ve upstream'in beklediği başlığa çevirir. Geliştirme sunucusu yalnız `localhost`'a bağlanır ve proxy'ler başka origin'den gelen istekleri reddeder (`api/ai/_lib/guard.ts`). |
 | Tauri | Statik export'ta sunucu yoktur; istek `@tauri-apps/plugin-http` ile doğrudan upstream'e gider (`src/lib/tauri/fetch.ts`: `tauriFetch`, `smartFetch`). URL, başlık ve gövde web proxy'siyle aynı ortak oluşturucudan çıkar (`buildChatUpstream`). |
 | Yerel adres | Her iki ortamda proxy atlanır; bkz. [PROVIDERS_LOCAL.md](./PROVIDERS_LOCAL.md). |
 
-`custom:*` sağlayıcı id'leri (kullanıcı tanımlı uç noktalar) embed proxy'sinde `custom_endpoint_forbidden` ile reddedilir.
+`custom:*` sağlayıcı id'leri (kullanıcı tanımlı uç noktalar) sohbette proxy'ye uğramadan doğrudan çağrılır; embed proxy'si onları `custom_endpoint_forbidden` ile reddeder.
 
 ## 4. Yeni bulut sağlayıcı eklemek
 
 1. `presets.ts` (gerekirse `embed-presets.ts` / research preset'i) içine kaydı ekle, id'yi `CloudProviderId` tipine yaz, anahtar kaydı için `ApiKeyProvider` listesini güncelle.
 2. Fiyatları `src/lib/ai/pricing.ts` içine gir (§ 5); model listesi için `model-fetch/` altına adapter ekle (§ 6).
 3. **CSP:** `next.config.ts` `connect-src` değerini `deriveConnectOrigins()` (`src/lib/ai/csp-origins.ts`) üretir; preset'lerin `baseUrl` alanlarını tarar, yerel adresleri dışarıda bırakır. Elle ek yapmak gerekmez.
-4. **Tauri HTTP izin listesi:** `src-tauri/capabilities/default.json` içindeki `http:default` `allow` listesi **otomatik türetilmez**. Yeni host'u elle `{ "url": "https://api.ornek.com/*" }` olarak ekle; aksi halde masaüstünde istek, web'de çalışsa bile izin hatasıyla düşer.
+4. **Tauri:** ek kayıt gerekmez. `src-tauri/capabilities/default.json` içindeki `http:default` her `http(s)` host'una izin verir (yalnız link-local ve bulut metadata adresleri yasak). Webview'in kendi `fetch`'i `tauri.conf.json` CSP'siyle sınırlı olduğundan istek `tauriFetch` üzerinden gitmelidir.
 5. `presets.test.ts` testini güncelle.
 
 ## 5. Fiyatlandırma
@@ -79,7 +79,7 @@ Seçici statik `availableModels` ile açılır, sonra sağlayıcının kataloğu
 
 ## 7. Özel uç nokta
 
-Listede olmayan OpenAI-uyumlu (veya resmi Gemini) bir uç nokta Settings'teki özel sağlayıcılar bölümünden eklenir (`CustomEndpointSection`, `CustomEndpointModal`; tip `CustomEndpoint`, `src/stores/prefs.ts`). `src/lib/ai/providers/registry.ts` (`synthesizeCustomPreset`) bundan `custom:<id>` preset'i üretir: araç kullanımı `json` varsayılır, vision kapalıdır. Uç nokta yerel değilse bulut upstream'idir; Tauri'de host'un § 4 madde 4'teki izin listesinde olması gerekir.
+Listede olmayan OpenAI-uyumlu (veya Gemini) bir uç nokta Settings → Sağlayıcılar'daki "Sağlayıcı ekle" ile eklenir (`CustomEndpointModal`; tip `CustomEndpoint`, `src/stores/prefs.ts`). `src/lib/ai/providers/custom-preset.ts` (`customPreset`) bundan `custom:<id>` preset'i üretir: araç kullanımı `json` varsayılır, vision kapalıdır. Model listesi uç noktanın kendisinden çekilir. Sohbet isteği web'de de masaüstünde de doğrudan uç noktaya gider; web'de sunucunun CORS'a izin vermesi gerekir.
 
 ## 8. Sık hatalar
 
@@ -87,8 +87,8 @@ Listede olmayan OpenAI-uyumlu (veya resmi Gemini) bir uç nokta Settings'teki ö
 |---|---|---|
 | `401` / `missing_key` | Anahtar boş, yanlış veya iptal | Settings'te anahtarı yenile, bağlantıyı test et |
 | `429` | Hız sınırı (özellikle ücretsiz katman) | Bekle, daha küçük model dene |
-| Masaüstünde istek düşüyor, web'de çalışıyor | Host `http:default` izin listesinde yok | § 4 madde 4 |
-| Web dev'de CORS hatası | İstek proxy'yi atlamış | `isLocalUrl` ve sağlayıcının yol seçimini kontrol et |
+| Masaüstünde istek reddediliyor | Adres link-local ya da bulut metadata adresi | Başka bir adres kullan |
+| Web dev'de CORS hatası | İstek proxy'yi atlamış (yerel ve özel uç noktalarda beklenir) | Sunucuda CORS'u aç ya da sağlayıcının yol seçimini kontrol et |
 | `custom_endpoint_forbidden` | `custom:*` id'si embed proxy'sine gitti | Özel uç nokta yerel olmalı |
 | `unknown_provider` | Preset id'si bilinmiyor | Preset kaydı ve `CloudProviderId` tipi |
 | Embedding boyut uyuşmazlığı | Çalışma alanı başka boyutlu modelle gömülmüş | Settings → Embedding → Reembed |

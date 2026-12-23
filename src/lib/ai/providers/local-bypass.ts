@@ -1,5 +1,5 @@
 // When the chat target lives on the user's own machine or LAN, the adapter
-// MUST skip the Edge proxy so the prompt and response never traverse our
+// MUST skip the dev proxy so the prompt and response never traverse our
 // infra. The detector is intentionally conservative: any URL that does not
 // match a loopback/.local/RFC1918 pattern is treated as cloud and routed
 // through the proxy (so we keep CORS + key-redaction guarantees on by

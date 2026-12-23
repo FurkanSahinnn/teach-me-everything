@@ -5,8 +5,14 @@
 
 mod agent_cli;
 mod agent_process;
+mod downloads;
 mod embed;
+#[cfg(test)]
+mod fs_scope_tests;
+#[cfg(test)]
+mod http_scope_tests;
 mod keychain;
+mod open_file;
 mod sysinfo;
 mod tts;
 mod usage;
@@ -30,7 +36,17 @@ use tauri::RunEvent;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  let app = tauri::Builder::default()
+  let mut builder = tauri::Builder::default();
+  // Must be the first plugin, so a second launch exits before anything else runs.
+  #[cfg(desktop)]
+  {
+    builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+      raise_main_window(app);
+      let files = open_file::markdown_args(args.into_iter().skip(1), std::path::Path::new(&cwd));
+      open_file::queue(app, files);
+    }));
+  }
+  let app = builder
     // Static-export SPA fallback. Replaces Tauri's built-in `tauri://` asset
     // handler so a request for a runtime workspace route (`/w/<id>/…`) that
     // `output: export` never emitted falls back to the `/w/_/…` placeholder
@@ -42,7 +58,6 @@ pub fn run() {
     .plugin(tauri_plugin_http::init())
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_dialog::init())
-    .plugin(tauri_plugin_notification::init())
     .plugin(tauri_plugin_autostart::init(
       tauri_plugin_autostart::MacosLauncher::LaunchAgent,
       None,
@@ -74,9 +89,11 @@ pub fn run() {
       sysinfo::sysinfo_probe,
       sysinfo::sysinfo_gpu,
       usage::usage_scan,
+      open_file::open_files_take,
     ])
     .manage(agent_cli::AgentCliState::default())
     .manage(usage::UsageCache::default())
+    .manage(open_file::PendingOpenFiles::default())
     .on_page_load(|webview, payload| {
       if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
         webview.state::<agent_cli::AgentCliState>().shutdown();
@@ -93,7 +110,14 @@ pub fn run() {
 
       build_system_tray(app.handle())?;
       build_app_menu(app.handle())?;
-      emit_args_open_files(app.handle());
+      // Windows / Linux pass "Open with" files as launch arguments.
+      // An AppImage changes its folder on start and leaves the caller's in OWD.
+      let launched_from = std::env::var_os("OWD").filter(|_| cfg!(target_os = "linux"));
+      let cwd = launched_from
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default();
+      open_file::queue(app.handle(), open_file::markdown_args(std::env::args_os().skip(1), &cwd));
       Ok(())
     })
     .build(tauri::generate_context!())
@@ -105,19 +129,13 @@ pub fn run() {
     }
     // Phase 7.5.C — macOS routes "Open with TME" through this event.
     // Windows / Linux pass the path as a CLI argument; that path is
-    // handled at setup time by `emit_args_open_files`. The cfg gate
+    // queued at setup time. The cfg gate
     // matches the conditional compilation of `RunEvent::Opened` itself.
     #[cfg(target_os = "macos")]
     {
       if let RunEvent::Opened { urls } = &_event {
-        for url in urls {
-          let payload = url
-            .to_file_path()
-            .ok()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| url.to_string());
-          let _ = _app_handle.emit("tme://open-file", payload);
-        }
+        let files = urls.iter().filter_map(|url| url.to_file_path().ok()).collect();
+        open_file::queue(_app_handle, files);
       }
     }
   });
@@ -180,6 +198,7 @@ fn export_shell_fallback(path: &str) -> Option<String> {
       && !child.is_empty()
       && child != "_"
       && !is_tree_marker(child)
+      && child != "index.txt"
       && !(segs[i] == "study" && child == "journal");
     if rewritable {
       segs[i + 1] = "_".to_string();
@@ -195,9 +214,19 @@ fn export_shell_fallback(path: &str) -> Option<String> {
   }
 }
 
+/// The rewrite has to be tried first: in release builds Tauri's resolver answers
+/// an unknown path with the root `index.html` instead of `None`. The CSP header
+/// it returns carries the hashes of the file it actually served, so the shell's
+/// inline scripts stay allowed.
+fn resolve_export_asset<T>(path: &str, get: impl Fn(String) -> Option<T>) -> Option<T> {
+  export_shell_fallback(path)
+    .and_then(&get)
+    .or_else(|| get(path.to_string()))
+}
+
 /// Custom `tauri://` asset handler. For every existing asset this behaves
-/// exactly like the built-in handler (same `asset_resolver`); only a miss on a
-/// `/w/<id>/…` path triggers the placeholder-shell fallback.
+/// exactly like the built-in handler (same `asset_resolver`); a `/w/<id>/…` path
+/// is served from the placeholder shell.
 fn serve_export_asset<R: Runtime>(
   ctx: UriSchemeContext<'_, R>,
   request: Request<Vec<u8>>,
@@ -222,9 +251,7 @@ fn serve_export_asset<R: Runtime>(
     };
   }
 
-  let asset = resolver.get(path.clone()).or_else(|| {
-    export_shell_fallback(&path).and_then(|fallback| resolver.get(fallback))
-  });
+  let asset = resolve_export_asset(&path, |p| resolver.get(p));
 
   match asset {
     Some(asset) => {
@@ -248,7 +275,24 @@ fn serve_export_asset<R: Runtime>(
 
 #[cfg(test)]
 mod export_fallback_tests {
-  use super::export_shell_fallback;
+  use super::{export_shell_fallback, resolve_export_asset};
+
+  // Tauri's resolver never misses: an unknown path yields the root index.html.
+  fn tauri_like(path: String) -> Option<&'static str> {
+    Some(match path.as_str() {
+      "/w/_/cards/" => "cards shell",
+      "/w/_/read/_/" => "reader shell",
+      "/dashboard/" => "dashboard",
+      _ => "root index",
+    })
+  }
+
+  #[test]
+  fn runtime_ids_get_their_shell_although_the_resolver_never_misses() {
+    assert_eq!(resolve_export_asset("/w/abc/cards/", tauri_like), Some("cards shell"));
+    assert_eq!(resolve_export_asset("/w/abc/read/src9/", tauri_like), Some("reader shell"));
+    assert_eq!(resolve_export_asset("/dashboard/", tauri_like), Some("dashboard"));
+  }
 
   #[test]
   fn rewrites_workspace_id() {
@@ -291,6 +335,22 @@ mod export_fallback_tests {
     assert_eq!(
       export_shell_fallback("/w/abc/study/les3"),
       Some("/w/_/study/_".to_string())
+    );
+  }
+
+  // With `trailingSlash`, Next asks a list page for its RSC payload under this
+  // name; HTML instead of it turns the navigation into a full reload.
+  #[test]
+  fn keeps_the_rsc_payload_of_list_pages() {
+    for parent in ["analysis", "audio", "roadmap", "study"] {
+      assert_eq!(
+        export_shell_fallback(&format!("/w/abc/{parent}/index.txt")),
+        Some(format!("/w/_/{parent}/index.txt"))
+      );
+    }
+    assert_eq!(
+      export_shell_fallback("/w/abc/read/src9/index.txt"),
+      Some("/w/_/read/_/index.txt".to_string())
     );
   }
 
@@ -586,19 +646,4 @@ fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
   });
 
   Ok(())
-}
-
-// Phase 7.5.C — Windows / Linux deliver "Open with TME" via the command
-// line. macOS uses RunEvent::Opened (handled in the top-level run loop).
-// We do a permissive .md / .markdown check here so the JS layer never
-// sees stray args (e.g. `--no-sandbox`, packaging flags). Non-existent
-// paths are forwarded as-is — the JS side decides whether to surface a
-// "file not found" toast or silently drop.
-fn emit_args_open_files(app: &tauri::AppHandle) {
-  for arg in std::env::args().skip(1) {
-    let lower = arg.to_lowercase();
-    if lower.ends_with(".md") || lower.ends_with(".markdown") {
-      let _ = app.emit("tme://open-file", arg);
-    }
-  }
 }

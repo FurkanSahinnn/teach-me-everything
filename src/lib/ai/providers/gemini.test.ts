@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { consumeGeminiStream, GeminiChatProvider } from "./gemini";
 import { PROVIDER_PRESETS } from "./presets";
 import type { StreamEvent } from "./types";
@@ -99,7 +99,7 @@ describe("consumeGeminiStream", () => {
   it("ignores safetyRatings field and continues normal flow", async () => {
     const body = makeBody(
       JSON.stringify({
-        candidates: [{ content: { parts: [{ text: "ok" }] } }],
+        candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
         safetyRatings: [{ category: "HARM_CATEGORY_HARASSMENT", probability: "LOW" }],
       }),
     );
@@ -197,5 +197,76 @@ describe("consumeGeminiStream", () => {
       | undefined;
     expect(delta?.stopReason).toBe("end_turn");
     expect(events[events.length - 1]?.kind).toBe("stop");
+  });
+});
+
+describe("consumeGeminiStream truncation and CRLF", () => {
+  it("reports an incomplete stream but keeps the text", async () => {
+    const body = makeBody(JSON.stringify({ candidates: [{ content: { parts: [{ text: "half" }] } }] }));
+    const events = await collect(consumeGeminiStream(body, new AbortController().signal));
+    expect(events).toContainEqual({ kind: "text", delta: "half" });
+    expect(events.at(-1)).toMatchObject({ kind: "error", message: expect.stringMatching(/^incomplete_stream:/) });
+    expect(events.some((e) => e.kind === "stop")).toBe(false);
+  });
+
+  it("parses a CRLF stream", async () => {
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(enc.encode('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\r\n\r\n'));
+        ctrl.close();
+      },
+    });
+    const events = await collect(consumeGeminiStream(body, new AbortController().signal));
+    expect(events).toContainEqual({ kind: "text", delta: "ok" });
+  });
+});
+
+describe("GeminiChatProvider custom endpoints", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("calls the endpoint's own URL with its key", async () => {
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new GeminiChatProvider({
+      preset: { ...PROVIDER_PRESETS["google-gemini"]!, id: "custom:g", baseUrl: "http://localhost:9100/v1beta", auth: { kind: "bearer" } },
+    });
+    await collect(provider.streamChat({ apiKey: "k", model: "m", system: [], messages: [] }).events);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:9100/v1beta/models/m:streamGenerateContent?alt=sse");
+    expect(fetchMock.mock.calls[0]?.[1].headers).toMatchObject({ authorization: "Bearer k" });
+  });
+});
+
+describe("Gemini thinking models", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("counts thinking tokens as output", async () => {
+    const body = makeBody(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "x" }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 4, thoughtsTokenCount: 10 },
+      }),
+    );
+    const events = await collect(consumeGeminiStream(body, new AbortController().signal));
+    expect(events.find((e) => e.kind === "delta")).toMatchObject({ usage: { input_tokens: 3, output_tokens: 14 } });
+  });
+
+  it("returns a tool call's thoughtSignature on the follow-up request", async () => {
+    const call = {
+      candidates: [{ content: { parts: [{ functionCall: { name: "add", args: {} }, thoughtSignature: "sig-1" }] }, finishReason: "STOP" }],
+    };
+    const events = await collect(consumeGeminiStream(makeBody(JSON.stringify(call)), new AbortController().signal));
+    const started = events.find((e) => e.kind === "tool_start") as { id: string };
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response("", { headers: { "content-type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new GeminiChatProvider({ preset: PROVIDER_PRESETS["google-gemini"]! });
+    await collect(provider.streamChat({
+      apiKey: "k",
+      model: "m",
+      system: [],
+      messages: [{ role: "assistant", content: [{ type: "tool_use", id: started.id, name: "add", input: {} }] }],
+    }).events);
+    const sent = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body)) as { contents: Array<{ parts: unknown[] }> };
+    expect(sent.contents[0]?.parts[0]).toEqual({ functionCall: { name: "add", args: {} }, thoughtSignature: "sig-1" });
   });
 });

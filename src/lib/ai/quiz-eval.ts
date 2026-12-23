@@ -1,11 +1,12 @@
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import {
   buildQuizEvalSystem,
   parseQuizEvalOutput,
   type QuizEvalInput,
   type QuizEvalResult,
 } from "@/lib/ai/prompts/quiz-eval";
+import { MIN_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
 
@@ -30,7 +31,8 @@ class QuizEvalError extends Error {
       | "unknown_model"
       | "stream_error"
       | "parse_error"
-      | "aborted",
+      | "aborted"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -41,7 +43,7 @@ class QuizEvalError extends Error {
 export { QuizEvalError };
 
 export function estimateQuizEvalCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -97,9 +99,7 @@ export async function runQuizEval(
             : "Please evaluate the answer above against the rubric, conforming to the schema.",
       },
     ],
-    // Eval is short — verdict + 1-3 sentences. 400 covers the longest realistic
-    // feedback comfortably and bounds cost on broken streams.
-    maxTokens: 400,
+    maxTokens: MIN_OUTPUT_TOKENS,
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -107,6 +107,7 @@ export async function runQuizEval(
   let buffer = "";
   let model = upstreamModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -116,6 +117,7 @@ export async function runQuizEval(
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new QuizEvalError(
           "stream_error",
@@ -137,6 +139,9 @@ export async function runQuizEval(
   try {
     parsed = parseQuizEvalOutput(buffer);
   } catch (err) {
+    if (isOutputTruncated(stopReason)) {
+      throw new QuizEvalError("truncated", truncatedOutputMessage(args.locale));
+    }
     throw new QuizEvalError(
       "parse_error",
       err instanceof Error ? err.message : String(err),

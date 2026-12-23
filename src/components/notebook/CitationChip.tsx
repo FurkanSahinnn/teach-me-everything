@@ -20,7 +20,7 @@ export type CitationToken =
 
 // Phase 6.9.7 — `tone` lets the caller flag a citation as originating from a
 // user-authored note (Phase 6 vault). The chip swaps the § marker for a
-// NotebookPen icon and the accent palette for the emerald embedded-source
+// NotebookPen icon and the accent palette for the embedded-source
 // palette so the user can spot note citations at a glance without hovering.
 //
 // Article Analysis adds two verification tones. A model asked for a verbatim
@@ -46,40 +46,85 @@ export function parseCitations(content: string): CitationToken[] {
   return tokens;
 }
 
-function matchChunk(ref: string, chunks: ChunkRecord[]): ChunkRecord | null {
-  const target = ref.trim().toLowerCase();
-  if (!target) return null;
+/** Titles a source may be cited by, keyed by source id. */
+export type SourceTitles = ReadonlyMap<string, readonly string[]>;
 
-  for (const c of chunks) {
-    if (c.section && c.section.trim().toLowerCase() === target) return c;
-  }
-  for (const c of chunks) {
-    if (c.section && c.section.trim().toLowerCase().includes(target)) return c;
-    if (
-      c.headings &&
-      c.headings.some((h) => h.trim().toLowerCase().includes(target))
-    ) {
-      return c;
-    }
-  }
-  return null;
+const SEP = " · ";
+// Shorter than this, a shared prefix says nothing about which source was meant.
+const MIN_TRUNCATED_TITLE = 8;
+
+/** Chunks of the best matching tier: exact section, else section or heading. */
+function matchSection(ref: string, chunks: ChunkRecord[]): ChunkRecord[] {
+  const target = ref.trim().toLowerCase();
+  if (!target) return [];
+  const exact = chunks.filter((c) => c.section?.trim().toLowerCase() === target);
+  if (exact.length > 0) return exact;
+  return chunks.filter(
+    (c) =>
+      c.section?.trim().toLowerCase().includes(target) ||
+      c.headings?.some((h) => h.trim().toLowerCase().includes(target)),
+  );
 }
 
+/** A section found in several sources does not say which one was meant. */
+function unambiguous(matches: ChunkRecord[]): ChunkRecord | null {
+  const first = matches[0];
+  return first && matches.every((c) => c.sourceId === first.sourceId) ? first : null;
+}
+
+function normalizeTitle(title: string): string {
+  return title
+    .replace(/(?:…|\.{3})\s*$/, "")
+    .replace(/[İIı]/g, "i")
+    .toLowerCase()
+    .replace(/["'“”‘’]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function sourcesTitled(title: string, titles: SourceTitles): Set<string> {
+  const wanted = normalizeTitle(title);
+  const exact = new Set<string>();
+  const truncated = new Set<string>();
+  for (const [sourceId, names] of titles) {
+    for (const name of names) {
+      const known = normalizeTitle(name);
+      if (known === wanted) exact.add(sourceId);
+      else if (
+        Math.min(known.length, wanted.length) >= MIN_TRUNCATED_TITLE &&
+        (known.startsWith(wanted) || wanted.startsWith(known))
+      ) {
+        truncated.add(sourceId);
+      }
+    }
+  }
+  return exact.size > 0 ? exact : truncated;
+}
+
+/**
+ * The chunk a citation points at. The workspace chat cites
+ * `[§<source-title> · <section>]`, the reader a bare `[§<section>]`. The title
+ * decides the source; without a recognised title the section must occur in one
+ * source only.
+ */
 export function findChunkForRef(
   ref: string,
   chunks: ChunkRecord[],
+  sourceTitles?: SourceTitles,
 ): ChunkRecord | null {
-  const direct = matchChunk(ref, chunks);
-  if (direct) return direct;
-  // The workspace chat emits multi-source citations as `[§<source-title> ·
-  // <section>]`; the single-source reader emits a bare `[§<section>]`. When the
-  // ref carries the ` · ` separator, retry with just the trailing section
-  // segment so cross-source citations resolve (and the chip becomes clickable).
-  const SEP = " · ";
-  if (ref.includes(SEP)) {
-    return matchChunk(ref.slice(ref.lastIndexOf(SEP) + SEP.length), chunks);
+  if (sourceTitles) {
+    // A title may itself contain the separator, so try every split.
+    for (let at = ref.lastIndexOf(SEP); at >= 0; at = ref.lastIndexOf(SEP, at - 1)) {
+      const sourceIds = sourcesTitled(ref.slice(0, at), sourceTitles);
+      if (sourceIds.size === 0) continue;
+      const own = chunks.filter((c) => sourceIds.has(c.sourceId));
+      return unambiguous(matchSection(ref.slice(at + SEP.length), own));
+    }
   }
-  return null;
+  const direct = matchSection(ref, chunks);
+  if (direct.length > 0) return unambiguous(direct);
+  const at = ref.lastIndexOf(SEP);
+  return at >= 0 ? unambiguous(matchSection(ref.slice(at + SEP.length), chunks)) : null;
 }
 
 // Workspace chat cites vault excerpts as `[§vault:N]`. N indexes the excerpts
@@ -106,6 +151,7 @@ export function transformCitationsInChildren(
   onJump: (chunk: ChunkRecord) => void,
   noteSourceIds?: ReadonlySet<string>,
   vault?: VaultCitations,
+  sourceTitles?: SourceTitles,
 ): ReactNode {
   return Children.map(children, (child, idx) => {
     if (typeof child === "string") {
@@ -130,7 +176,7 @@ export function transformCitationsInChildren(
             />
           );
         }
-        const chunk = findChunkForRef(tok.ref, chunks);
+        const chunk = findChunkForRef(tok.ref, chunks, sourceTitles);
         // Phase 6.9.7 — emerald variant when the resolved chunk lives in a
         // note-source. `noteSourceIds` is undefined for legacy hosts (e.g.
         // unit-test stubs of ChatBubble that don't wire the new prop), so
@@ -166,6 +212,7 @@ export function transformCitationsInChildren(
             onJump,
             noteSourceIds,
             vault,
+            sourceTitles,
           ),
         );
       }
@@ -190,7 +237,7 @@ export function CitationChip({
 }) {
   const isNote = tone === "note";
   // Active + inactive palettes are pre-mixed per tone so the render stays
-  // branchless. Emerald mirrors the embed button + Sources-page "from note"
+  // branchless. The ok tone mirrors the embed button + Sources-page "from note"
   // badge; warn mirrors the analysis "weakest link" callout so an unverifiable
   // quote reads as a caution everywhere it appears.
   const BASE =
@@ -203,8 +250,8 @@ export function CitationChip({
       inactive: `${BASE} border-rule bg-paper-2 text-ink-4 cursor-not-allowed`,
     },
     note: {
-      active: `${BASE} border-emerald-500/40 bg-emerald-500/10 text-emerald-700 ${HOVER} hover:border-emerald-500`,
-      inactive: `${BASE} border-rule bg-paper-2 text-emerald-700/50 cursor-not-allowed`,
+      active: `${BASE} border-ok/40 bg-ok/10 text-ok ${HOVER} hover:border-ok`,
+      inactive: `${BASE} border-rule bg-paper-2 text-ok/50 cursor-not-allowed`,
     },
     approx: {
       active: `${BASE} border-dashed border-accent-soft bg-accent-wash/50 text-accent-ink ${HOVER} hover:border-accent`,

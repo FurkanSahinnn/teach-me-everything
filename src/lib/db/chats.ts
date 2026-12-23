@@ -264,8 +264,14 @@ export async function forkThread(
 
     let offset = 0;
     for (const m of subset) {
+      // The original keeps the usage: cost totals sum every message row, so a
+      // copy carrying it would bill the same request twice.
       const copy: ChatMessageRecord = {
         ...m,
+        tokensIn: undefined,
+        tokensOut: undefined,
+        cacheReadTokens: undefined,
+        cacheCreationTokens: undefined,
         id: newId("msg"),
         threadId: newId_,
         createdAt: now + offset,

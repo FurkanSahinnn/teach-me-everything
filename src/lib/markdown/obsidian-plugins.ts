@@ -18,8 +18,8 @@ import type Token from "markdown-it/lib/token.mjs";
 
 const TASK_RE = /^\[( |x|X)\]\s+/;
 const CALLOUT_RE = /^\[!([A-Za-z][\w-]*)\]([+-]?)[ \t]*([^\n]*)(?:\n|$)/;
-const FOOTNOTE_DEF_RE = /^\[\^([^\]\s]+)\]:\s*/;
-const FOOTNOTE_REF_RE = /^\[\^([^\]\s]+)\]/;
+const FOOTNOTE_DEF_RE = /^\[\^([^[\]\s]+)\]:\s*/;
+const FOOTNOTE_REF_RE = /^\[\^([^[\]\s]+)\]/;
 const WIKILINK_RE = /^(!?)\[\[([^\[\]|#]*)(?:#([^\[\]|]+))?(?:\|([^\[\]]+))?\]\]/;
 
 export function obsidianPlugin(md: MarkdownIt): void {

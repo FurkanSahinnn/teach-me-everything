@@ -139,7 +139,7 @@ export function NoteTreeContextMenu({
       role="menu"
       data-testid="note-tree-context-menu"
       className={cn(
-        "fixed z-[60] w-[200px] rounded-[10px] border border-rule bg-paper shadow-[var(--shadow-lifted)]",
+        "fixed z-[60] w-[200px] rounded-[10px] border border-rule bg-paper shadow-[var(--shadow-lift)]",
         "py-1 text-[13px] text-ink",
         position ? "" : "invisible",
       )}
@@ -168,7 +168,7 @@ export function NoteTreeContextMenu({
                 "flex w-full items-center gap-2 px-3 py-1.5 text-left",
                 "transition-colors duration-[120ms]",
                 item.destructive
-                  ? "text-rose-600 hover:bg-rose-50/70 dark:hover:bg-rose-950/40"
+                  ? "text-err hover:bg-err/10"
                   : "hover:bg-paper-3",
                 "focus:bg-paper-3 focus:outline-none",
               )}

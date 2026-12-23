@@ -10,6 +10,8 @@ import {
   markNoteSourceDirty,
   markNoteSourceSynced,
   reorderSources,
+  setEmbeddingStatus,
+  setIngestStatus,
   updateSourceReaderView,
 } from "./sources";
 import { createNote } from "./notes";
@@ -23,6 +25,15 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await db.delete();
+});
+
+it("stores error texts without the key they may quote, since backups contain them", async () => {
+  const { id } = await createSource({ workspaceId: "w", type: "pdf", title: "A" });
+  await setIngestStatus(id, "error", "401 for Bearer abcdef123456");
+  await setEmbeddingStatus(id, "error", { errorMessage: "Incorrect API key: sk-abcdef123456" });
+  const source = await getSource(id);
+  expect(source?.errorMessage).toBe("401 for Bearer •••");
+  expect(source?.embeddingError).toBe("Incorrect API key: •••");
 });
 
 it("stores reader settings on the source and does not recreate it after deletion", async () => {

@@ -11,7 +11,10 @@
 // fresh lock (acquired < `STALE_LOCK_AGE_MS` ago) exists we surface a
 // toast with a "Take over" action button. If it's older than the
 // threshold we assume the previous instance crashed without releasing
-// and steal it silently. On clean shutdown we remove our own lock.
+// and steal it silently. Leaving the workspace removes our own lock.
+// Closing the window does not: there is no time left for a file write. The
+// lock id is therefore also kept in localStorage, so the next start knows a
+// fresh lock as its own (only one app process runs per computer).
 //
 // Release is ownership-aware: we only remove the sentinel if the lockId
 // inside still matches what we wrote, so a steal from another process
@@ -21,14 +24,14 @@
 // `watcher.ts`), so the sentinel can't trigger a reconcile loop on
 // itself. Lock writes also bypass `atomic-write.ts` deliberately — a
 // half-written lock is harmless (the corrupt-JSON branch in `parseLock`
-// treats it as "no lock") and the atomic-write suppression window is
-// shorter than the lock TTL.
+// treats it as "no lock") and the next heartbeat rewrites it.
 
 import {
   mkdirRecursive,
   pathExists,
   readTextFile,
   removeFile,
+  statWithin,
   VaultFsError,
   writeTextFile,
 } from "./fs-adapter";
@@ -36,6 +39,7 @@ import { joinPath } from "./paths";
 
 export const LOCK_FILENAME = ".tme-lock";
 export const STALE_LOCK_AGE_MS = 5 * 60 * 1000;
+const OWN_LOCK_KEY = "tme:vault-lock";
 
 export type ProcessLockMetadata = {
   version: 1;
@@ -52,6 +56,8 @@ export type AcquireLockResult =
       kind: "acquired";
       metadata: ProcessLockMetadata;
       release: () => Promise<void>;
+      /** Heartbeat. false when another instance took the lock over. */
+      renew: () => Promise<boolean>;
     }
   | {
       kind: "held";
@@ -116,10 +122,12 @@ export async function acquireVaultProcessLock(
   vaultRoot: string,
   opts: AcquireLockOpts = {},
 ): Promise<AcquireLockResult> {
+  // A link in the sentinel's place would send the write somewhere else.
+  await statWithin(vaultRoot, [LOCK_FILENAME]);
   const existing = await readVaultLock(vaultRoot);
   if (existing !== null && !opts.force) {
     const age = nowFn() - existing.acquiredAt;
-    if (age < STALE_LOCK_AGE_MS) {
+    if (age < STALE_LOCK_AGE_MS && existing.lockId !== readOwnLockId()) {
       return {
         kind: "held",
         existing,
@@ -162,11 +170,44 @@ export async function acquireVaultProcessLock(
       };
     }
   }
+  rememberOwnLockId(metadata.lockId);
   return {
     kind: "acquired",
     metadata,
     release: () => releaseIfOwned(vaultRoot, metadata.lockId),
+    renew: () => renewIfOwned(vaultRoot, metadata),
   };
+}
+
+function readOwnLockId(): string | null {
+  try {
+    return localStorage.getItem(OWN_LOCK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOwnLockId(lockId: string): void {
+  try {
+    localStorage.setItem(OWN_LOCK_KEY, lockId);
+  } catch {
+    // Without storage the next start asks before it takes the lock over.
+  }
+}
+
+async function renewIfOwned(
+  vaultRoot: string,
+  ours: ProcessLockMetadata,
+): Promise<boolean> {
+  await statWithin(vaultRoot, [LOCK_FILENAME]);
+  const current = await readVaultLock(vaultRoot);
+  // A missing or unreadable sentinel names no other owner: write ours back.
+  if (current !== null && current.lockId !== ours.lockId) return false;
+  await writeTextFile(
+    lockPathFor(vaultRoot),
+    `${JSON.stringify({ ...ours, acquiredAt: nowFn() }, null, 2)}\n`,
+  );
+  return true;
 }
 
 async function releaseIfOwned(

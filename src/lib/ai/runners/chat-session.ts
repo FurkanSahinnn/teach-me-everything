@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 export type ChatRunStatus =
   | { kind: "idle" }
   | { kind: "preparing" }
-  | { kind: "streaming"; messageId: string }
+  | { kind: "streaming"; messageId: string; replacing?: readonly string[] }
   | { kind: "error"; code: string; message: string };
 
 /** Owns a turn independently of its React view. Unsubscribe never means Stop. */

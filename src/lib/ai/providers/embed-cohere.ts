@@ -24,6 +24,7 @@ type EmbedBatchInput = {
   apiKey: string;
   model: string;
   input: string[];
+  inputType: "search_query" | "search_document";
   signal: AbortSignal | undefined;
 };
 
@@ -49,6 +50,7 @@ export class CohereEmbedProvider implements EmbedProvider {
         apiKey: req.apiKey,
         model,
         input: slice,
+        inputType: req.inputType === "query" ? "search_query" : "search_document",
         signal: req.signal,
       });
       if (vectors.length !== slice.length) {
@@ -99,7 +101,7 @@ async function embedBatch(req: EmbedBatchInput): Promise<Float32Array[]> {
         // Cohere expects `texts` (not `input`); v3 models require explicit
         // input_type + embedding_types.
         texts: req.input,
-        input_type: "search_document",
+        input_type: req.inputType,
         embedding_types: ["float"],
       },
       req.apiKey,

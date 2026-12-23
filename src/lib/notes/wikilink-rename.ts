@@ -23,7 +23,7 @@ import { db } from "@/lib/db/schema";
 import type { NoteRecord } from "@/lib/db/types";
 import { extractTags, extractTitle, extractWikilinks } from "@/lib/notes/parser";
 
-const WIKILINK_RE = /(\\?)\[\[([^\]\n]+?)\]\](?!\])/g;
+const WIKILINK_RE = /(\\?)\[\[([^[\]\n]+?)\]\](?!\])/g;
 
 /**
  * Replace every `[[oldTitle]]` (with or without `|alias`) inside `content`

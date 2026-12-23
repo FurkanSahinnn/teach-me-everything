@@ -10,8 +10,8 @@ describe("VoyageEmbedProvider.dimFor", () => {
     expect(provider.dimFor("voyage-3")).toBe(1024);
   });
 
-  it("returns 2048 for voyage-3-large", () => {
-    expect(provider.dimFor("voyage-3-large")).toBe(2048);
+  it("returns 1024 for voyage-3-large, the size the request yields", () => {
+    expect(provider.dimFor("voyage-3-large")).toBe(1024);
   });
 
   it("falls back to 1024 for unknown model", () => {
@@ -147,5 +147,18 @@ describe("VoyageEmbedProvider.embed", () => {
       status: 502,
       code: "shape",
     });
+  });
+});
+
+describe("VoyageEmbedProvider input type", () => {
+  it("embeds queries as queries and documents by default", async () => {
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify({ data: [{ embedding: [1] }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new VoyageEmbedProvider();
+    await provider.embed({ apiKey: "k", model: "", inputs: ["a"], inputType: "query" });
+    await provider.embed({ apiKey: "k", model: "", inputs: ["a"] });
+    const sent = fetchMock.mock.calls.map((c) => (JSON.parse(String(c[1].body)) as { input_type: string }).input_type);
+    expect(sent).toEqual(["query", "document"]);
+    vi.unstubAllGlobals();
   });
 });

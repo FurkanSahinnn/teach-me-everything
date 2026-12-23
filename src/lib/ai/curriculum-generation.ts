@@ -7,13 +7,14 @@
 // without `vi.mock`-ing the registry.
 
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import {
   buildCurriculumSystem,
   parseCurriculumOutput,
   type ParsedCurriculum,
   type ParsedCurriculumItem,
 } from "@/lib/ai/prompts/curriculum";
+import { LONG_OUTPUT_TOKENS, isOutputTruncated } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatProvider,
@@ -69,7 +70,7 @@ export type GenerateCurriculumResult = {
   estimatedCostUsd: number;
   model: string;
   refineStatus: "refined" | "draft";
-  fallbackReason?: "parse_error" | "invalid_ref" | undefined;
+  fallbackReason?: "parse_error" | "invalid_ref" | "truncated" | undefined;
 };
 
 export class CurriculumGenError extends Error {
@@ -90,7 +91,7 @@ export class CurriculumGenError extends Error {
 }
 
 export function estimateCurriculumCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -158,7 +159,7 @@ async function streamCurriculumOnce(args: {
   strictJsonRetry?: boolean | undefined;
   signal?: AbortSignal;
   chatProvider?: ChatProvider;
-}): Promise<{ buffer: string; usage: Usage; model: string }> {
+}): Promise<{ buffer: string; usage: Usage; model: string; truncated: boolean }> {
   const option = findChatOption(args.modelId);
   if (!option) {
     throw new CurriculumGenError(
@@ -211,9 +212,7 @@ async function streamCurriculumOnce(args: {
         ? [{ role: "user" as const, content: userContent }]
         : []),
     ],
-    // 10 items × ~150 tokens (title + objective + refs + prerequisites) ≈
-    // 1500 output tokens; 4000 floor protects multi-source workspaces.
-    maxTokens: 4000,
+    maxTokens: LONG_OUTPUT_TOKENS,
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -221,6 +220,7 @@ async function streamCurriculumOnce(args: {
   let buffer = "";
   let model = upstreamModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -230,6 +230,7 @@ async function streamCurriculumOnce(args: {
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new CurriculumGenError(
           "stream_error",
@@ -246,7 +247,7 @@ async function streamCurriculumOnce(args: {
       err instanceof Error ? err.message : String(err),
     );
   }
-  return { buffer, usage, model };
+  return { buffer, usage, model, truncated: isOutputTruncated(stopReason) };
 }
 
 function addUsage(a: Usage, b: Usage): Usage {
@@ -291,6 +292,7 @@ function buildFallbackCurriculum(
       if (seenTitles.has(key)) continue;
       seenTitles.add(key);
       items.push({
+        draftId: `d${items.length + 1}`,
         order: items.length,
         title,
         objective:
@@ -336,13 +338,17 @@ function applyRefineToDraft(args: {
   refine: ParsedCurriculum;
   knownSourceIds: ReadonlySet<string>;
 }): ParsedCurriculum | undefined {
+  // Items are matched by draftId only: titles and positions change when the
+  // model reorders, and a wrong match would hand a lesson another's sources.
+  const unused = new Map(args.draft.items.map((item) => [item.draftId, item]));
+  const renamed = new Map<string, string>();
   const refinedItems: ParsedCurriculumItem[] = [];
-  const count = Math.min(args.draft.items.length, args.refine.items.length);
-  for (let index = 0; index < count; index += 1) {
-    const draftItem = args.draft.items[index];
-    const refineItem = args.refine.items[index];
-    if (!draftItem || !refineItem) continue;
+  for (const refineItem of args.refine.items) {
+    const draftItem = refineItem.draftId ? unused.get(refineItem.draftId) : undefined;
+    if (!draftItem) continue;
     if (!parsedItemHasKnownSourceRef(refineItem, args.knownSourceIds)) continue;
+    unused.delete(refineItem.draftId);
+    renamed.set(draftItem.title, refineItem.title);
     refinedItems.push({
       ...draftItem,
       order: refinedItems.length,
@@ -353,19 +359,17 @@ function applyRefineToDraft(args: {
       ...(refineItem.parentTitle ? { parentTitle: refineItem.parentTitle } : {}),
     });
   }
-  // No refine item survived (all hallucinated refs) → signal a full fallback
-  // to the pure draft (`fallbackReason: "invalid_ref"`). Must run BEFORE the
-  // tail-append below, otherwise appending draft items would mask the
-  // all-hallucinated case and suppress the fallback signal.
+  // No refine item survived → signal a full fallback to the pure draft
+  // (`fallbackReason: "invalid_ref"`). Must run BEFORE the tail-append below,
+  // otherwise appending draft items would mask the fallback signal.
   if (refinedItems.length === 0) return undefined;
-  // A valid-but-SHORTER refine pass (fewer items than the draft) would
-  // otherwise silently drop the uncovered draft items (iterating only
-  // min(draft, refine)). Append the leftover source-grounded draft items
-  // verbatim so refine never reduces coverage.
-  for (let index = count; index < args.draft.items.length; index += 1) {
-    const draftItem = args.draft.items[index];
-    if (!draftItem) continue;
-    refinedItems.push({ ...draftItem, order: refinedItems.length });
+  // Refine never reduces coverage: keep the draft items it did not mention.
+  for (const draftItem of unused.values()) {
+    refinedItems.push({
+      ...draftItem,
+      order: refinedItems.length,
+      prerequisites: draftItem.prerequisites.map((title) => renamed.get(title) ?? title),
+    });
   }
   return {
     title: args.refine.title,
@@ -424,26 +428,27 @@ export async function generateCurriculum(
   let parsed: ParsedCurriculum = draft;
   let out = await streamCurriculumOnce(streamArgs);
   let fallbackReason: GenerateCurriculumResult["fallbackReason"];
+  if (out.truncated) fallbackReason = "truncated";
   try {
     aiParsed = parseCurriculumOutput(out.buffer);
   } catch {
-    if (args.signal?.aborted) {
-      throw new CurriculumGenError("aborted", "Curriculum generation aborted");
+    // A retry at the same limit would be cut off again.
+    if (!out.truncated) {
+      if (args.signal?.aborted) {
+        throw new CurriculumGenError("aborted", "Curriculum generation aborted");
+      }
+      const retry = await streamCurriculumOnce({
+        ...streamArgs,
+        strictJsonRetry: true,
+      });
+      try {
+        aiParsed = parseCurriculumOutput(retry.buffer);
+      } catch {
+        fallbackReason = retry.truncated ? "truncated" : "parse_error";
+      }
+      if (retry.truncated) fallbackReason = "truncated";
+      out = { ...retry, usage: addUsage(out.usage, retry.usage) };
     }
-    const retry = await streamCurriculumOnce({
-      ...streamArgs,
-      strictJsonRetry: true,
-    });
-    try {
-      aiParsed = parseCurriculumOutput(retry.buffer);
-    } catch {
-      fallbackReason = "parse_error";
-    }
-    out = {
-      buffer: retry.buffer,
-      model: retry.model,
-      usage: addUsage(out.usage, retry.usage),
-    };
   }
 
   const knownSourceIds = new Set(args.sources.map((s) => s.id));
@@ -461,7 +466,7 @@ export async function generateCurriculum(
       parsed = refined;
       refineStatus = "refined";
     } else {
-      fallbackReason = "invalid_ref";
+      fallbackReason = fallbackReason ?? "invalid_ref";
     }
   }
   const items = mapParsedItemsToInput(parsed.items, knownSourceIds, knownChunkIds);

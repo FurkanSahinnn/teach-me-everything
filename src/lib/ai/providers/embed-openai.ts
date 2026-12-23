@@ -1,5 +1,5 @@
 // OpenAI embedding adapter. In web mode it goes through the
-// `/api/ai/embed` Edge proxy (BYOK key forwarded server-side). In Tauri
+// `/api/ai/embed` dev proxy (BYOK key forwarded server-side). In Tauri
 // mode `embedFetch` routes the same proxyBody directly to OpenAI via
 // `@tauri-apps/plugin-http` — the key never lands in our DB or logs in
 // either mode.

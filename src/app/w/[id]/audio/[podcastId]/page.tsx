@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { Card } from "@/components/ui/Card";
 import { Chip } from "@/components/ui/Chip";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useToast } from "@/components/ui/Toast";
 import {
@@ -29,6 +30,7 @@ import type {
   PodcastSegment,
 } from "@/lib/podcast/types";
 import { synthesizePodcastAudio } from "@/lib/podcast/synthesize";
+import { describeSynthesisError } from "@/components/podcast/synthesis-error";
 import { usePrefs } from "@/stores/prefs";
 import { cn } from "@/lib/utils/cn";
 
@@ -91,8 +93,20 @@ export default function PodcastPage() {
       </AppShell>
     );
   }
-  if (ws === null || podcast === null) {
+  if (ws === null) {
     notFound();
+  }
+  if (podcast === null) {
+    return (
+      <AppShell workspaceId={workspaceId} breadcrumb={[t("dashboard")]}>
+        <EmptyState
+          icon={<Headphones />}
+          title={pick("Podcast bulunamadı", "Podcast not found")}
+          description={pick("Silinmiş olabilir.", "It may have been deleted.")}
+          action={{ label: pick("Tüm podcast'ler", "All podcasts"), href: `/w/${workspaceId}/audio` }}
+        />
+      </AppShell>
+    );
   }
   // `notFound()` is typed `never` so control flow never reaches here
   // when either is null, but TS's narrowing of `let`-bound hook
@@ -103,7 +117,7 @@ export default function PodcastPage() {
   const workspace = ws;
 
   const totalMs = pod.totalMs ?? 0;
-  const isReady = pod.status === "ready" && audioUrl !== null;
+  const isReady = (pod.status === "ready" || pod.status === "error") && audioUrl !== null;
 
   const activeSegmentIdx = findActiveSegment(pod.segments, currentMs);
   const activeChapterIdx = findActiveChapter(pod.chapters, currentMs);
@@ -135,7 +149,7 @@ export default function PodcastPage() {
   }
 
   function speakerAccent(speaker: PodcastSegment["speaker"]): string {
-    return speaker === "alev" ? "var(--accent)" : "var(--slate)";
+    return speaker === "alev" ? "var(--color-accent)" : "var(--color-ink-3)";
   }
 
   return (
@@ -218,7 +232,7 @@ export default function PodcastPage() {
             />
 
             {/* Desktop player */}
-            <div className="mb-6 hidden rounded-[14px] border border-rule bg-[#1C1A17] p-5 text-paper shadow-[0_18px_42px_-20px_rgba(0,0,0,0.35)] md:block">
+            <div className="mb-6 hidden rounded-[14px] border border-rule bg-ink p-5 text-paper shadow-[var(--shadow-deep)] md:block">
               <div className="flex items-center gap-5">
                 <button
                   onClick={togglePlay}
@@ -352,8 +366,7 @@ export default function PodcastPage() {
 
       {/* Mobile sticky bottom player */}
       <div
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-rule bg-bg-elev-1 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-12px_28px_-12px_rgba(0,0,0,0.25)] md:hidden"
-        style={{ background: "var(--bg-elev-1, var(--paper-2, #1C1A17))" }}
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-rule bg-ink px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] text-paper shadow-[var(--shadow-deep)] md:hidden"
       >
         <div className="flex items-center gap-3">
           <button
@@ -563,11 +576,14 @@ function StatusBanner(props: {
   const { toast } = useToast();
   const ttsProvider = usePrefs((s) => s.ttsProvider);
   const [retrying, setRetrying] = useState(false);
+  // A failed re-run leaves a ready podcast ready, so the row cannot tell.
+  const [failure, setFailure] = useState<string | null>(null);
 
-  if (podcast.status === "ready") return null;
+  if (podcast.status === "ready" && !failure) return null;
 
   async function retry() {
     setRetrying(true);
+    setFailure(null);
     try {
       await synthesizePodcastAudio({ podcastId, providerId: ttsProvider });
       toast({
@@ -575,10 +591,9 @@ function StatusBanner(props: {
         description: pick("Podcast hazır.", "Podcast ready."),
       });
     } catch (err) {
-      toast({
-        variant: "error",
-        description: err instanceof Error ? err.message : String(err),
-      });
+      const description = describeSynthesisError(err, pick);
+      setFailure(description);
+      toast({ variant: "error", description });
     } finally {
       setRetrying(false);
     }
@@ -591,6 +606,9 @@ function StatusBanner(props: {
 
   let label: string;
   switch (podcast.status) {
+    case "ready":
+      label = failure ?? "";
+      break;
     case "scripting":
       label = t("status_scripting");
       break;
@@ -602,6 +620,7 @@ function StatusBanner(props: {
       break;
     case "error":
       label =
+        failure ??
         podcast.errorMessage ??
         pick("Bilinmeyen hata.", "Unknown error.");
       break;
@@ -617,8 +636,8 @@ function StatusBanner(props: {
       ) : (
         <Headphones className="h-4 w-4 text-ink-3" aria-hidden />
       )}
-      <span className="flex-1 text-ink-2">{label}</span>
-      {podcast.status === "scripted" || podcast.status === "error" ? (
+      <span className="flex-1 text-ink-2" role={failure ? "alert" : undefined}>{label}</span>
+      {podcast.status === "scripted" || podcast.status === "error" || failure ? (
         <button
           type="button"
           onClick={() => void retry()}
@@ -626,7 +645,7 @@ function StatusBanner(props: {
           className="inline-flex items-center gap-1.5 rounded border border-rule px-2.5 py-1 text-[12px] text-ink-2 hover:bg-paper-3"
         >
           <RefreshCw className="h-3 w-3" aria-hidden />
-          {podcast.status === "error" ? t("retry") : t("synthesize")}
+          {podcast.status === "scripted" ? t("synthesize") : t("retry")}
         </button>
       ) : null}
     </div>

@@ -9,6 +9,7 @@
 
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { findChatOption } from "@/lib/ai/model-options";
+import { isOutputTruncated } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatRequest,
@@ -150,7 +151,7 @@ export type ResolvedModel = {
   authKind?: "oauth" | "api-key" | undefined;
 };
 
-export const DEFAULT_STAGE_MAX_TOKENS = 4096;
+export const DEFAULT_STAGE_MAX_TOKENS = 8192;
 
 export function mergeUsage(a: Usage, b: Usage): Usage {
   return {
@@ -266,7 +267,7 @@ export async function callStage<T>(
   if (!parsed.ok) {
     // A buffer cut off at the output cap yields unbalanced braces → "no_json".
     // Name that distinctly so a draft's cause is diagnosable.
-    const truncated = drained.stopReason === "max_tokens";
+    const truncated = isOutputTruncated(drained.stopReason);
     throw new StageError(
       truncated
         ? "output truncated (max_tokens)"

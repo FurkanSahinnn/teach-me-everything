@@ -2,6 +2,7 @@
 
 import { CalendarDays, ChevronsDownUp, FilePlus, FolderPlus, NotebookPen, Search, Tag, X } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import {
   useCallback,
   useMemo,
@@ -50,7 +51,7 @@ import {
   type DropPosition,
 } from "./NoteTreeItem";
 import type { ContextMenuKind } from "./NoteTreeContextMenu";
-import { NoteTreeMenuLayer, useNoteTreeMenu } from "./NoteTreeMenu";
+import { NoteTreeMenuLayer, useNoteTreeMenu, useTreeFailureToast } from "./NoteTreeMenu";
 
 export type NoteTreeProps = {
   workspaceId: string;
@@ -93,6 +94,8 @@ export function NoteTree({
   const t = useTranslations("notes.tree");
   const tActions = useTranslations("notes.tree.actions");
   const tTags = useTranslations("notes.tags");
+  const pick = useLocalePick();
+  const reportFailure = useTreeFailureToast();
   const loadedFolders = useNoteFoldersByWorkspace(workspaceId);
   const folders = useMemo(() => loadedFolders ?? [], [loadedFolders]);
   const loadedNotes = useNotesByWorkspace(workspaceId);
@@ -111,6 +114,8 @@ export function NoteTree({
       .concat(notes.filter((n) => n.obsidian?.linked).map((n) => n.id)));
   }, [notes, folders]);
   const [renameTarget, setRenameTarget] = useState<RenameTarget>(null);
+  // A folder being named; it is only written once the name is committed.
+  const [draftFolder, setDraftFolder] = useState<{ parentId: string | null } | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
 
   const expandedSet = useMemo(() => new Set(expandedIds), [expandedIds]);
@@ -160,45 +165,52 @@ export function NoteTree({
   // ─── Action handlers ────────────────────────────────────────────────────
 
   const handleCreateFolder = useCallback(
-    async (parentId: string | null) => {
-      const name = window.prompt(
-        tActions("new_folder"),
-        t("new_folder_default"),
-      );
-      if (name === null) return;
+    (parentId: string | null) => {
+      if (parentId !== null && !expandedSet.has(parentId)) toggleExpanded(parentId);
+      setDraftFolder({ parentId });
+    },
+    [expandedSet, toggleExpanded],
+  );
+
+  const commitDraftFolder = useCallback(
+    async (parentId: string | null, name: string) => {
+      setDraftFolder(null);
       const trimmed = name.trim();
       if (trimmed.length === 0) return;
-      const created = await createNoteFolder({
-        workspaceId,
-        parentId,
-        name: trimmed,
-      });
-      // Auto-expand parent + the new folder so the user sees it land.
-      if (parentId !== null && !expandedSet.has(parentId)) {
-        toggleExpanded(parentId);
+      try {
+        const created = await createNoteFolder({ workspaceId, parentId, name: trimmed });
+        // Expand the new folder so the user sees it land.
+        if (!expandedSet.has(created.id)) toggleExpanded(created.id);
+      } catch (error) {
+        reportFailure("Klasör oluşturulamadı", "Could not create the folder", error);
       }
-      if (!expandedSet.has(created.id)) toggleExpanded(created.id);
     },
-    [workspaceId, expandedSet, toggleExpanded, t, tActions],
+    [workspaceId, expandedSet, toggleExpanded, reportFailure],
   );
 
   const handleCreateNote = useCallback(
     async (folderId: string | null) => {
-      const created = await createNote({
-        workspaceId,
-        folderId,
-        title: t("new_note_default"),
-        // Seed with an H1 of the default title so the editor preview lands
-        // on something the user can immediately overwrite.
-        content: `# ${t("new_note_default")}\n\n`,
-      });
+      let created: Awaited<ReturnType<typeof createNote>>;
+      try {
+        created = await createNote({
+          workspaceId,
+          folderId,
+          title: t("new_note_default"),
+          // Seed with an H1 of the default title so the editor preview lands
+          // on something the user can immediately overwrite.
+          content: `# ${t("new_note_default")}\n\n`,
+        });
+      } catch (error) {
+        reportFailure("Not oluşturulamadı", "Could not create the note", error);
+        return;
+      }
       if (folderId !== null && !expandedSet.has(folderId)) {
         toggleExpanded(folderId);
       }
       onSelectNote(created.id);
       onNoteCreated?.(created.id);
     },
-    [workspaceId, expandedSet, toggleExpanded, t, onSelectNote, onNoteCreated],
+    [workspaceId, expandedSet, toggleExpanded, t, onSelectNote, onNoteCreated, reportFailure],
   );
 
   const handleCreateDaily = useCallback(async () => {
@@ -212,13 +224,19 @@ export function NoteTree({
         ? dailyTemplate
         : getDefaultDailyTemplate(dailyLocale);
     const dateString = formatDateForLocale(new Date(), dailyLocale);
-    const { note } = await findOrCreateDailyNote({
-      workspaceId,
-      folderName,
-      dateString,
-      template,
-      locale: dailyLocale,
-    });
+    let note: Awaited<ReturnType<typeof findOrCreateDailyNote>>["note"];
+    try {
+      ({ note } = await findOrCreateDailyNote({
+        workspaceId,
+        folderName,
+        dateString,
+        template,
+        locale: dailyLocale,
+      }));
+    } catch (error) {
+      reportFailure("Günün notu açılamadı", "Could not open today's note", error);
+      return;
+    }
     if (note.folderId !== null && !expandedSet.has(note.folderId)) {
       toggleExpanded(note.folderId);
     }
@@ -233,6 +251,7 @@ export function NoteTree({
     toggleExpanded,
     onSelectNote,
     onNoteCreated,
+    reportFailure,
   ]);
 
   const handleRenameCommit = useCallback(
@@ -242,21 +261,25 @@ export function NoteTree({
       if (!target) return;
       const trimmed = next.trim();
       if (trimmed.length === 0) return;
-      if (target.kind === "folder") {
-        await renameNoteFolder(target.id, trimmed);
-      } else {
-        // Phase 6.5 — atomic rename + sweep. The repo wrapper rewrites
-        // every other note in the workspace whose `[[<old title>]]`
-        // wikilinks need updating, then swaps the renamed note's H1.
-        // Both writes happen inside one Dexie `rw` txn so a crash can't
-        // leave dangling references.
-        const note = notes.find((n) => n.id === target.id);
-        if (!note) return;
-        if (note.title === trimmed) return;
-        await renameNoteTitleWithSweep(target.id, trimmed);
+      try {
+        if (target.kind === "folder") {
+          await renameNoteFolder(target.id, trimmed);
+        } else {
+          // Phase 6.5 — atomic rename + sweep. The repo wrapper rewrites
+          // every other note in the workspace whose `[[<old title>]]`
+          // wikilinks need updating, then swaps the renamed note's H1.
+          // Both writes happen inside one Dexie `rw` txn so a crash can't
+          // leave dangling references.
+          const note = notes.find((n) => n.id === target.id);
+          if (!note) return;
+          if (note.title === trimmed) return;
+          await renameNoteTitleWithSweep(target.id, trimmed);
+        }
+      } catch (error) {
+        reportFailure("Yeniden adlandırılamadı", "Could not rename", error);
       }
     },
-    [renameTarget, notes],
+    [renameTarget, notes, reportFailure],
   );
 
   const handleRenameCancel = useCallback(() => {
@@ -337,13 +360,17 @@ export function NoteTree({
 
   const performDrop = useCallback(
     async (payload: DragPayload, targetFolderId: string | null) => {
-      if (payload.kind === "note") {
-        await moveNote(payload.id, targetFolderId);
-      } else {
-        await moveNoteFolder(payload.id, targetFolderId);
+      try {
+        if (payload.kind === "note") {
+          await moveNote(payload.id, targetFolderId);
+        } else {
+          await moveNoteFolder(payload.id, targetFolderId);
+        }
+      } catch (error) {
+        reportFailure("Taşınamadı", "Could not move", error);
       }
     },
-    [],
+    [reportFailure],
   );
 
   const onRowDrop = useCallback(
@@ -413,6 +440,31 @@ export function NoteTree({
   // O(1) per workspace.
   const noteSourceMap = useNoteSourcesByWorkspace(workspaceId);
 
+  function renderDraftFolder(parentId: string | null, depth: number): ReactNode {
+    if (!draftFolder || draftFolder.parentId !== parentId) return null;
+    const ignore = () => {};
+    return (
+      <NoteTreeItem
+        variant="folder"
+        id="draft"
+        label=""
+        depth={depth}
+        renaming
+        initialRenameValue={t("new_folder_default")}
+        labels={itemLabels}
+        onClick={ignore}
+        onContextMenu={ignore}
+        onMenuButtonClick={ignore}
+        onDragStart={ignore}
+        onDragOver={ignore}
+        onDragLeave={ignore}
+        onDrop={ignore}
+        onRenameCommit={(name) => void commitDraftFolder(parentId, name)}
+        onRenameCancel={() => setDraftFolder(null)}
+      />
+    );
+  }
+
   function renderFolder(node: FolderNode): ReactNode {
     const indicator: DropPosition | null =
       dropTarget?.kind === "folder" && dropTarget.id === node.id
@@ -444,7 +496,8 @@ export function NoteTree({
           onRenameCancel={handleRenameCancel}
         />
         {node.expanded ? (
-          <div>
+          <div role="group">
+            {renderDraftFolder(node.id, node.depth + 1)}
             {node.children.map((c) => renderTreeNode(c))}
             {node.notes.map((n) => renderNote(n, node.id))}
           </div>
@@ -597,7 +650,7 @@ export function NoteTree({
         data-drop-target-root={rootHighlighted ? "true" : "false"}
         data-drop-key={ROOT_DROP_KEY}
       >
-        {empty ? (
+        {empty && !draftFolder ? (
           searching ? (
             <EmptyState
               icon={<Search />}
@@ -624,7 +677,8 @@ export function NoteTree({
             />
           )
         ) : (
-          <div className="flex flex-col gap-px">
+          <div role="tree" aria-label={pick("Notlar", "Notes")} className="flex flex-col gap-px">
+            {renderDraftFolder(null, 0)}
             {tree.folders.map((f) => renderFolder(f))}
             {tree.notes.map((n) => renderNote(n, null))}
           </div>

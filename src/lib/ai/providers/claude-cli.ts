@@ -394,6 +394,8 @@ export class ClaudeCliChatProvider implements ChatProvider {
           fallbackModel: req.model,
         })) {
           if (event.kind === "abort") sawAbort = true;
+          // The CLI's own failure report explains a cut-off stream better.
+          if (event.kind === "error" && terminal.error) continue;
           // Keep the subscription model alias: the upstream model id would
           // make analysis runners apply API per-token pricing to a CLI turn.
           yield event.kind === "start" ? { ...event, model: req.model } : event;

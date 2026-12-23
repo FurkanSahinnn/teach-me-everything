@@ -20,17 +20,46 @@ const EXACT: Record<string, number> = {
   sonnet: 200_000,
   haiku: 200_000,
   fable: 200_000,
+  // Exact, not prefixes: sibling ids in these families have other windows.
+  "grok-4": 256_000,
+  "grok-4-0709": 256_000,
+  sonar: 128_000,
+  "sonar-pro": 200_000,
+  "glm-4-long": 1_000_000,
+  "glm-4.5": 128_000,
+  "glm-4.5-air": 128_000,
+  "glm-4.6": 200_000,
+  "glm-5": 200_000,
+  "glm-5.2": 1_000_000,
+  "glm-5.3": 1_000_000,
+  "mistral-large-latest": 1_000_000,
+  "mistral-large-4": 1_000_000,
+  "mistral-large-4-0": 1_000_000,
+  "mistral-large-2512": 256_000,
+  "mistral-medium-latest": 256_000,
+  "mistral-medium-3-5": 256_000,
+  "mistral-small-latest": 256_000,
+  "mistral-small-2603": 256_000,
+  "ministral-3b-latest": 256_000,
+  "ministral-8b-latest": 256_000,
+  "ministral-14b-latest": 256_000,
+  "codestral-latest": 128_000,
+  "codestral-2508": 128_000,
 };
 
 const PREFIXES: ReadonlyArray<readonly [string, number]> = [
   ["claude-", 200_000],
   // OpenAI's 5-series moved to 400k; the 4-series and o-series stayed at 128k
   // and 200k respectively, so they need their own entries.
+  ["gpt-6-astra", 1_050_000],
   ["gpt-5", 400_000],
+  ["gpt-4.1", 1_047_576],
+  ["gpt-oss-", 131_072],
   ["o3", 200_000],
   ["gpt-4o", 128_000],
   ["gpt-4-turbo", 128_000],
   ["gemini-3", 1_000_000],
+  ["gemini-2.5-flash", 1_048_576],
   ["llama-3.3", 128_000],
   ["llama-3.1", 128_000],
   ["deepseek", 128_000],
@@ -44,16 +73,16 @@ const PREFIXES: ReadonlyArray<readonly [string, number]> = [
 export function resolveContextWindow(modelId: string): number | null {
   const id = modelId.trim().toLowerCase();
   if (id.length === 0) return null;
-  const exact = EXACT[id];
+  // OpenRouter passthrough ids carry the upstream name after a slash
+  // (`anthropic/claude-sonnet-4.5`), so the tail is looked up as well.
+  const slash = id.indexOf("/");
+  const tail = slash > 0 ? id.slice(slash + 1) : null;
+  const exact = EXACT[id] ?? (tail === null ? undefined : EXACT[tail]);
   if (exact !== undefined) return exact;
   for (const [prefix, size] of PREFIXES) {
     if (id.startsWith(prefix)) return size;
   }
-  // OpenRouter passthrough ids carry the upstream name after a slash
-  // (`anthropic/claude-sonnet-4.5`), so retry on the tail.
-  const slash = id.indexOf("/");
-  if (slash > 0) {
-    const tail = id.slice(slash + 1);
+  if (tail !== null) {
     for (const [prefix, size] of PREFIXES) {
       if (tail.startsWith(prefix)) return size;
     }

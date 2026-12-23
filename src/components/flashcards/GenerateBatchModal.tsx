@@ -22,12 +22,11 @@ import {
 } from "@/lib/ai/content-language";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import { findChatOption } from "@/lib/ai/model-options";
-import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
-import { getPreset } from "@/lib/ai/providers/presets";
-import { findCustomEndpoint } from "@/stores/prefs";
+import { truncatedNotice } from "@/components/quiz/truncated-notice";
 import { usePrefs } from "@/stores/prefs";
 
 const COUNT_CHOICES = [5, 10, 20] as const;
@@ -145,10 +144,6 @@ export function GenerateBatchModal({
     });
   }, [chatOption?.modelId, modelId, estimateTokens, count]);
 
-  const presetId = chatOption?.presetId;
-  const preset = presetId ? getPreset(presetId) : undefined;
-  const customEndpoint = presetId?.startsWith("custom:") ? findCustomEndpoint(presetId.slice(7)) : undefined;
-  const keyless = presetId !== undefined && presetIsKeyless(presetId, customEndpoint?.baseUrl ?? preset?.baseUrl ?? "");
   const canRun = !running && Boolean(selectedSource) && Boolean(chatOption);
 
   async function handleRun(): Promise<void> {
@@ -173,21 +168,16 @@ export function GenerateBatchModal({
             : pick("Bu kaynakta chunk yok.", "Source has no chunks."),
         );
       }
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!keyless) {
-        const cred = await resolveChatCredentialForPreset(chatOption.presetId);
-        if (!cred) {
-          throw new Error(
-            pick(
-              `${chatOption.label} için anahtar yok.`,
-              `No API key stored for ${chatOption.label}.`,
-            ),
-          );
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(chatOption.presetId);
+      if (!cred) {
+        throw new Error(
+          pick(
+            `${chatOption.label} için anahtar yok.`,
+            `No API key stored for ${chatOption.label}.`,
+          ),
+        );
       }
+      const { apiKey, authKind } = cred;
       const { primary, keepEnglishTerms, translateTo } = deriveGenLocale(
         langMode,
         locale,
@@ -259,11 +249,14 @@ export function GenerateBatchModal({
       }
 
       task.signal.throwIfAborted();
+      if (result.truncated) {
+        toast(truncatedNotice(pick, result.cards.length, mode === "single" ? 1 : count));
+      }
       setProposal({ result, sourceId: selectedSource.id, langMode });
     } catch (err) {
       if (task.signal.aborted) return;
       const message =
-        err instanceof FlashcardGenError
+        err instanceof FlashcardGenError && err.code !== "truncated"
           ? `${err.code}: ${err.message}`
           : err instanceof Error
             ? err.message

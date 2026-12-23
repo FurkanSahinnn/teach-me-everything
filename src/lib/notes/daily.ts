@@ -97,6 +97,13 @@ export async function findOrCreateDailyNote(input: {
   template: string;
   locale: DailyLocale;
 }): Promise<{ note: NoteRecord; created: boolean }> {
+  // One transaction, or two quick clicks each miss the other's note.
+  return db.transaction("rw", [db.notes, db.noteFolders], async () => findOrCreate(input));
+}
+
+async function findOrCreate(
+  input: Parameters<typeof findOrCreateDailyNote>[0],
+): Promise<{ note: NoteRecord; created: boolean }> {
   const title = buildDailyTitle(input.dateString);
   const slug = `${title}.md`;
   const trimmedFolder = input.folderName.trim();

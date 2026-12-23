@@ -14,7 +14,8 @@ export const DEFAULT_VOYAGE_MODEL = "voyage-3";
 
 const DIM_BY_MODEL: Record<string, number> = {
   "voyage-3": 1024,
-  "voyage-3-large": 2048,
+  // The request sends no output_dimension, so this is the API default size.
+  "voyage-3-large": 1024,
 };
 
 const BATCH_SIZE = 96;
@@ -24,6 +25,7 @@ type EmbedBatchInput = {
   apiKey: string;
   model: string;
   input: string[];
+  inputType: "query" | "document";
   signal: AbortSignal | undefined;
 };
 
@@ -49,6 +51,7 @@ export class VoyageEmbedProvider implements EmbedProvider {
         apiKey: req.apiKey,
         model,
         input: slice,
+        inputType: req.inputType ?? "document",
         signal: req.signal,
       });
       if (vectors.length !== slice.length) {
@@ -97,7 +100,7 @@ async function embedBatch(req: EmbedBatchInput): Promise<Float32Array[]> {
         provider: "voyage",
         model: req.model,
         input: req.input,
-        input_type: "document",
+        input_type: req.inputType,
       },
       req.apiKey,
       { signal: req.signal },

@@ -141,3 +141,18 @@ describe("renameNoteTitleWithSweep — Dexie", () => {
     expect(renamedNote?.title).toBe("Renamed Title");
   });
 });
+
+// Each of these took seconds while its pattern rescanned the rest of the text
+// from every opening bracket. The bound is deliberately generous.
+describe("renameWikilink on unclosed openers", () => {
+  const within = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    expect(performance.now() - start).toBeLessThan(1000);
+  };
+
+  it("stays fast on a long run of [[", () => {
+    const text = "[[".repeat(60000);
+    within(() => renameWikilink(text, "a", "b"));
+  });
+});

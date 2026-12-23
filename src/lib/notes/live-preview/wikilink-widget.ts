@@ -44,7 +44,7 @@ export type WikilinkMatch = {
   kind: WikilinkKind;
 };
 
-const WIKILINK_RE = /\[\[([^\]\n]+?)\]\](?!\])/g;
+const WIKILINK_RE = /\[\[([^[\]\n]+?)\]\](?!\])/g;
 
 /**
  * Pure helper: scan `text` and return every wikilink match with byte

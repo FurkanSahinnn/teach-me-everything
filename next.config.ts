@@ -46,11 +46,10 @@ function workspaceDevRewrites() {
 // switches the build to a fully static bundle suitable for Tauri's webview.
 // `pageExtensions: ['tsx','jsx']` causes Next to ignore every `route.ts` —
 // the LLM proxy API routes under app/api/ai/* are out-of-scope for static
-// export (they migrate to client-side @tauri-apps/plugin-http in Phase 7.2).
+// export (the desktop app calls upstreams through @tauri-apps/plugin-http).
 // `headers()` is incompatible with `output: 'export'` and is omitted in
 // export mode; CSP is enforced via Tauri's tauri.conf.json security
-// section instead. Web/dev branch is unchanged so `npm run dev` keeps
-// working as the fallback documented in memory `project_phase7_plan.md`.
+// section instead. The web branch is for development only.
 const IS_STATIC_EXPORT = process.env.NEXT_OUTPUT_EXPORT === "true";
 
 function buildHeaders() {
@@ -84,7 +83,8 @@ function buildHeaders() {
 
   // 'unsafe-inline' on script-src is required for Next 16 hydration bootstrap;
   // switch to a per-request nonce in Phase 5 once the harness is ready.
-  // 'unsafe-eval' kept until pdfjs-dist drops its eval path.
+  // 'unsafe-eval': React's development build needs eval, and this policy only
+  // ever serves the dev server. The desktop policy does not allow it.
   const CSP_DIRECTIVES = [
     "default-src 'self'",
     `connect-src ${[...CONNECT_ORIGINS, ...LOCAL_ORIGINS].join(" ")}`,
@@ -112,6 +112,12 @@ function buildHeaders() {
         },
       ],
     },
+    // Later entries win per header key: without this the app-wide policy above
+    // would replace the research proxy's sandbox.
+    {
+      source: "/api/ai/research",
+      headers: [{ key: "Content-Security-Policy", value: "sandbox; default-src 'none'" }],
+    },
   ];
 }
 
@@ -122,8 +128,7 @@ const nextConfig: NextConfig = IS_STATIC_EXPORT
       images: { unoptimized: true },
       trailingSlash: true,
       // Excludes app/api/**/route.ts from the static-export build.
-      // Phase 7.2 migrates those LLM proxy endpoints to client-side
-      // @tauri-apps/plugin-http calls (no CORS, no fetch limit).
+      // The desktop app calls upstreams through @tauri-apps/plugin-http.
       pageExtensions: ["tsx", "jsx"],
       // Static export does not run middleware; relax type-check that
       // would otherwise fail on dynamic catch-alls without params.

@@ -8,10 +8,8 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset, resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
 import { findChatOption } from "@/lib/ai/model-options";
-import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
-import { getPreset } from "@/lib/ai/providers/presets";
 import {
   estimateStudyJournalCost,
   generateStudyJournalMeta,
@@ -22,7 +20,7 @@ import {
   type CreateStudyJournalEntryInput,
 } from "@/lib/db/study";
 import type { StudySourceRef } from "@/lib/study/types";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 import { useVault } from "@/stores/vault";
 
 export type SaveJournalEntryDraft = {
@@ -105,7 +103,6 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
   const masterKey = useVault((s) => s.masterKey);
   const modelId = usePrefs((s) => s.modelBindings.quick);
   const locale = usePrefs((s) => s.locale);
-  const customEndpoint = findCustomEndpoint(modelId.split("::")[0] ?? "");
 
   const [title, setTitle] = useState("");
   const [tagsText, setTagsText] = useState("");
@@ -129,9 +126,7 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
   }
 
   const chatOption = findChatOption(modelId);
-  const preset = chatOption ? getPreset(chatOption.presetId) : undefined;
-  const baseUrl = customEndpoint?.baseUrl ?? preset?.baseUrl;
-  const isLocal = Boolean(baseUrl && isLocalUrl(baseUrl));
+  const isLocal = chatOption ? resolvePresetEndpoint(chatOption.presetId).keyless : false;
   const isVaultLocked = !masterKey;
 
   const estimatedCost = useMemo(() => {
@@ -167,29 +162,16 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
     const ctl = new AbortController();
     cancelRef.current = ctl;
     try {
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        if (!masterKey) {
-          throw new Error(
-            pick(
-              "Vault kilitli. Önce master parolayı gir.",
-              "Vault is locked. Unlock first.",
-            ),
-          );
-        }
-        const cred = await resolveChatCredentialForPreset(chatOption.presetId);
-        if (!cred) {
-          throw new Error(
-            pick(
-              `${chatOption.label} için anahtar yok. Settings → Anahtarlar üzerinden ekle.`,
-              `No API key stored for ${chatOption.label}. Add one in Settings → Keys.`,
-            ),
-          );
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(chatOption.presetId);
+      if (!cred) {
+        throw new Error(
+          pick(
+            `${chatOption.label} için anahtar yok. Ayarlar → Sağlayıcılar üzerinden ekle.`,
+            `No API key stored for ${chatOption.label}. Add one in Settings → Providers.`,
+          ),
+        );
       }
+      const { apiKey, authKind } = cred;
       const result = await generateStudyJournalMeta({
         workspace: draft.workspace,
         ...(draft.source ? { source: draft.source } : {}),
@@ -242,12 +224,17 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
       const cleanedSummary = summary.trim();
       // Prepend the AI-suggested summary as a quoted block so the saved
       // answer still carries it without losing the original Markdown body.
-      const combinedAnswer = cleanedSummary
+      const answer = cleanedSummary
         ? `> ${cleanedSummary.replace(/\n+/g, "\n> ")}\n\n${draft.answerMarkdown}`
         : draft.answerMarkdown;
+      // The record has no title field: the question is stored as asked, and a
+      // title that says something else travels with the answer.
+      const combinedAnswer = cleanedTitle === defaultTitleFrom(draft.question)
+        ? answer
+        : `**${cleanedTitle}**\n\n${answer}`;
       const input: CreateStudyJournalEntryInput = {
         workspaceId: draft.workspaceId,
-        question: cleanedTitle,
+        question: draft.question,
         answerMarkdown: combinedAnswer,
         sourceRefs: draft.sourceRefs,
         tags: cleanedTags,
@@ -439,7 +426,7 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
                 rows={3}
-                className="w-full rounded-[10px] border border-rule bg-paper-1 p-2 text-[12.5px] leading-5 text-ink-1 outline-none focus:border-accent"
+                className="w-full rounded-[10px] border border-rule bg-paper p-2 text-[12.5px] leading-5 text-ink outline-none focus:border-accent"
                 data-testid="journal-summary-input"
               />
             </div>
@@ -448,7 +435,7 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
           {!chatOption ? (
             <div className="rounded border border-dashed border-warn/40 bg-paper-2 p-3 text-[11.5px] text-warn">
               {pick(
-                "AI önerisi için Settings → Models'tan bir hızlı model seç.",
+                "AI önerisi için Ayarlar → Modeller'den bir hızlı model seç.",
                 "Pick a quick model in Settings → Models for AI suggestions.",
               )}
             </div>

@@ -10,6 +10,7 @@
  * module orthogonal to those.
  */
 
+import { Annotation } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 export const DEFAULT_AUTOSAVE_MS = 800;
@@ -25,9 +26,9 @@ export function countWords(markdown: string): number {
 
   let text = markdown.replace(/```[\s\S]*?```/g, " ");
   text = text.replace(/`[^`\n]+`/g, " ");
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, " $1 ");
-  text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  text = text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target, alias) =>
+  text = text.replace(/!\[([^[\]]*)\]\((?:[^)\]]|\](?!\())*\)/g, " $1 ");
+  text = text.replace(/\[([^[\]]+)\]\((?:[^)\]]|\](?!\())*\)/g, "$1");
+  text = text.replace(/\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g, (_m, target, alias) =>
     (alias ?? target) as string,
   );
   text = text.replace(/^[ \t]*(#{1,6}|>)\s+/gm, "");
@@ -97,6 +98,9 @@ export function createDebouncedSaver<T>(
   };
 }
 
+/** Marks a transaction that brings in stored content, which must not be saved back. */
+export const externalDocSync = Annotation.define<boolean>();
+
 export type AutosaveOptions = {
   onSave: (doc: string) => void | Promise<void>;
   delayMs?: number;
@@ -115,9 +119,10 @@ export function autosaveExtension(opts: AutosaveOptions) {
     const saver = createDebouncedSaver<string>(opts.onSave, delayMs);
     return {
       update(update: ViewUpdate) {
-        if (update.docChanged) {
-          saver.schedule(update.state.doc.toString());
-        }
+        if (!update.docChanged) return;
+        // A save still queued from before an external refresh would revert it.
+        if (update.transactions.some((tr) => tr.annotation(externalDocSync))) saver.cancel();
+        else saver.schedule(update.state.doc.toString());
       },
       destroy() {
         void saver.flush();

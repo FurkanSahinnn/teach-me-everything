@@ -65,13 +65,18 @@ function friendlyAnalysisError(
       );
     case "no_credential":
       return pick(
-        "Seçili analiz modeli için API anahtarı yok. Ayarlar → API anahtarlarından ekle.",
-        "No API key for the selected analysis model. Add one in Settings → API keys.",
+        "Seçili analiz modeli için API anahtarı yok. Ayarlar → Sağlayıcılar'dan ekle.",
+        "No API key for the selected analysis model. Add one in Settings → Providers.",
       );
     case "unknown_model":
       return pick(
-        "Seçili analiz modeli artık kayıtlı değil. Ayarlar → Varsayılan modeller'den güncelle.",
-        "The selected analysis model is no longer registered. Update it in Settings → Default models.",
+        "Seçili analiz modeli artık kayıtlı değil. Ayarlar → Modeller'den güncelle.",
+        "The selected analysis model is no longer registered. Update it in Settings → Models.",
+      );
+    case "truncated":
+      return pick(
+        "Model yanıtı yarıda kesildi (çıktı sınırına ulaşıldı). Başka bir model seçip tekrar dene.",
+        "The model's answer was cut off (output limit reached). Pick another model and retry.",
       );
     case "aborted":
       return pick("Analiz iptal edildi.", "Analysis cancelled.");

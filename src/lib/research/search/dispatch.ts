@@ -12,6 +12,7 @@
 // "search failed").
 
 import { getApiKey } from "@/lib/db/api-keys-repo";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { getSearchProvider } from "./registry";
 import {
   getKeyProvidersForSearch,
@@ -176,7 +177,7 @@ export async function searchWithFallback(
       attempted.push({
         id: entry.id,
         status: "error",
-        error: err instanceof Error ? err.message : String(err),
+        error: redactSecrets(err instanceof Error ? err.message : String(err), apiKey),
       });
       // continue to next provider
     }

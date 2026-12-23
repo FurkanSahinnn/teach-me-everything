@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { type CSSProperties, type MouseEvent, useEffect, useMemo, useRef } from "react";
 import { MarkdownPreview } from "@/components/markdown/MarkdownPreview";
 import type { WikilinkClickDetail } from "@/lib/notes/live-preview";
+import { isRemoteUrl } from "@/lib/markdown/remote-url";
 import { markdownTarget } from "@/lib/obsidian/markdown";
 import { parseWikilinkTarget } from "@/lib/notes/live-preview/wikilink-widget";
 
@@ -55,7 +56,7 @@ export function NoteReadingView({ content, width, fontSize, onWikilinkClick, vau
     const link = (event.target as HTMLElement | null)?.closest<HTMLElement>(vault ? "[data-wikilink],a[href]" : "[data-wikilink]");
     if (!link) return;
     const href = link.getAttribute("href") ?? "";
-    if (vault && !link.hasAttribute("data-wikilink") && /^(https?:|mailto:)/i.test(href)) return;
+    if (vault && !link.hasAttribute("data-wikilink") && (isRemoteUrl(href) || /^mailto:/i.test(href))) return;
     event.preventDefault();
     const heading = link.getAttribute("data-wikilink-heading");
     const raw = (link.getAttribute("data-wikilink") ?? markdownTarget(href)) + (heading ? "#" + heading : "");

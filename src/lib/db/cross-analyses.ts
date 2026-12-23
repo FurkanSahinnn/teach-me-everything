@@ -1,6 +1,7 @@
 import type { UpdateSpec } from "dexie";
 
 import { newId } from "@/lib/utils/id";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { db } from "./schema";
 import type {
   AnalysisTargetLang,
@@ -125,10 +126,10 @@ export async function setCrossAnalysisStatus(
     ...(extra?.usage !== undefined ? { usage: extra.usage } : {}),
     ...(extra?.papers !== undefined ? { papers: extra.papers } : {}),
     ...(extra?.fallbackReason !== undefined
-      ? { fallbackReason: extra.fallbackReason }
+      ? { fallbackReason: extra.fallbackReason && redactSecrets(extra.fallbackReason) }
       : {}),
     ...(extra?.errorMessage !== undefined
-      ? { errorMessage: extra.errorMessage }
+      ? { errorMessage: extra.errorMessage && redactSecrets(extra.errorMessage) }
       : {}),
   });
 }

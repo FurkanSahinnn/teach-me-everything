@@ -1,5 +1,6 @@
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
+import { deleteVaultRowsByWorkspace } from "./vault-files";
 import type { WorkspaceRecord } from "./types";
 
 export type WorkspaceInput = {
@@ -12,7 +13,11 @@ export type WorkspaceInput = {
   goalEn?: string;
 };
 
-export type WorkspacePatch = Partial<Omit<WorkspaceInput, "id">>;
+// An explicit `undefined` goal removes the stored one.
+export type WorkspacePatch = Partial<Omit<WorkspaceInput, "id" | "goal" | "goalEn">> & {
+  goal?: string | undefined;
+  goalEn?: string | undefined;
+};
 
 export async function createWorkspace(
   input: WorkspaceInput,
@@ -87,6 +92,10 @@ export async function deleteWorkspace(id: string): Promise<void> {
       db.roadmaps,
       db.roadmapNodes,
       db.roadmapEdges,
+      db.articleAnalyses,
+      db.crossAnalyses,
+      db.vaultFiles,
+      db.vaultWorkspaces,
     ],
     async () => {
       // Heavy/related rows keyed by a *parent* id (not workspaceId) must be
@@ -118,6 +127,10 @@ export async function deleteWorkspace(id: string): Promise<void> {
         await db.roadmapEdges.where("roadmapId").anyOf(roadmapIds).delete();
       }
       await db.roadmaps.where("workspaceId").equals(id).delete();
+      await db.articleAnalyses.where("workspaceId").equals(id).delete();
+      await db.crossAnalyses.where("workspaceId").equals(id).delete();
+      // Only the links go; the files stay in the folder.
+      await deleteVaultRowsByWorkspace(id);
       await db.obsidianRuns.where("workspaceId").equals(id).delete();
       await db.obsidianAssets.where("workspaceId").equals(id).delete();
       await db.obsidianVaults.where("workspaceId").equals(id).delete();

@@ -276,7 +276,7 @@ describe("POST /api/ai/chat-oauth", () => {
     expect(msg).toMatch(/Claude Code CLI bulunamadı/);
   });
 
-  it("honours pathToClaudeCodeExecutable override when provided in body", async () => {
+  it("never takes an executable path from the request body", async () => {
     scenario = async function* () {
       yield { type: "stream_event", event: { type: "message_stop" } };
     };
@@ -287,9 +287,7 @@ describe("POST /api/ai/chat-oauth", () => {
         pathToClaudeCodeExecutable: "/usr/local/bin/claude",
       }),
     );
-    expect(lastQueryArgs!.options.pathToClaudeCodeExecutable).toBe(
-      "/usr/local/bin/claude",
-    );
+    expect(lastQueryArgs!.options).not.toHaveProperty("pathToClaudeCodeExecutable");
   });
 
   it("emits a tme_sdk_result frame with cost/usage when SDK yields a result", async () => {

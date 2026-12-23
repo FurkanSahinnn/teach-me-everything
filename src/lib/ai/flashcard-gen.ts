@@ -7,14 +7,15 @@ import {
   type FlashcardGenCard,
   type FlashcardGenInput,
 } from "@/lib/ai/prompts/flashcard-gen";
+import { MIN_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 
 export type RunFlashcardGenArgs = FlashcardGenInput & {
   /** Stored modelBindings.flashcardGen string. */
   modelId: string;
-  /** Vault-decrypted API key. Empty string only allowed for local providers
+  /** Stored API key. Empty string only allowed for local providers
    *  (the adapter handles header omission). */
   apiKey: string;
   /** Anthropic only: which credential kind apiKey is. "oauth" routes through
@@ -31,6 +32,8 @@ export type RunFlashcardGenResult = {
   usage: Usage;
   /** USD estimate using the snapshot in `pricing.ts`. 0 for free / local. */
   estimatedCostUsd: number;
+  /** The answer hit the output limit: only the complete cards are returned. */
+  truncated?: boolean;
   /** Resolved upstream model string (mostly the same as `modelId`). */
   model: string;
 };
@@ -42,7 +45,8 @@ class FlashcardGenError extends Error {
       | "stream_error"
       | "parse_error"
       | "no_cards"
-      | "aborted",
+      | "aborted"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -58,7 +62,7 @@ export { FlashcardGenError };
  * providers and free-tier models price to $0 across the board.
  */
 export function estimateCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -124,7 +128,7 @@ export async function runFlashcardGen(
             : `Please produce exactly ${count} cards from the source above, conforming to the schema.`,
       },
     ],
-    maxTokens: Math.max(800, count * 220),
+    maxTokens: Math.max(MIN_OUTPUT_TOKENS, count * 220 + 2_000),
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -132,6 +136,7 @@ export async function runFlashcardGen(
   let buffer = "";
   let model = upstreamModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -142,6 +147,7 @@ export async function runFlashcardGen(
       } else if (event.kind === "delta") {
         // Final message_delta event carries authoritative usage totals.
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new FlashcardGenError(
           "stream_error",
@@ -159,10 +165,13 @@ export async function runFlashcardGen(
     );
   }
 
+  const truncated = isOutputTruncated(stopReason);
+  const cutOff = () => new FlashcardGenError("truncated", truncatedOutputMessage(args.locale));
   let parsed;
   try {
     parsed = parseFlashcardGenOutput(buffer);
   } catch (err) {
+    if (truncated) throw cutOff();
     throw new FlashcardGenError(
       "parse_error",
       err instanceof Error ? err.message : String(err),
@@ -171,11 +180,13 @@ export async function runFlashcardGen(
 
   const cards = dedupeFlashcardCards(parsed.cards).slice(0, count);
   if (cards.length === 0) {
+    if (truncated) throw cutOff();
     throw new FlashcardGenError("no_cards", "Model returned no usable cards");
   }
 
   return {
     cards,
+    ...(truncated ? { truncated } : {}),
     usage,
     estimatedCostUsd: estimateCost(model, usage),
     model,

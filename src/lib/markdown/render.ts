@@ -7,6 +7,7 @@ import { balanceCodeFences } from "./balance-code-fences";
 import { type CodeStylerLabels, renderStyledFence } from "./code-styler";
 import { inlineHtmlAllowlistPlugin } from "./inline-html-allowlist";
 import { obsidianPlugin } from "./obsidian-plugins";
+import { isRemoteUrl, remoteHost } from "./remote-url";
 
 /**
  * Markdown → HTML using the same engine stack VS Code's preview uses:
@@ -63,11 +64,30 @@ md.use(obsidianPlugin);
 // toolbar — exact shapes only, `html: false` still applies to everything else.
 md.use(inlineHtmlAllowlistPlugin);
 
-// Imported notes are untrusted. Never let an image fetch a remote URL
-// or resolve a local path against the app origin. The reader handles clicks.
+const REMOTE_IMAGE =
+  "markdown-remote-image inline-flex items-baseline gap-1 rounded-[6px] border border-dashed border-rule-strong bg-paper-2 px-2 py-0.5 text-[0.9em] text-ink-3";
+
+// Imported and model-written text is untrusted: a remote image is a request the
+// reader never asked for, so it is shown as a link naming the host. Vault notes
+// additionally never resolve a local path against the app origin; the reader
+// handles their clicks.
 const defaultImage = md.renderer.rules.image!;
 md.renderer.rules.image = (tokens, idx, options, env: MarkdownEnv, self) => {
-  if (!env.vault) return defaultImage(tokens, idx, options, env, self);
+  if (!env.vault) {
+    const url = tokens[idx]?.attrGet("src") ?? "";
+    if (!isRemoteUrl(url)) return defaultImage(tokens, idx, options, env, self);
+    const alt = tokens[idx]?.content ?? "";
+    const text = md.utils.escapeHtml([alt, remoteHost(url)].filter(Boolean).join(" · ")) + " ↗";
+    // Inside a link the image must not become a second, nested link.
+    const before = tokens.slice(0, idx);
+    const linked =
+      before.filter((t) => t.type === "link_open").length > before.filter((t) => t.type === "link_close").length;
+    const safeUrl = md.utils.escapeHtml(url);
+    const attrs = `class="${REMOTE_IMAGE}" data-alt="${md.utils.escapeHtml(alt)}" title="${safeUrl}"`;
+    return linked
+      ? `<span ${attrs}>${text}</span>`
+      : `<a ${attrs} href="${safeUrl}" target="_blank" rel="noreferrer">${text}</a>`;
+  }
   const src = md.utils.escapeHtml(markdownTarget(tokens[idx]?.attrGet("src") ?? ""));
   const label = md.utils.escapeHtml(tokens[idx]?.content ?? "") || src;
   return '<button type="button" class="wikilink" data-wikilink="' + src + '">' + label + '</button>';
@@ -94,7 +114,7 @@ const defaultLinkOpen =
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
   const href = token?.attrGet("href") ?? "";
-  if (token && /^https?:\/\//i.test(href)) {
+  if (token && isRemoteUrl(href)) {
     token.attrSet("target", "_blank");
     token.attrSet("rel", "noreferrer");
   }
@@ -104,7 +124,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 // `[§ref]` / `[Â§ref]` citations → a button the host wires up via event
 // delegation (data-citation-ref). Registered before `link` so the bracket is
 // claimed as a citation, not a link.
-const CITATION_RE = /^\[(?:Â§|§)([^\]]+)\]/;
+const CITATION_RE = /^\[(?:Â§|§)([^[\]]+)\]/;
 md.inline.ruler.before("link", "citation", (state, silent) => {
   if (state.src.charCodeAt(state.pos) !== 0x5b /* [ */) return false;
   const m = CITATION_RE.exec(state.src.slice(state.pos));

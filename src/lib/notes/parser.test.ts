@@ -161,3 +161,18 @@ describe("extractTitle", () => {
     expect(extractTitle("#   Spaced Heading   ")).toBe("Spaced Heading");
   });
 });
+
+// Each of these took seconds while its pattern rescanned the rest of the text
+// from every opening bracket. The bound is deliberately generous.
+describe("extractWikilinks on unclosed openers", () => {
+  const within = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    expect(performance.now() - start).toBeLessThan(1000);
+  };
+
+  it("stays fast on a long run of [[", () => {
+    const text = "[[".repeat(60000);
+    within(() => extractWikilinks(text));
+  });
+});

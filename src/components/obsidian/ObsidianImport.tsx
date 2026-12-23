@@ -172,7 +172,7 @@ function Wizard({ title, workspaceId, close }: { title: string; workspaceId: str
     {busy ? <div className="space-y-4 py-6 text-sm" role="status">
       <p className="font-semibold">{busy === "reading" ? pick("Kasa taranıyor…", "Scanning vault…") : busy === "paused" ?
         pick("Duraklatıldı", "Paused") : pick("Dosyalar kaydediliyor…", "Saving files…")}</p>
-      <progress className="h-2 w-full accent-[var(--accent)]" max={total || 1} value={total ? done : undefined} />
+      <progress className="h-2 w-full accent-[var(--color-accent)]" max={total || 1} value={total ? done : undefined} />
       {!!total && <p className="text-xs tabular-nums text-ink-3">{done} / {total}</p>}
     </div> : result ? <div className="space-y-4">
       <h3 className="flex items-center gap-2 font-semibold"><CheckCircle2 size={20} className="text-accent-ink"/>{result.name} · {pick("Aktarım tamamlandı", "Import complete")}</h3>

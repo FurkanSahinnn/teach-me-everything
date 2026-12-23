@@ -14,6 +14,7 @@
 // the override before falling through to the real plugin.
 
 import { isTauriEnvWithOverride } from "@/lib/tauri/env";
+import { detectSeparator } from "./paths";
 
 export class VaultFsError extends Error {
   readonly cause?: unknown;
@@ -47,6 +48,7 @@ export type VaultFsImpl = {
   exists: (path: string) => Promise<boolean>;
   readTextFile: (path: string) => Promise<string>;
   stat: (path: string) => Promise<VaultFileStat>;
+  lstat: (path: string) => Promise<VaultFileStat>;
   readDir: (path: string) => Promise<VaultDirEntry[]>;
   remove: (path: string, opts?: { recursive?: boolean }) => Promise<void>;
   rename: (oldPath: string, newPath: string) => Promise<void>;
@@ -65,6 +67,13 @@ const defaultNoopImpl: VaultFsImpl = {
   exists: async () => false,
   readTextFile: async () => "",
   stat: async () => ({
+    size: 0,
+    mtimeMs: null,
+    isDirectory: false,
+    isFile: false,
+    isSymlink: false,
+  }),
+  lstat: async () => ({
     size: 0,
     mtimeMs: null,
     isDirectory: false,
@@ -92,6 +101,20 @@ export function _setVaultFsForTests(impl: Partial<VaultFsImpl> | null): void {
   testOverride = impl ? { ...defaultNoopImpl, ...impl } : null;
 }
 
+function toStat(info: import("@tauri-apps/plugin-fs").FileInfo): VaultFileStat {
+  const mtime = info.mtime;
+  return {
+    size: info.size,
+    mtimeMs:
+      mtime instanceof Date && !Number.isNaN(mtime.getTime())
+        ? mtime.getTime()
+        : null,
+    isDirectory: info.isDirectory,
+    isFile: info.isFile,
+    isSymlink: info.isSymlink,
+  };
+}
+
 async function loadImpl(): Promise<VaultFsImpl> {
   if (testOverride) return testOverride;
   if (!isTauriEnvWithOverride()) {
@@ -109,20 +132,8 @@ async function loadImpl(): Promise<VaultFsImpl> {
     mkdir: (path, opts) => fs.mkdir(path, { recursive: opts?.recursive ?? false }),
     exists: (path) => fs.exists(path),
     readTextFile: (path) => fs.readTextFile(path),
-    stat: async (path) => {
-      const info = await fs.stat(path);
-      const mtime = info.mtime;
-      return {
-        size: info.size,
-        mtimeMs:
-          mtime instanceof Date && !Number.isNaN(mtime.getTime())
-            ? mtime.getTime()
-            : null,
-        isDirectory: info.isDirectory,
-        isFile: info.isFile,
-        isSymlink: info.isSymlink,
-      };
-    },
+    stat: async (path) => toStat(await fs.stat(path)),
+    lstat: async (path) => toStat(await fs.lstat(path)),
     readDir: async (path) => {
       const entries = await fs.readDir(path);
       return entries.map((entry) => ({
@@ -189,6 +200,72 @@ export async function pathExists(path: string): Promise<boolean> {
   }
 }
 
+// ENOENT, and Windows' "path not found". Anything else (denied, offline share,
+// outside the fs scope) does not prove that the file is gone.
+const NOT_FOUND = /\(os error [23]\)/;
+
+async function statOrNull(path: string, method: "stat" | "lstat"): Promise<VaultFileStat | null> {
+  const impl = await loadImpl();
+  try {
+    return await impl[method](path);
+  } catch (err) {
+    if (NOT_FOUND.test(String(err))) return null;
+    throw new VaultFsError(`cannot check ${path}`, { cause: err, path });
+  }
+}
+
+/**
+ * Like `pathExists`, but only "not found" is false; a failure to look throws.
+ * Built on `stat`: Tauri's `exists` answers false for any error.
+ */
+export async function pathPresent(path: string): Promise<boolean> {
+  return (await statOrNull(path, "stat")) !== null;
+}
+
+/** The entry itself, links not followed; null only when there is none. */
+export function lstatPath(path: string): Promise<VaultFileStat | null> {
+  return statOrNull(path, "lstat");
+}
+
+export class VaultUnreachableError extends VaultFsError {
+  constructor(root: string) {
+    super(`Vault folder is not reachable: ${root}`, { path: root });
+  }
+}
+
+export class VaultLinkError extends VaultFsError {
+  constructor(path: string) {
+    super(`${path} is a link; sync does not follow links`, { path });
+  }
+}
+
+/**
+ * The stat of `root` + `segments`, or null when it does not exist. Throws when
+ * any part below the root is a link or junction: it may lead out of the folder
+ * the user chose, so it counts as unreadable, never as absent. The root itself
+ * may be a link. `plain` remembers directories already checked.
+ */
+export async function statWithin(
+  root: string,
+  segments: readonly string[],
+  plain?: Set<string>,
+): Promise<VaultFileStat | null> {
+  const sep = detectSeparator(root);
+  let path = root.replace(/[\\/]+$/, "");
+  let info: VaultFileStat | null = null;
+  for (const [i, segment] of segments.entries()) {
+    // Not joinPath: it trims, and a name on disk may start or end with a space.
+    path = `${path}${sep}${segment}`;
+    const last = i === segments.length - 1;
+    if (!last && plain?.has(path)) continue;
+    info = await lstatPath(path);
+    if (info === null) return null;
+    if (info.isSymlink) throw new VaultLinkError(path);
+    if (info.isDirectory) plain?.add(path);
+  }
+  return info;
+}
+
 export async function openDirectoryDialog(opts?: {
   defaultPath?: string;
   title?: string;
@@ -221,16 +298,6 @@ export async function readTextFile(path: string): Promise<string> {
       cause: err,
       path,
     });
-  }
-}
-
-export async function statPath(path: string): Promise<VaultFileStat> {
-  try {
-    const impl = await loadImpl();
-    return await impl.stat(path);
-  } catch (err) {
-    if (err instanceof VaultFsError) throw err;
-    throw new VaultFsError(`stat failed at ${path}`, { cause: err, path });
   }
 }
 

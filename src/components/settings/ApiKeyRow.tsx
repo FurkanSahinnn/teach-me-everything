@@ -3,10 +3,11 @@
 import { Check, Lock, ShieldCheck, Trash2 } from "@/components/icons";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
+import { useIsTauri } from "@/hooks/useIsTauri";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { testApiKey } from "@/lib/ai/upstream/test-key";
-import { isKeychainAvailable } from "@/lib/crypto/keychain";
 import { Button } from "@/components/ui/Button";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 import { Chip } from "@/components/ui/Chip";
 import { Input } from "@/components/ui/Input";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -83,7 +84,7 @@ export function AnthropicPreferenceRow() {
 
 export function VaultBanner() {
   const pick = useLocalePick();
-  const keychainBacked = isKeychainAvailable();
+  const keychainBacked = useIsTauri();
   // Phase 9 — Two flavours, both read-only:
   //   • Tauri  → "Keys stored in OS keychain" (existing 8.D pill).
   //   • Web    → "Dev mode: keys are stored unencrypted in local storage."
@@ -343,7 +344,8 @@ export function ApiKeyRow({
             {pick("Hata", "Error")}
             {test.status ? ` · ${test.status}` : ""}:
           </span>{" "}
-          <span className="font-mono text-[11.5px]">{test.error}</span>
+          {/* Exa, Brave and others have no recognisable key shape, so drop the exact value too. */}
+          <span className="font-mono text-[11.5px]">{redactSecrets(test.error, value)}</span>
         </div>
       ) : null}
       {test.kind === "skip" ? (

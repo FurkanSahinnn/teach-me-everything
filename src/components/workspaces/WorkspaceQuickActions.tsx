@@ -32,9 +32,16 @@ export function WorkspaceQuickActions({ workspaceId, firstSourceHref, sourceTitl
         ? t("quick_cards_none_due")
         : t("quick_cards_due", { count: stats.dueFlashcardCount });
 
-  const quizSubtitle = stats.lastQuiz
-    ? t("quick_quiz_last", { correct: stats.lastQuiz.correct, total: stats.lastQuiz.total })
-    : t("quick_quiz_none");
+  const { lastQuiz } = stats;
+  const quizSubtitle = !lastQuiz
+    ? t("quick_quiz_none")
+    : lastQuiz.ungraded
+      ? t("quick_quiz_last_ungraded", {
+          correct: lastQuiz.correct,
+          total: lastQuiz.total - lastQuiz.ungraded,
+          ungraded: lastQuiz.ungraded,
+        })
+      : t("quick_quiz_last", { correct: lastQuiz.correct, total: lastQuiz.total });
 
   const mapSubtitle =
     stats.conceptCount === 0

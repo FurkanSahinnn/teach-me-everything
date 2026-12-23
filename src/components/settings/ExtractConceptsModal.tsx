@@ -18,11 +18,10 @@ import {
   type ContentLangMode,
 } from "@/lib/ai/content-language";
 import { findChatOption } from "@/lib/ai/model-options";
-import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
-import { getPreset } from "@/lib/ai/providers/presets";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 
 const ALL = "__all__";
 
@@ -49,6 +48,8 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
     defaultContentLangMode(aiResponseLocale, locale),
   );
   const [estimateTokens, setEstimateTokens] = useState(0);
+  // Set when some batches failed, so a partial graph is not mistaken for a full one.
+  const [partialRun, setPartialRun] = useState<{ done: number; total: number } | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number }>({
     done: 0,
@@ -63,7 +64,10 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (open) setLangMode(defaultContentLangMode(aiResponseLocale, locale));
+    if (open) {
+      setLangMode(defaultContentLangMode(aiResponseLocale, locale));
+      setPartialRun(null);
+    }
   }
 
   const readySources = useMemo(
@@ -94,14 +98,6 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
   }, [open, selectedScope, readySources]);
 
   const chatOption = useMemo(() => findChatOption(modelId), [modelId]);
-  const presetId = chatOption?.presetId;
-  const preset = presetId ? getPreset(presetId) : undefined;
-  const customEndpoint =
-    typeof presetId === "string" && presetId.startsWith("custom:")
-      ? findCustomEndpoint(presetId.slice("custom:".length))
-      : undefined;
-  const baseUrl = customEndpoint?.baseUrl ?? preset?.baseUrl;
-  const keyless = presetId !== undefined && presetIsKeyless(presetId, baseUrl ?? "");
 
   const estimatedCost = useMemo(() => {
     return estimateConceptExtractCost(chatOption?.modelId ?? modelId, {
@@ -119,25 +115,21 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
   async function handleRun(): Promise<void> {
     if (!canRun || !chatOption || cancelRef.current) return;
     setRunning(true);
+    setPartialRun(null);
     setProgress({ done: 0, total: 0 });
     const ctl = new AbortController();
     cancelRef.current = ctl;
     try {
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!keyless) {
-        const cred = await resolveChatCredentialForPreset(chatOption.presetId);
-        if (!cred) {
-          throw new Error(
-            pick(
-              `${chatOption.label} için anahtar yok.`,
-              `No API key stored for ${chatOption.label}.`,
-            ),
-          );
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(chatOption.presetId);
+      if (!cred) {
+        throw new Error(
+          pick(
+            `${chatOption.label} için anahtar yok.`,
+            `No API key stored for ${chatOption.label}.`,
+          ),
+        );
       }
+      const { apiKey, authKind } = cred;
       // Map the picker choice to generation params: the single language the
       // canonical extraction runs in, whether to keep English terms, and (for
       // "both") which language to translate the result into afterwards.
@@ -175,6 +167,10 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
             "Some concepts couldn't be translated and kept the source language.",
           ),
         });
+      }
+      if (result.partial) {
+        setPartialRun({ done: result.completedBatches, total: result.totalBatches });
+        return;
       }
       toast({
         variant: "success",
@@ -265,13 +261,23 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
               )}
               {running
                 ? pick("Çıkarılıyor…", "Extracting…")
-                : pick("Çıkar", "Extract")}
+                : partialRun
+                  ? pick("Tekrar çalıştır", "Run again")
+                  : pick("Çıkar", "Extract")}
             </Button>
           </div>
         </div>
       }
     >
       <div className="space-y-4">
+        {partialRun ? (
+          <div role="alert" className="rounded border border-warn/45 bg-paper-2 p-3 text-[13px] text-ink">
+            {pick(
+              `${partialRun.done}/${partialRun.total} bölüm işlendi. Kalan bölümler başarısız oldu; harita eksik olabilir. Tamamlamak için tekrar çalıştır.`,
+              `${partialRun.done}/${partialRun.total} parts processed. The rest failed, so the map may be incomplete. Run again to fill it in.`,
+            )}
+          </div>
+        ) : null}
         {readySources.length === 0 ? (
           <div className="rounded border border-dashed border-rule bg-paper-2 p-4 text-center text-[13px] text-ink-3">
             {pick(
@@ -351,7 +357,7 @@ export function ExtractConceptsModal({ open, onClose, workspaceId }: Props) {
               </code>
             </span>
             <span className="font-mono text-[11px]">
-              ~{estimateTokens.toLocaleString()}{" "}
+              ~{estimateTokens.toLocaleString(pick("tr", "en"))}{" "}
               {pick("girdi tokenı", "input tokens")}
             </span>
           </div>

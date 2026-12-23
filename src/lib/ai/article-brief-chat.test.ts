@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArticleAnalysisRecord } from "@/lib/article-analysis/types";
 import type { StreamEvent } from "./providers/types";
 
+let stopReason = "end_turn";
 let response = "";
 vi.mock("./providers/registry", () => ({
   getChatProvider: () => ({ streamChat: () => ({
     abort: () => undefined,
-    events: (async function* (): AsyncGenerator<StreamEvent> { yield { kind: "text", delta: response }; })(),
+    events: (async function* (): AsyncGenerator<StreamEvent> { yield { kind: "text", delta: response }; yield { kind: "delta", stopReason, usage: {} }; })(),
   }) }),
 }));
 vi.mock("@/lib/ai/anthropic-credential", () => ({ resolveChatCredentialForPreset: async () => ({ apiKey: "test-key" }) }));
@@ -27,7 +28,7 @@ const analysis = {
   },
 } as ArticleAnalysisRecord;
 
-beforeEach(() => { response = ""; });
+beforeEach(() => { response = ""; stopReason = "end_turn"; });
 
 describe("analysis assistant", () => {
   it("answers with locally checked paper passages", async () => {
@@ -53,5 +54,12 @@ describe("analysis assistant", () => {
       expect(result.text).toBe("Here is a plain-text explanation of the paper's methodology.");
       expect(result.citations).toEqual([]);
     }
+  });
+
+  it("does not present a cut-off reply as a complete answer", async () => {
+    stopReason = "max_tokens";
+    response = '{"text":"It comp';
+    await expect(runBriefChat({ analysis, question: "What did it compare?", mode: "answer" }))
+      .rejects.toThrow(/yarıda kesildi|cut off/);
   });
 });

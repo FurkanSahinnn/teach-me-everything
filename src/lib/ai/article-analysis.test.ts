@@ -29,7 +29,7 @@ vi.mock("@/lib/ai/anthropic-credential", () => ({
   resolveChatCredentialForPreset: (p: string) => resolveCredMock(p),
 }));
 
-const { runArticleAnalysis, ArticleAnalysisError, MAP_CONCURRENCY } =
+const { runArticleAnalysis, runArticleBrief, ArticleAnalysisError, MAP_CONCURRENCY } =
   await import("./article-analysis");
 const { encodeChatModelBinding } = await import("./model-options");
 
@@ -306,6 +306,24 @@ beforeEach(() => {
   getSourceMock.mockResolvedValue(source());
   listChunksBySourceMock.mockResolvedValue(chunks());
   getChatProviderMock.mockReturnValue(routingProvider({}));
+});
+
+describe("runArticleBrief", () => {
+  it("reports a cut-off brief as truncated", async () => {
+    getChatProviderMock.mockReturnValue({
+      streamChat: () => ({
+        abort: () => undefined,
+        events: (async function* (): AsyncGenerator<StreamEvent> {
+          yield { kind: "text", delta: '{"paperType":"emp' };
+          yield { kind: "delta", stopReason: "max_tokens", usage: {} };
+        })(),
+      }),
+    });
+    await expect(runArticleBrief(baseArgs())).rejects.toMatchObject({
+      name: "ArticleAnalysisError",
+      code: "truncated",
+    });
+  });
 });
 
 describe("runArticleAnalysis", () => {

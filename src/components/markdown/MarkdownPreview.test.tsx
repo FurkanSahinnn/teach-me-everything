@@ -1,9 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchImageUrl } from "@/lib/markdown/fetch-image";
 import { MarkdownPreview } from "./MarkdownPreview";
 import type { ChunkRecord } from "@/lib/db/types";
+
+vi.mock("@/lib/markdown/fetch-image", () => ({ fetchImageUrl: vi.fn() }));
 
 function renderMd(text: string, chunks?: ChunkRecord[]): string {
   return renderToStaticMarkup(
@@ -134,5 +138,38 @@ describe("MarkdownPreview DOM", () => {
     rerender(createElement(MarkdownPreview, { text: "Foton enerjisi", labels: { copy: "Copy" } }));
 
     expect(container.querySelector("p")).toHaveClass("ring-accent");
+  });
+});
+
+describe("remote images", () => {
+  beforeEach(() => {
+    vi.mocked(fetchImageUrl).mockReset();
+  });
+
+  it("loads one in place only when it is clicked, as local data the page policy allows", async () => {
+    vi.mocked(fetchImageUrl).mockResolvedValue("blob:chart");
+    const { container } = render(<MarkdownPreview text="![chart](https://tracker.example/p.png)" />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(fetchImageUrl).not.toHaveBeenCalled();
+
+    await userEvent.setup().click(screen.getByRole("link", { name: /tracker\.example/ }));
+
+    await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "blob:chart"));
+    expect(fetchImageUrl).toHaveBeenCalledWith("https://tracker.example/p.png");
+    expect(container.querySelector("img")).toHaveAttribute("alt", "chart");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("says so when one cannot be loaded and then leaves the link usable", async () => {
+    vi.mocked(fetchImageUrl).mockRejectedValue(new Error("offline"));
+    const user = userEvent.setup();
+    render(<MarkdownPreview text="![chart](https://tracker.example/p.png)" />);
+
+    await user.click(screen.getByRole("link", { name: /tracker\.example/ }));
+
+    const link = await screen.findByRole("link", { name: /yüklenemedi/ });
+    expect(link).toHaveAttribute("href", "https://tracker.example/p.png");
+    await user.click(link);
+    expect(fetchImageUrl).toHaveBeenCalledOnce();
   });
 });

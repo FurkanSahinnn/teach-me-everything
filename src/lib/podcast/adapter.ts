@@ -93,10 +93,10 @@ export type TtsAdapter = {
   /**
    * Quick readiness probe. Cheap enough to call before every podcast run
    * — must not download anything. Returns `{kind: "ready"}` if synthesis
-   * will succeed for the default voice; otherwise a discriminated state
-   * the caller can surface via the install modal.
+   * will succeed for `voiceIds`; otherwise a discriminated state the caller
+   * can surface via the install modal.
    */
-  checkReadiness(): Promise<TtsReadinessState>;
+  checkReadiness(voiceIds: readonly string[]): Promise<TtsReadinessState>;
   listVoices(): TtsVoice[];
   getDefaultVoiceForSpeaker(speaker: PodcastSpeaker): string;
   synthesize(args: SynthesizeArgs): Promise<SynthesizeResult>;

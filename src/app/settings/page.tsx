@@ -6,6 +6,7 @@ import { usePrefs } from "@/stores/prefs";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { useIsTauri } from "@/hooks/useIsTauri";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import {
   SettingsGroup,
@@ -15,13 +16,13 @@ import {
 import { resolveLegacySettingsHash } from "@/components/settings/layout/settings-nav";
 import { AILocaleSection } from "@/components/settings/AILocaleSection";
 import { AutoLaunchSection } from "@/components/settings/AutoLaunchSection";
-import { isTauriEnv } from "@/lib/tauri/env";
 import { LanguagePreferenceRow, ThemePreview, THEME_OPTIONS } from "@/components/settings/PreferenceRows";
 
 export default function GeneralSettingsPage() {
   const t = useTranslations("settings");
   const pick = useLocalePick();
   const router = useRouter();
+  const isTauri = useIsTauri();
   const theme = usePrefs((s) => s.theme);
   const follow = usePrefs((s) => s.themeFollowsSystem);
   const limits = usePrefs((s) => s.srs);
@@ -87,7 +88,7 @@ export default function GeneralSettingsPage() {
           ))}
         </SettingsGroup>
       </SettingsSection>
-      {isTauriEnv() ? (
+      {isTauri ? (
         <SettingsSection title={pick("Başlangıç", "Startup")}>
           <AutoLaunchSection />
         </SettingsSection>

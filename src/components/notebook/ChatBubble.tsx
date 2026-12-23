@@ -25,10 +25,12 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { transformCitationsInChildren } from "@/components/notebook/CitationChip";
+import { transformCitationsInChildren, type SourceTitles } from "@/components/notebook/CitationChip";
+import { RemoteImage } from "@/components/markdown/RemoteImage";
 import { WebCitationChip } from "@/components/notebook/WebCitationChip";
 import { VaultExcerptList } from "@/components/obsidian/VaultExcerptList";
 import { useToast } from "@/components/ui/Toast";
+import { hideStreamingToolBlocks } from "@/components/notebook/streaming-tool-blocks";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { findChatOption } from "@/lib/ai/model-options";
 import type { WebCitation } from "@/lib/ai/web-search/types";
@@ -36,6 +38,7 @@ import type { ChatMessageRecord, ChunkRecord } from "@/lib/db/types";
 import type { Passage } from "@/lib/obsidian/types";
 import { balanceCodeFences } from "@/lib/markdown/balance-code-fences";
 import { remarkNoIndentedCode } from "@/lib/markdown/remark-no-indented-code";
+import { isRemoteUrl } from "@/lib/markdown/remote-url";
 import { cn } from "@/lib/utils/cn";
 
 type ChatBubbleProps = {
@@ -66,6 +69,8 @@ type ChatBubbleProps = {
   /** Opens a vault excerpt saved on this message (`[§vault:N]` chips and the
    *  "sent from your vault" list). Without it, vault refs render as plain refs. */
   onJumpVaultExcerpt?: (passage: Passage) => void;
+  /** Lets `[§<title> · <section>]` citations find the named source. */
+  sourceTitles?: SourceTitles;
   /** Use the workspace transcript layout within a centered reading column. */
   wide?: boolean;
 };
@@ -82,6 +87,7 @@ function ChatBubbleImpl({
   onWebCitationClick,
   noteSourceIds,
   onJumpVaultExcerpt,
+  sourceTitles,
   wide = false,
 }: ChatBubbleProps) {
   const t = useTranslations("reader");
@@ -125,6 +131,7 @@ function ChatBubbleImpl({
         onJumpCitation,
         noteSourceIds,
         vault,
+        sourceTitles,
       );
     return {
       p: ({ children }) => (
@@ -186,7 +193,8 @@ function ChatBubbleImpl({
       ),
       hr: () => <hr className="my-2 border-rule" />,
       a: ({ href, children }) => {
-        const external = href ? /^https?:\/\//i.test(href) : false;
+        // Includes `//host` links, which would otherwise replace the app.
+        const external = href ? isRemoteUrl(href) : false;
         return (
           <a
             href={href}
@@ -197,6 +205,14 @@ function ChatBubbleImpl({
             {wrap(children)}
           </a>
         );
+      },
+      // A remote image is a request the user never asked for, and model text
+      // can put data into its URL.
+      img: ({ src, alt }) => {
+        const url = typeof src === "string" ? src : "";
+        if (isRemoteUrl(url)) return <RemoteImage src={url} alt={alt ?? ""} />;
+        // eslint-disable-next-line @next/next/no-img-element
+        return <img src={url || undefined} alt={alt ?? ""} />;
       },
       code: ({ className, children, ...rest }) => {
         const isBlock = /language-/.test(className ?? "");
@@ -237,7 +253,7 @@ function ChatBubbleImpl({
         </td>
       ),
     };
-  }, [chunks, onJumpCitation, noteSourceIds, wide, vaultExcerpts, onJumpVaultExcerpt]);
+  }, [chunks, onJumpCitation, noteSourceIds, wide, vaultExcerpts, onJumpVaultExcerpt, sourceTitles]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -380,7 +396,7 @@ function ChatBubbleImpl({
             // false), at which point the swap is a single full parse.
             isStreaming ? (
               <div className="chat-bubble-markdown whitespace-pre-wrap">
-                {message.content}
+                {hideStreamingToolBlocks(message.content)}
               </div>
             ) : (
               <div className="chat-bubble-markdown">
@@ -555,9 +571,8 @@ function ChatBubbleImpl({
 // Custom equality so a re-render on ONE bubble (typically the streaming one,
 // which gets a fresh `message` object identity from useLiveQuery every flush)
 // doesn't cascade through the entire chat history. Callback identities are
-// intentionally ignored — they capture stable refs in the parent's
-// useCallback closures and their effect is purely event-time, so re-binding
-// them does not change what the bubble renders.
+// ignored, so hosts must pass callbacks that read current state (see
+// `useStableCallback`). Whether Retry is offered does change the output.
 function chatBubbleEqual(
   prev: ChatBubbleProps,
   next: ChatBubbleProps,
@@ -565,6 +580,8 @@ function chatBubbleEqual(
   if (prev.isStreaming !== next.isStreaming) return false;
   if (prev.chunks !== next.chunks) return false;
   if (prev.noteSourceIds !== next.noteSourceIds) return false;
+  if (prev.sourceTitles !== next.sourceTitles) return false;
+  if (Boolean(prev.onRetry) !== Boolean(next.onRetry)) return false;
   if (prev.wide !== next.wide) return false;
   const a = prev.message;
   const b = next.message;

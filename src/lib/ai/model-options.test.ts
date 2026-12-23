@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { usePrefs } from "@/stores/prefs";
 import {
   badgesForChat,
   badgesForEmbed,
   encodeChatModelBinding,
   findChatOption,
+  getProviderChatModels,
   filterInstalledEmbedOptions,
   listChatOptions,
   listEmbedOptions,
@@ -159,5 +161,48 @@ describe("badgesForEmbed", () => {
     const kinds = badgesForEmbed(preset).map((b) => b.kind);
     expect(kinds).not.toContain("free");
     expect(kinds).toContain("dim");
+  });
+});
+
+describe("custom endpoints", () => {
+  const endpoint = {
+    id: "home",
+    label: "Home server",
+    baseUrl: "http://localhost:9000/v1",
+    family: "openai-compat" as const,
+    hasKey: false,
+    createdAt: 1,
+  };
+
+  beforeEach(() => usePrefs.setState({ customEndpoints: [endpoint] }));
+  afterEach(() => usePrefs.setState({ customEndpoints: [] }));
+
+  it("lists them last so they can be selected", () => {
+    const options = listChatOptions({ requireToolUse: true });
+    expect(options.at(-1)).toMatchObject({
+      presetId: "custom:home",
+      id: "custom:home::local-model",
+      label: "Home server · local-model",
+      supportsWebSearch: false,
+    });
+  });
+
+  it("resolves a stored binding and its model list", () => {
+    expect(findChatOption("custom:home::qwen3")).toMatchObject({
+      presetId: "custom:home",
+      modelId: "qwen3",
+    });
+    expect(getProviderChatModels("custom:home").map((m) => m.id)).toEqual(["local-model"]);
+  });
+
+  it("does not resolve a removed endpoint", () => {
+    expect(findChatOption("custom:gone::qwen3")).toBeUndefined();
+  });
+});
+
+describe("supportsWebSearch", () => {
+  it("is offered only where a chat request carries a search tool", () => {
+    const supported = listChatOptions().filter((o) => o.supportsWebSearch).map((o) => o.presetId);
+    expect(supported.sort()).toEqual(["anthropic", "openrouter"]);
   });
 });

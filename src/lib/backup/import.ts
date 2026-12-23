@@ -17,6 +17,7 @@ import type {
   ConceptRecord,
 } from "@/lib/concepts/types";
 import type { QuizItem, QuizSessionRecord } from "@/lib/quiz/types";
+import { extractWikilinks } from "@/lib/notes/parser";
 import type { NotesOrigin } from "@/lib/folder-study/types";
 import type { Passage } from "@/lib/obsidian/types";
 import type {
@@ -207,7 +208,10 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-function decodeChunk(shape: ChunkBackupShape): ChunkRecord {
+function decodeChunk(
+  shape: ChunkBackupShape,
+  sourceProvider: string | undefined,
+): ChunkRecord {
   const base: ChunkRecord = {
     id: shape.id,
     sourceId: shape.sourceId,
@@ -226,6 +230,12 @@ function decodeChunk(shape: ChunkBackupShape): ChunkRecord {
     const ab = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(ab).set(bytes);
     base.embedding = new Float32Array(ab);
+    // Backups written before these fields were exported: the source row knows
+    // the provider and the vector knows its own size. Without them, chat asks
+    // the default provider to embed queries for another provider's vectors.
+    base.embeddingDim = shape.embeddingDim ?? base.embedding.length;
+    const provider = shape.embeddingProvider ?? sourceProvider;
+    if (provider !== undefined) base.embeddingProvider = provider;
   }
   if (shape.embeddingModel !== null) {
     base.embeddingModel = shape.embeddingModel;
@@ -803,6 +813,9 @@ export async function importBackup(
             ),
           }
         : {}),
+      ...(generatedFrom.threadId
+        ? { threadId: remapThread(generatedFrom.threadId) }
+        : {}),
       ...(generatedFrom.notes ? { notes: remapNotesOrigin(generatedFrom.notes) } : {}),
     };
   };
@@ -815,9 +828,13 @@ export async function importBackup(
     ...s,
     id: sourceRemap.get(s.id) ?? s.id,
     workspaceId: remapWs(s.workspaceId),
+    ...(s.noteId ? { noteId: noteRemap.get(s.noteId) ?? s.noteId } : {}),
   }));
+  const sourceProviders = new Map(
+    backup.sources.map((s) => [s.id, s.embeddingProvider]),
+  );
   const chunks: ChunkRecord[] = backup.chunks.map((c) => {
-    const decoded = decodeChunk(c);
+    const decoded = decodeChunk(c, sourceProviders.get(c.sourceId));
     return {
       ...decoded,
       id: chunkRemap.get(decoded.id) ?? decoded.id,
@@ -864,6 +881,9 @@ export async function importBackup(
     id: threadRemap.get(t.id) ?? t.id,
     workspaceId: remapWs(t.workspaceId),
     sourceId: remapSource(t.sourceId),
+    ...(t.selectedSourceIds
+      ? { selectedSourceIds: t.selectedSourceIds.map(remapSourceId) }
+      : {}),
   }));
   // Vault rows and note bindings stay on the device, so a restored thread has
   // no scope to search and no consent to reuse.
@@ -945,6 +965,10 @@ export async function importBackup(
     workspaceId: remapWs(p.workspaceId),
     sourceIds: p.sourceIds.map(remapSourceId),
     segments: p.segments.map(remapPodcastSegment),
+    // Backups carry no audio: "scripted" is what offers synthesis again.
+    ...(p.status === "ready" || p.status === "synthesizing"
+      ? { status: "scripted" as const }
+      : {}),
   }));
   const noteFolders: NoteFolderRecord[] = backup.noteFolders.map((f) => ({
     ...f,
@@ -953,15 +977,37 @@ export async function importBackup(
     parentId: remapNoteFolder(f.parentId),
   }));
   for (const folder of noteFolders) delete folder.obsidianVaultId;
-  // Notes denormalise `wikilinks` and `tags`. The bracket targets are
-  // user-typed strings (note titles, not ids) so they are NOT remapped —
-  // a workspace conflict that remapped a note's id has no bearing on what
-  // its outbound wikilinks point to. `path` is folder-derived; it will
+  // Notes denormalise `wikilinks` and `tags`. Title targets are user-typed
+  // strings and stay as they are; only id targets with a kind prefix are
+  // remapped (see `remapLinkTarget`). `path` is folder-derived; it will
   // diverge if the parent folder was remapped, but the next call to
   // updateNote() recomputes it from `folderId` + `title`, so we leave the
   // stored path alone here (read-only round-trip).
+  const linkRemaps = {
+    source: sourceRemap,
+    concept: conceptRemap,
+    note: noteRemap,
+  } as const;
+  const remapLinkTarget = (target: string): string => {
+    const [kind, id] = target.split(":", 2);
+    const next = linkRemaps[kind as keyof typeof linkRemaps]?.get(id ?? "");
+    return next ? `${kind}:${next}` : target;
+  };
+  const remapLinks = (content: string): string =>
+    content.replace(
+      /\[\[((?:source|concept|note):[^\]|]+)/g,
+      (_match, target: string) => `[[${remapLinkTarget(target)}`,
+    );
+  // The stored `wikilinks` targets have the prefix stripped, so they are
+  // re-read from the rewritten content.
   const notes: NoteRecord[] = backup.notes.map((n) => ({
     ...n,
+    ...(remapLinks(n.content) !== n.content
+      ? {
+          content: remapLinks(n.content),
+          wikilinks: extractWikilinks(remapLinks(n.content)).map((ref) => ref.target),
+        }
+      : {}),
     id: noteRemap.get(n.id) ?? n.id,
     workspaceId: remapWs(n.workspaceId),
     folderId: remapNoteFolder(n.folderId),
@@ -985,6 +1031,8 @@ export async function importBackup(
     id: remapRoadmapNode(n.id),
     roadmapId: remapRoadmap(n.roadmapId),
     parentId: n.parentId === null ? null : remapRoadmapNode(n.parentId),
+    ...(n.noteId ? { noteId: noteRemap.get(n.noteId) ?? n.noteId } : {}),
+    ...(n.deckId ? { deckId: remapDeck(n.deckId) } : {}),
   }));
   const roadmapEdges: RoadmapEdgeRecord[] = backup.roadmapEdges.map((e) => ({
     ...e,
@@ -1071,6 +1119,15 @@ export async function importBackup(
       ? {
           payload: {
             ...c.payload,
+            contradictions: c.payload.contradictions.map((item) => ({
+              ...item,
+              a: item.a.citation
+                ? { ...item.a, citation: remapCitation(item.a.citation) }
+                : item.a,
+              b: item.b.citation
+                ? { ...item.b, citation: remapCitation(item.b.citation) }
+                : item.b,
+            })),
             matrix: {
               ...c.payload.matrix,
               papers: c.payload.matrix.papers.map(remapComparedPaper),

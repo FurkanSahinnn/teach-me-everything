@@ -32,6 +32,7 @@ import {
   type StreamEvent,
   type Usage,
 } from "./types";
+import { INCOMPLETE_STREAM_MESSAGE, parseSSE } from "./sse";
 
 const SSE_MIME = "text/event-stream";
 
@@ -41,8 +42,6 @@ const OPENAI_RESPONSES_CAPABILITIES: ProviderCapabilities = {
   streaming: true,
   vision: true,
 };
-
-type SSEFrame = { event: string; data: string };
 
 export class OpenAIResponsesChatProvider implements ChatProvider {
   readonly id: ProviderId = "openai-responses";
@@ -186,8 +185,10 @@ export class OpenAIResponsesChatProvider implements ChatProvider {
 
           if (
             frame.event === "response.completed" ||
+            frame.event === "response.incomplete" ||
             frame.event === "response.error" ||
-            frame.event === "response.failed"
+            frame.event === "response.failed" ||
+            frame.event === "error"
           ) {
             const p = payload as
               | {
@@ -196,8 +197,11 @@ export class OpenAIResponsesChatProvider implements ChatProvider {
                       input_tokens?: number;
                       output_tokens?: number;
                     };
+                    error?: { message?: string } | null;
+                    incomplete_details?: { reason?: string } | null;
                   };
                   error?: { message?: string };
+                  message?: string;
                 }
               | null;
             const u = p?.response?.usage;
@@ -208,26 +212,37 @@ export class OpenAIResponsesChatProvider implements ChatProvider {
               usage.output_tokens = u.output_tokens;
             }
             if (
-              frame.event === "response.failed" ||
-              frame.event === "response.error"
+              frame.event !== "response.completed" &&
+              frame.event !== "response.incomplete"
             ) {
               yield {
                 kind: "error",
                 status: 500,
                 message:
-                  p?.error?.message ?? "Responses API reported a stream error",
+                  p?.response?.error?.message ??
+                  p?.error?.message ??
+                  p?.message ??
+                  "Responses API reported a stream error",
               };
               return;
             }
-            yield {
-              kind: "delta",
-              stopReason: "end_turn",
-              usage: { ...usage },
-            };
+            let stopReason = "end_turn";
+            if (frame.event === "response.incomplete") {
+              stopReason =
+                p?.response?.incomplete_details?.reason === "content_filter"
+                  ? "content_filter"
+                  : "max_tokens";
+            }
+            yield { kind: "delta", stopReason, usage: { ...usage } };
             yield { kind: "stop" };
             return;
           }
         }
+        if (signal.aborted) {
+          yield { kind: "abort" };
+          return;
+        }
+        yield { kind: "error", status: 0, message: INCOMPLETE_STREAM_MESSAGE };
       } catch (err) {
         if (signal.aborted) {
           yield { kind: "abort" };
@@ -286,32 +301,6 @@ function buildResponsesBody(req: ChatRequest): Record<string, unknown> {
     body.tools = req.tools as unknown[];
   }
   return body;
-}
-
-async function* parseSSE(
-  body: ReadableStream<Uint8Array>,
-): AsyncGenerator<SSEFrame> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buffer.indexOf("\n\n")) !== -1) {
-      const raw = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      yield { event, data: dataLines.join("\n") };
-    }
-  }
 }
 
 function mergeSignals(a: AbortSignal, b: AbortSignal): AbortSignal {

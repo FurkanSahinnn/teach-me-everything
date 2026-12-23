@@ -30,6 +30,40 @@ describe("runReembed concurrent changes", () => {
   });
 });
 
+describe("runReembed partial changes", () => {
+  it("keeps the vectors of untouched chunks and skips only changed or deleted ones", async () => {
+    await db.chunks.clear();
+    await db.sources.clear();
+    const row = { workspaceId: "ws_1", type: "txt" as const, title: "S", createdAt: 1,
+      updatedAt: 1, ingestStatus: "ready" as const, embeddingStatus: "missing" as const };
+    await db.sources.bulkPut(["src_ok", "src_edit", "src_gone"].map((id) => ({ ...row, id })));
+    await addChunk({ id: "ok", sourceId: "src_ok" });
+    await addChunk({ id: "kept", sourceId: "src_edit" });
+    await addChunk({ id: "edited", sourceId: "src_edit", index: 1 });
+    await addChunk({ id: "gone", sourceId: "src_gone" });
+    vi.mocked(embedSourceChunks).mockImplementation((input) => ({
+      cancel: () => {},
+      promise: (async () => {
+        await db.chunks.update("edited", { text: "rewritten" });
+        await db.chunks.delete("gone");
+        await db.sources.delete("src_gone");
+        return { model: "text-embedding-3-small", providerId: "openai" as const, dim: 1536,
+          embeddings: input.chunks.map((c) => ({ id: c.id, vector: new Float32Array(1536) })) };
+      })(),
+    }));
+    const result = await runReembed({ scope: { kind: "workspace", workspaceId: "ws_1" },
+      apiKey: "fixture", presetId: "openai-3-small" }).promise;
+    expect(result).toEqual({ done: 2, total: 4 });
+    expect((await db.chunks.get("ok"))?.embedding).toBeDefined();
+    expect((await db.chunks.get("kept"))?.embedding).toBeDefined();
+    expect((await db.chunks.get("edited"))?.embedding).toBeUndefined();
+    expect(await db.chunks.get("gone")).toBeUndefined();
+    expect((await db.sources.get("src_ok"))?.embeddingStatus).toBe("ready");
+    expect((await db.sources.get("src_edit"))?.embeddingStatus).toBe("missing");
+    expect(await db.sources.get("src_gone")).toBeUndefined();
+  });
+});
+
 // Insert a ChunkRecord without leaking explicit `undefined` fields, which
 // would trip exactOptionalPropertyTypes. Optional embedding fields are only
 // set when supplied so legacy/missing-embedding paths can be exercised.
@@ -57,6 +91,60 @@ async function addChunk(
   };
   await db.chunks.add(rec);
 }
+
+describe("runReembed cancel", () => {
+  it("restores the source so its old vectors stay usable", async () => {
+    await db.chunks.clear();
+    await db.sources.clear();
+    await db.sources.put({ id: "src_1", workspaceId: "ws_1", type: "txt", title: "Source",
+      createdAt: 1, updatedAt: 1, ingestStatus: "ready", embeddingStatus: "ready",
+      embeddingProvider: "voyage", embeddingModel: "voyage-3" });
+    await addChunk({ id: "old", embedding: new Float32Array(1024), embeddingModel: "voyage-3" });
+    let started = (): void => {};
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    vi.mocked(embedSourceChunks).mockImplementation(() => {
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<never>((_resolve, r) => { reject = r; });
+      started();
+      return { promise, cancel: () => reject(new Error("cancelled")) };
+    });
+    const handle = runReembed({ scope: { kind: "source", sourceId: "src_1" },
+      apiKey: "fixture", presetId: "openai-3-small" });
+    await running;
+    handle.cancel();
+    expect(await handle.promise).toEqual({ done: 0, total: 1, cancelled: true });
+    const source = await db.sources.get("src_1");
+    expect(source).toMatchObject({ embeddingStatus: "ready", embeddingProvider: "voyage", embeddingModel: "voyage-3" });
+    expect(source?.embeddingError).toBeUndefined();
+  });
+
+  it("keeps what the user changed while it was running", async () => {
+    await db.chunks.clear();
+    await db.sources.clear();
+    const row = { workspaceId: "ws_1", type: "txt" as const, createdAt: 1, updatedAt: 1,
+      ingestStatus: "ready" as const, embeddingStatus: "ready" as const };
+    await db.sources.bulkPut([{ ...row, id: "src_1", title: "Old" }, { ...row, id: "src_2", title: "Gone" }]);
+    await addChunk({ id: "a" });
+    await addChunk({ id: "b", sourceId: "src_2" });
+    let started = (): void => {};
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    vi.mocked(embedSourceChunks).mockImplementation(() => {
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<never>((_resolve, r) => { reject = r; });
+      started();
+      return { promise, cancel: () => reject(new Error("cancelled")) };
+    });
+    const handle = runReembed({ scope: { kind: "workspace", workspaceId: "ws_1" },
+      apiKey: "fixture", presetId: "openai-3-small" });
+    await running;
+    await db.sources.update("src_1", { title: "Renamed" });
+    await db.sources.delete("src_2");
+    handle.cancel();
+    await handle.promise;
+    expect(await db.sources.get("src_1")).toMatchObject({ title: "Renamed", embeddingStatus: "ready" });
+    expect(await db.sources.get("src_2")).toBeUndefined();
+  });
+});
 
 describe("planReembed", () => {
   beforeEach(async () => {

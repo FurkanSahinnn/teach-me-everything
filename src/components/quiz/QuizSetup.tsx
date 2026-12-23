@@ -8,18 +8,18 @@ import { Button } from "@/components/ui/Button";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { defaultContentLangMode, deriveGenLocale, resolveBilingualPair, type ContentLangMode } from "@/lib/ai/content-language";
 import { findChatOption } from "@/lib/ai/model-options";
-import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import type { QuizMode } from "@/lib/ai/prompts/quiz-gen";
-import { getPreset } from "@/lib/ai/providers/presets";
 import { runQuizGen, QuizGenError } from "@/lib/ai/quiz-gen";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import { listChunksBySource } from "@/lib/db/chunks";
-import { createQuizSession, listQuizSessionsByWorkspace } from "@/lib/db/quiz-sessions";
+import { truncatedNotice } from "@/components/quiz/truncated-notice";
+import { countUngraded, createQuizSession, listQuizSessionsByWorkspace } from "@/lib/db/quiz-sessions";
 import type { SourceRecord } from "@/lib/db/types";
 import type { QuizItem } from "@/lib/quiz/types";
 import { formatRelativeDay } from "@/lib/utils/intl";
 import { cn } from "@/lib/utils/cn";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 import { useToast } from "@/components/ui/Toast";
 
 const CONTROL = "min-h-11 w-full rounded-xl border border-rule-strong bg-paper px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60";
@@ -87,30 +87,17 @@ export function QuizSetup({
         );
         return;
       }
-      const presetId = option.presetId;
-      const preset = getPreset(presetId);
-      const customEndpoint =
-        typeof presetId === "string" && presetId.startsWith("custom:")
-          ? findCustomEndpoint(presetId.slice("custom:".length))
-          : undefined;
-      const baseUrl = customEndpoint?.baseUrl ?? preset?.baseUrl;
-      const isLocal = presetIsKeyless(presetId, baseUrl ?? "");
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        const cred = await resolveChatCredentialForPreset(presetId);
-        if (!cred) {
-          setErr(
-            pick(
-              "Bu sağlayıcı için API anahtarı bulunamadı.",
-              "No API key stored for this provider.",
-            ),
-          );
-          return;
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(option.presetId);
+      if (!cred) {
+        setErr(
+          pick(
+            "Bu sağlayıcı için API anahtarı bulunamadı.",
+            "No API key stored for this provider.",
+          ),
+        );
+        return;
       }
+      const { apiKey, authKind } = cred;
 
       const locale = (usePrefs.getState().locale ?? "tr") as "tr" | "en";
       const { primary, keepEnglishTerms, translateTo } = deriveGenLocale(
@@ -239,6 +226,7 @@ export function QuizSetup({
         model: result.model,
         langMode,
       });
+      if (result.truncated) toast(truncatedNotice(pick, result.items.length, count));
       if (translatePartial) {
         toast({
           variant: "info",
@@ -354,7 +342,8 @@ export function QuizSetup({
                         {source ? <span className="block truncate text-sm font-semibold text-ink">{pick(source.title, source.titleEn ?? source.title)}</span>
                           : session.notesOrigin ? <span className="block truncate text-sm font-semibold text-ink">{session.notesOrigin.folderPath}</span> : null}
                         <span className="block text-sm text-ink-2">
-                          {pick(`${session.items.length} soru`, `${session.items.length} questions`)} · {finished ? `%${Math.round((session.score ?? 0) * 100)}` : pick("Devam ediyor", "In progress")}
+                          {pick(`${session.items.length} soru`, `${session.items.length} questions`)} · {!finished ? pick("Devam ediyor", "In progress") : session.score === undefined ? pick("Değerlendirilmedi", "Not graded") : `%${Math.round(session.score * 100)}`}
+                          {finished && session.score !== undefined && countUngraded(session) ? pick(` · ${countUngraded(session)} değerlendirilmedi`, ` · ${countUngraded(session)} not graded`) : null}
                         </span>
                         <span className="mt-1 block text-xs text-ink-3">{formatRelativeDay(session.startedAt, globalLocale)}</span>
                       </span>

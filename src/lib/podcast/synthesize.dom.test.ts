@@ -172,6 +172,22 @@ describe("synthesizePodcastAudio", () => {
     expect(seen).toEqual([0, 1, 2]);
   });
 
+  it.each(["failed", "aborted"])("keeps a ready podcast ready when re-synthesis %s", async (how) => {
+    const { podcastId } = await seedPodcast();
+    await synthesizePodcastAudio({ podcastId, ttsFn: fakeTts(), decoderFn: fakeDecoder() });
+    const controller = new AbortController();
+    const ttsFn: SegmentSynthesizer = async () => {
+      if (how === "aborted") controller.abort();
+      throw new Error("upstream 500");
+    };
+    await expect(
+      synthesizePodcastAudio({ podcastId, ttsFn, decoderFn: fakeDecoder(), signal: controller.signal }),
+    ).rejects.toBeInstanceOf(SynthesizePodcastError);
+    const row = await getPodcast(podcastId);
+    expect(row?.status).toBe("ready");
+    expect(await getPodcastBlob(podcastId)).not.toBeNull();
+  });
+
   it("flips status to error and re-throws when the TTS layer fails", async () => {
     const { podcastId } = await seedPodcast();
     const bombing: SegmentSynthesizer = async () => {

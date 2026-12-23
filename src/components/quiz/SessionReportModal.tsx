@@ -6,11 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { getQuizSession } from "@/lib/db/quiz-sessions";
-import {
-  computeScore,
-  isSessionFinished,
-} from "@/lib/quiz/session";
+import { countUngraded, getQuizSession, gradedScore } from "@/lib/db/quiz-sessions";
 import type { QuizAnswer, QuizItem } from "@/lib/quiz/types";
 import { cn } from "@/lib/utils/cn";
 
@@ -117,11 +113,9 @@ export function SessionReportModal({
 
   const aggregate = useMemo(() => {
     if (!session) return null;
-    const score = isSessionFinished(session)
-      ? (session.score ?? computeScore(session))
-      : computeScore(session);
+    const score = gradedScore(session);
     const agg = aggregateReport(session.items, session.answers);
-    return { ...agg, score };
+    return { ...agg, score, ungraded: countUngraded(session) };
   }, [session]);
 
   return (
@@ -132,10 +126,9 @@ export function SessionReportModal({
       title={pick("Quiz raporu", "Quiz report")}
       description={
         aggregate
-          ? `${aggregate.correctCount} / ${session?.items.length ?? 0} ${pick(
-              "doğru",
-              "correct",
-            )} · ${Math.round(aggregate.score * 100)}%`
+          ? `${aggregate.correctCount} / ${session?.items.length ?? 0} ${pick("doğru", "correct")}${
+              aggregate.ungraded ? pick(` · ${aggregate.ungraded} değerlendirilmedi`, ` · ${aggregate.ungraded} not graded`) : ""
+            }${aggregate.score === undefined ? "" : ` · ${Math.round(aggregate.score * 100)}%`}`
           : pick("Yükleniyor…", "Loading…")
       }
       footer={
@@ -200,9 +193,9 @@ export function SessionReportModal({
                     className={cn(
                       "mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border font-mono text-[10px]",
                       correct === true &&
-                        "border-[color:var(--moss)] text-[color:var(--moss)]",
+                        "border-ok text-ok",
                       correct === false &&
-                        "border-[color:var(--err)] text-[color:var(--err)]",
+                        "border-err text-err",
                       correct === null && "border-rule text-ink-4",
                     )}
                   >

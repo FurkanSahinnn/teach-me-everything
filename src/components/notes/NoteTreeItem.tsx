@@ -114,6 +114,32 @@ export function NoteTreeItem({
       data-tree-item-id={id}
       data-tree-item-kind={variant}
       data-selected={selected ? "true" : "false"}
+      // While naming, the input is the control; the row stays out of the way.
+      {...(renaming
+        ? {}
+        : {
+            role: "treeitem",
+            tabIndex: 0,
+            "aria-label": displayLabel,
+            "aria-level": depth + 1,
+            "aria-selected": selected,
+            ...(isFolder ? { "aria-expanded": expanded } : {}),
+          })}
+      onKeyDown={(event) => {
+        // Keys pressed on the buttons inside the row belong to those buttons.
+        if (renaming || event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onClick();
+        } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+          if (!isFolder || expanded === (event.key === "ArrowRight")) return;
+          event.preventDefault();
+          onToggleExpand?.();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          focusSiblingRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
+        }
+      }}
       draggable
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -122,6 +148,7 @@ export function NoteTreeItem({
       className={cn(
         "group relative flex h-7 items-center gap-1 pr-1 text-[12.5px]",
         "rounded-[6px] cursor-pointer select-none",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
         "transition-colors duration-[100ms]",
         selected
           ? "bg-paper text-accent-ink font-semibold border border-accent-soft"
@@ -206,7 +233,7 @@ export function NoteTreeItem({
       {/* Phase 6.9.8 — embedded-as-source dot. Notes only. Coarse signal:
           presence means a linked SourceRecord exists; we don't compute the
           dirty/synced state at the row level (the per-note toolbar button
-          is the precise surface). Sparkles + emerald mirrors the embed-button
+          is the precise surface). Sparkles + ok-green mirrors the embed-button
           synced palette + Sources-page "from note" badge, so the user sees
           one consistent visual language for "this note is in the RAG layer". */}
       {!isFolder && embedded ? (
@@ -215,7 +242,7 @@ export function NoteTreeItem({
           data-embedded="true"
           title={labels.embeddedTooltip}
           aria-label={labels.embeddedTooltip}
-          className="flex h-7 w-[12px] items-center justify-center text-emerald-500"
+          className="flex h-7 w-[12px] items-center justify-center text-ok"
         >
           <Sparkles className="h-2.5 w-2.5" aria-hidden />
         </span>
@@ -257,6 +284,11 @@ export function NoteTreeItem({
       </button>
     </div>
   );
+}
+
+function focusSiblingRow(row: HTMLElement, step: 1 | -1): void {
+  const rows = Array.from(row.closest('[role="tree"]')?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
+  rows[rows.indexOf(row) + step]?.focus();
 }
 
 // Small helper so the row can call setDragPayload(...) with the right kind

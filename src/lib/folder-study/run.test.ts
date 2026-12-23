@@ -10,6 +10,7 @@ import type { FolderConsent } from "./types";
 // The provider is the boundary: every request that would leave the device is captured here.
 const requests: ChatRequest[] = [];
 let reply = "";
+let stopReason: string | undefined;
 vi.mock("@/lib/ai/providers/registry", () => ({
   getChatProvider: () => ({
     streamChat: (request: ChatRequest) => {
@@ -19,6 +20,7 @@ vi.mock("@/lib/ai/providers/registry", () => ({
         abort: () => {},
         events: (async function* (): AsyncGenerator<StreamEvent> {
           yield { kind: "text", delta: text };
+          if (stopReason) yield { kind: "delta", usage: {}, stopReason };
           yield { kind: "stop" };
         })(),
       };
@@ -56,6 +58,7 @@ const base = { workspaceId: WS, modelId: MODEL, apiKey: "k", locale: "tr" as con
 
 beforeEach(async () => {
   requests.length = 0;
+  stopReason = undefined;
   reply = cardsReply([{ question: "Foton enerjisi neye bağlı?", answer: "Frekansa", sourceChunkId: "#2" }]);
   await db.delete();
   await db.open();
@@ -74,6 +77,15 @@ beforeEach(async () => {
 afterEach(async () => { await db.delete(); });
 
 describe("runFolderFlashcards", () => {
+  it("passes a cut-off answer on to the caller", async () => {
+    stopReason = "max_tokens";
+    const consent = await approve("fizik", ["giris", "isik"]);
+
+    const result = await runFolderFlashcards({ ...base, folderId: "fizik", noteIds: ["giris", "isik"], consent });
+
+    expect(result.truncated).toBe(true);
+  });
+
   it("sends only the chosen folder's text to the provider", async () => {
     // As the review screen does: everything the folder yields is checked and approved.
     const material = await gatherFolder(WS, "fizik");
@@ -173,6 +185,16 @@ describe("runFolderFlashcards", () => {
 });
 
 describe("runFolderQuiz", () => {
+  it("passes a cut-off answer on to the caller", async () => {
+    stopReason = "max_tokens";
+    reply = JSON.stringify({ items: [{ kind: "mcq", q: "Q?", choices: ["a", "b", "c", "d"], correctIndex: 0, sourceChunkId: "#1" }] });
+    const consent = await approve("fizik", ["giris"]);
+
+    const result = await runFolderQuiz({ ...base, folderId: "fizik", noteIds: ["giris"], consent, mode: "mcq" });
+
+    expect(result.truncated).toBe(true);
+  });
+
   it("links each question to its passage and records which notes were sent", async () => {
     reply = JSON.stringify({ items: [
       { kind: "mcq", q: "Işık nedir?", choices: ["Dalga", "Taş", "Su", "Ses"], correctIndex: 0, sourceChunkId: "#3" },

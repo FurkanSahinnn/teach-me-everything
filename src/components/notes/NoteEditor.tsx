@@ -5,10 +5,10 @@
  * Editing Toolbar (docked ribbon and/or floating selection bar), a status bar
  * with the Editor Width Slider, and autosave.
  *
- * Controlled-once API: pass `initialContent` and remount with `key={noteId}`
- * to switch documents. The editor never re-reads `initialContent` after mount:
- * autosave is the source of truth, and round-tripping props would clobber
- * in-flight edits.
+ * One editor instance belongs to one note: a different `noteId` remounts it, so
+ * pending text can only be saved to the note it was typed in. `content` is the
+ * stored document; a change to it that the editor did not cause (rename, vault
+ * sync) is merged into the open document.
  */
 
 import {
@@ -22,11 +22,17 @@ import {
 import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { Compartment, EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, keymap, placeholder as cmPlaceholder } from "@codemirror/view";
 import { useTranslations } from "next-intl";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import { DEFAULT_AUTOSAVE_MS, autosaveExtension, countWords, editorBaseTheme } from "@/lib/notes/cm6-extensions";
+import {
+  DEFAULT_AUTOSAVE_MS,
+  autosaveExtension,
+  countWords,
+  editorBaseTheme,
+  externalDocSync,
+} from "@/lib/notes/cm6-extensions";
 import {
   DEFAULT_NOTE_EDITOR_PREFS,
   type NoteEditorPrefs,
@@ -42,6 +48,7 @@ import {
   toggleSuperscript,
   toggleUnderline,
 } from "@/lib/notes/format-commands";
+import { docChanges, mergeExternalEdit } from "@/lib/notes/external-sync";
 import type { FormatState } from "@/lib/notes/format-edits";
 import { listKeymap } from "@/lib/notes/list-keymap";
 import {
@@ -70,10 +77,14 @@ import { EditorStatusBar, type SaveState } from "./editor/EditorStatusBar";
 import { EditingToolbar } from "./toolbar/EditingToolbar";
 
 export type NoteEditorProps = {
-  /** Initial document. Use `key={noteId}` to remount on note switch. */
-  initialContent?: string;
-  /** Called after the debounce window with the latest doc string. */
-  onChange?: (doc: string) => void | Promise<void>;
+  /** The note this editor writes to; fixed for the lifetime of an instance. */
+  noteId: string;
+  /** The stored document. Later changes to it are merged into the editor. */
+  content?: string;
+  /** Called after the debounce window. Save to the `noteId` passed here. */
+  onChange?: (doc: string, noteId: string) => void | Promise<void>;
+  /** An external change clashed with unsaved typing; keep `external` somewhere. */
+  onConflict?: (external: string, noteId: string) => void;
   onWikilinkClick?: (detail: WikilinkClickDetail) => void;
   onTagClick?: (detail: TagClickDetail) => void;
   /** Receives the live view after mount and `null` on teardown. */
@@ -115,9 +126,18 @@ const FRESH_TITLE_RE = /^# (.+)$/;
 const FLOATING_OFFSET_Y = 46;
 const FLOATING_MAX_WIDTH = 360;
 
-export function NoteEditor({
-  initialContent = "",
+// CodeMirror stores \n only; compare stored text the same way.
+const normalizeEol = (text: string): string => text.replace(/\r\n?/g, "\n");
+
+export function NoteEditor(props: NoteEditorProps) {
+  return <NoteEditorInstance key={props.noteId} {...props} />;
+}
+
+function NoteEditorInstance({
+  noteId,
+  content = "",
   onChange,
+  onConflict,
   onWikilinkClick,
   onTagClick,
   onEditorReady,
@@ -135,6 +155,16 @@ export function NoteEditor({
   className,
 }: NoteEditorProps) {
   const tEditor = useTranslations("notes.editor");
+  const [boundNoteId] = useState(noteId);
+  const [initialContent] = useState(content);
+  // The last content `content` confirmed: the merge base. A save must not move
+  // it, or an external write that the save then overwrites would look like the
+  // only new text.
+  const storedRef = useRef(normalizeEol(content));
+  // Saves not echoed back through `content` yet; their text is still unsaved.
+  const sentRef = useRef<string[]>([]);
+  // Typing the autosave timer still holds.
+  const queuedRef = useRef(false);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +189,7 @@ export function NoteEditor({
   // Callbacks and inputs read by long-lived CM extensions go through refs so
   // the editor is built once per mount.
   const onChangeRef = useRef(onChange);
+  const onConflictRef = useRef(onConflict);
   const onWikilinkClickRef = useRef(onWikilinkClick);
   const onTagClickRef = useRef(onTagClick);
   const onEditorReadyRef = useRef(onEditorReady);
@@ -168,6 +199,7 @@ export function NoteEditor({
   const toolbarModeRef = useRef(prefs.toolbarMode);
   useEffect(() => {
     onChangeRef.current = onChange;
+    onConflictRef.current = onConflict;
     onWikilinkClickRef.current = onWikilinkClick;
     onTagClickRef.current = onTagClick;
     onEditorReadyRef.current = onEditorReady;
@@ -175,6 +207,27 @@ export function NoteEditor({
     painterRef.current = painter;
     toolbarModeRef.current = prefs.toolbarMode;
   });
+
+  const save = useCallback(
+    async (doc: string) => {
+      queuedRef.current = false;
+      const cb = onChangeRef.current;
+      if (cb) sentRef.current.push(doc);
+      setSaveState("saving");
+      try {
+        if (cb) await Promise.resolve(cb(doc, boundNoteId));
+        // Nothing changed in the store, so no echo will come for it.
+        if (sentRef.current.length === 1 && doc === storedRef.current) sentRef.current = [];
+        setSaveState("saved");
+      } catch {
+        const failed = sentRef.current.lastIndexOf(doc);
+        if (failed !== -1) sentRef.current.splice(failed, 1);
+        // Stay dirty so the indicator re-arms and the next keystroke retries.
+        setSaveState("dirty");
+      }
+    },
+    [boundNoteId],
+  );
 
   // Batch per-update UI state into one React update per animation frame.
   const frameRef = useRef<number | null>(null);
@@ -232,7 +285,9 @@ export function NoteEditor({
         EditorState.readOnly.of(!editable),
         listKeymap,
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) setSaveState((prev) => (prev === "saving" ? prev : "dirty"));
+          const external = update.transactions.some((tr) => tr.annotation(externalDocSync));
+          if (update.docChanged) queuedRef.current = !external;
+          if (update.docChanged && !external) setSaveState((prev) => (prev === "saving" ? prev : "dirty"));
           if (update.docChanged || update.selectionSet || update.focusChanged) {
             scheduleUiSync(update.view, update.docChanged);
           }
@@ -250,20 +305,7 @@ export function NoteEditor({
             return false;
           },
         }),
-        autosaveExtension({
-          delayMs: autosaveMs,
-          onSave: async (doc) => {
-            const cb = onChangeRef.current;
-            setSaveState("saving");
-            try {
-              if (cb) await Promise.resolve(cb(doc));
-              setSaveState("saved");
-            } catch {
-              // Stay dirty so the indicator re-arms and the next keystroke retries.
-              setSaveState("dirty");
-            }
-          },
-        }),
+        autosaveExtension({ delayMs: autosaveMs, onSave: save }),
         Prec.high(
           keymap.of([
             { key: "Mod-e", preventDefault: true, run: () => (onToggleReadingRef.current?.(), true) },
@@ -337,6 +379,34 @@ export function NoteEditor({
     // pushed in by the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const next = normalizeEol(content);
+    const stored = storedRef.current;
+    if (next === stored) return;
+    const echo = sentRef.current.indexOf(next);
+    if (echo !== -1) {
+      storedRef.current = next;
+      sentRef.current.splice(0, echo + 1);
+      return;
+    }
+    storedRef.current = next;
+    const current = view.state.doc.toString();
+    // A save in flight may still overwrite `next` with the user's text.
+    const unsaved = current !== next && (current !== stored || sentRef.current.length > 0);
+    const merged = unsaved ? mergeExternalEdit(stored, current, next) : { text: next, conflict: false };
+    const changes = docChanges(current, merged.text);
+    view.dispatch({
+      changes,
+      // A merge still has to be saved; a plain refresh must not be.
+      annotations: [Transaction.addToHistory.of(false), ...(unsaved ? [] : [externalDocSync.of(true)])],
+    });
+    if (merged.conflict) onConflictRef.current?.(next, boundNoteId);
+    // The text that won did not change here, so no autosave will write it back.
+    if (changes.length === 0 && merged.text !== next && !queuedRef.current) void save(current);
+  }, [content, boundNoteId, save]);
 
   useEffect(() => {
     const view = viewRef.current;

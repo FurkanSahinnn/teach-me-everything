@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { computeStreakDays, computeStreakHeatmap } from "./streak";
 
 // Wednesday 2026-04-29 12:00 local. Using midday so we don't accidentally
@@ -58,5 +58,25 @@ describe("computeStreakHeatmap", () => {
     expect(out[29]).toBe(1);
     expect(out[28]).toBe(2);
     expect(out[22]).toBe(1);
+  });
+});
+
+describe("computeStreakDays across a DST change", () => {
+  const original = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "Europe/Berlin";
+  });
+  afterAll(() => {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  });
+
+  it("counts 10 studied calendar days over the spring-forward night", () => {
+    // Berlin skips an hour on 2026-03-29.
+    const days = Array.from({ length: 10 }, (_, i) => new Date(2026, 3, 2 - i, 12).getTime());
+    const now = days[0]!;
+    expect(new Date(now).getTimezoneOffset()).toBe(-120);
+    expect(new Date(days[9]!).getTimezoneOffset()).toBe(-60);
+    expect(computeStreakDays(days, now)).toBe(10);
   });
 });

@@ -98,6 +98,7 @@ const VALID_JSON = JSON.stringify({
   level: "beginner",
   items: [
     {
+      draftId: "d1",
       title: "Wave functions",
       objective: "Explain how wave functions encode quantum state.",
       sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_1"], section: "Wave functions" }],
@@ -105,6 +106,7 @@ const VALID_JSON = JSON.stringify({
       estimatedMinutes: 30,
     },
     {
+      draftId: "d2",
       title: "Uncertainty principle",
       objective: "Derive the position-momentum bound.",
       sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_2"] }],
@@ -399,6 +401,7 @@ describe("generateCurriculum", () => {
       title: "Improved roadmap",
       items: [
         {
+          draftId: "d1",
           title: "State vectors",
           objective: "Explain quantum state vectors.",
           sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_ghost"] }],
@@ -406,6 +409,7 @@ describe("generateCurriculum", () => {
           estimatedMinutes: 35,
         },
         {
+          draftId: "d2",
           title: "Measurement limits",
           objective: "Explain position and momentum limits.",
           sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_ghost_2"] }],
@@ -464,6 +468,60 @@ describe("generateCurriculum", () => {
 
     expect(result.fallbackReason).toBe("invalid_ref");
     expect(result.items).toHaveLength(2);
+  });
+
+  it("attaches reordered refinements to their sources by draftId, not by position", async () => {
+    const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
+    const item = (draftId: string | undefined, title: string) => ({
+      ...(draftId ? { draftId } : {}),
+      title,
+      objective: "o",
+      sourceRefs: [{ sourceId: "src_1" }],
+      prerequisites: [],
+      estimatedMinutes: 20,
+    });
+    const result = await generateCurriculum({
+      workspaceId: ws.id,
+      workspace: { name: "W" },
+      sources: [buildSource()],
+      modelId: SONNET,
+      apiKey: "sk-test",
+      locale: "en",
+      chatProvider: fakeProvider(
+        streamEvents(
+          JSON.stringify({
+            title: "R",
+            items: [item("d2", "Limits"), item("d9", "Invented"), item(undefined, "Unlabelled")],
+          }),
+        ),
+      ),
+    });
+
+    expect(result.items.map((i) => [i.title, i.sourceRefs[0]?.chunkIds?.[0]])).toEqual([
+      ["Limits", "ck_2"],
+      ["Wave functions", "ck_1"],
+    ]);
+  });
+
+  it("applies the complete part of a cut-off refinement and says why", async () => {
+    const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
+    const cut =
+      '{"title":"R","items":[{"draftId":"d1","title":"Waves","objective":"o","sourceRefs":[{"sourceId":"src_1"}]},{"draftId":"d2","title":"Unc';
+    const events = streamEvents(cut).map((e) =>
+      e.kind === "delta" ? { ...e, stopReason: "max_tokens" } : e,
+    );
+    const result = await generateCurriculum({
+      workspaceId: ws.id,
+      workspace: { name: "W" },
+      sources: [buildSource()],
+      modelId: SONNET,
+      apiKey: "sk-test",
+      locale: "en",
+      chatProvider: fakeProviderSequence([events]),
+    });
+
+    expect(result.items.map((i) => i.title)).toEqual(["Waves", "Uncertainty"]);
+    expect(result.fallbackReason).toBe("truncated");
   });
 
   it("throws unknown_model when modelId is not in the registry", async () => {

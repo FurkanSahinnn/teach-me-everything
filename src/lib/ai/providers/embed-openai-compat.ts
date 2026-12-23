@@ -1,11 +1,12 @@
 // Generic OpenAI-compatible embedding adapter. Two operating modes:
-// - Cloud (Mistral, Together, etc.): POST /api/ai/embed via the Edge proxy.
+// - Cloud (Mistral, Together, etc.): POST /api/ai/embed via the dev proxy.
 // - Local (Ollama on loopback / LAN): POST directly to ${baseUrl}/embeddings,
 //   bypassing the proxy so the prompt + response never leave the user's
 //   machine. Detection mirrors the chat adapter — baseUrl + isLocal flag set
 //   at construction time, validated by isLocalUrl() at the registry layer.
 
 import { embedFetch } from "@/lib/ai/upstream/embed-fetch";
+import { smartFetch } from "@/lib/tauri/fetch";
 import { isLocalUrl } from "./local-bypass";
 import {
   ProviderError,
@@ -130,7 +131,7 @@ async function embedBatch(req: EmbedBatchInput): Promise<Float32Array[]> {
         "content-type": "application/json",
       };
       if (req.apiKey) headers.authorization = `Bearer ${req.apiKey}`;
-      response = await fetch(`${req.baseUrl}/embeddings`, {
+      response = await smartFetch(`${req.baseUrl}/embeddings`, {
         method: "POST",
         ...(req.signal ? { signal: req.signal } : {}),
         headers,
@@ -138,7 +139,7 @@ async function embedBatch(req: EmbedBatchInput): Promise<Float32Array[]> {
       });
     } else {
       // Cloud mode (Mistral / OpenRouter / …): embedFetch routes through the
-      // Edge proxy on web and DIRECTLY to the upstream on Tauri (where the
+      // dev proxy on web and DIRECTLY to the upstream on Tauri (where the
       // `/api/*` proxy doesn't exist). The previous hard-coded
       // fetch("/api/ai/embed") 404'd in the desktop build.
       response = await embedFetch(

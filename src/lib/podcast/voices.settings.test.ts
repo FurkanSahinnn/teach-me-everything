@@ -1,4 +1,4 @@
-// Phase 11.C — Pure helper tests for the Settings → Modeller TTS panel.
+// Phase 11.C — Pure helper tests for the Settings → Audio TTS panel.
 //
 // The catalog functions imported here register the Piper + Web Speech
 // adapters as a side effect of the import. We exercise them with synthetic

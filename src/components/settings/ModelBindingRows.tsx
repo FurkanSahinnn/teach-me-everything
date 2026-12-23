@@ -21,7 +21,7 @@ import { type Provider } from "@/lib/db/schema";
 import { type ModelBindings, usePrefs } from "@/stores/prefs";
 import { type CapabilityBadge, type ChatOption } from "@/lib/ai/model-options";
 import type { ProviderId } from "@/lib/ai/providers/types";
-import { getPreset } from "@/lib/ai/providers/presets";
+import { resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
 import { ChatModelPicker } from "@/components/settings/models/ChatModelPicker";
 import { ListPicker } from "@/components/settings/models/ListPicker";
 
@@ -54,7 +54,7 @@ export function ChatModelRow({
   // not flash "No key" on first paint.
   const isProviderReady = (presetId: ProviderId): boolean => {
     if (!keys.storedLoaded) return true;
-    if (KEYLESS_PRESETS.has(presetId) || getPreset(presetId)?.externalAuth === true) return true;
+    if (resolvePresetEndpoint(presetId).keyless) return true;
     const slots = presetId === "anthropic" ? ["anthropic", "claude-code-oauth"] : [presetId];
     return slots.some((slot) => keys.isStored(slot as Provider));
   };
@@ -83,8 +83,6 @@ export function ChatModelRow({
     />
   );
 }
-
-const KEYLESS_PRESETS = new Set<string>(["ollama", "lm-studio", "llama-cpp"]);
 
 export function ModelRow({
   label,

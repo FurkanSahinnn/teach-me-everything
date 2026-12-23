@@ -103,7 +103,8 @@ describe("searchAll", () => {
     const hl = results.filter((r) => r.kind === "highlight");
     expect(hl.length).toBe(1);
     expect(hl[0]?.title).toContain("uzaklık");
-    expect(hl[0]?.href).toMatch(/\/w\/[^/]+\/read\/[^/?]+\?h=/);
+    // The reader has no highlight parameter, so no chunk means a plain link.
+    expect(hl[0]?.href).toMatch(/^\/w\/[^/]+\/read\/[^/?#]+$/);
   });
 
   it("matches flashcards by question or answer", async () => {
@@ -130,7 +131,7 @@ describe("searchAll", () => {
     const results = await searchAll("path integral");
     const chunk = results.find((r) => r.kind === "chunk");
     expect(chunk).toBeDefined();
-    expect(chunk?.href).toMatch(/#chunk-/);
+    expect(chunk?.href).toMatch(/\/read\/[^/?#]+\?chunk=[^&#]+$/);
     expect(chunk?.snippet).toContain("Feynman");
   });
 
@@ -181,5 +182,41 @@ describe("searchAll", () => {
     const results = await searchAll("Strang");
     const src = results.find((r) => r.kind === "source");
     expect(src?.href).toMatch(/^\/w\/[^/]+\/read\/[^/]+$/);
+  });
+});
+
+describe("searchAll coverage and Turkish matching", () => {
+  it("finds a passage beyond the first 100 chunks of the library", async () => {
+    const { wsA, srcId } = await seed();
+    await bulkAddChunks(
+      Array.from({ length: 1200 }, (_, index) => ({
+        workspaceId: wsA,
+        sourceId: srcId,
+        index,
+        text: index === 1100 ? "yalnız burada geçen zebra" : "dolgu metni",
+        tokenCount: 2,
+      })),
+    );
+    const results = await searchAll("zebra");
+    expect(results.filter((r) => r.kind === "chunk")).toHaveLength(1);
+  });
+
+  it("matches dotted and dotless Turkish I in either direction", async () => {
+    const ws = await createWorkspace({ name: "İstatistik", color: "#000", initials: "İS" });
+    await createSource({ workspaceId: ws.id, type: "pdf", title: "IŞIK ve optik" });
+    expect((await searchAll("istatistik")).some((r) => r.kind === "workspace")).toBe(true);
+    expect((await searchAll("ışık")).some((r) => r.kind === "source")).toBe(true);
+  });
+
+  it("links cards to the card itself and highlights to their chunk", async () => {
+    const { wsA, srcId } = await seed();
+    const card = await createFlashcard({ workspaceId: wsA, deckId: "deck1", question: "zebra?", answer: "a" });
+    await createHighlight({
+      workspaceId: wsA, sourceId: srcId, chunkId: "ck1", text: "zebra alıntısı",
+      color: "yellow", spanStart: 0, spanEnd: 5,
+    });
+    const results = await searchAll("zebra");
+    expect(results.find((r) => r.kind === "flashcard")?.href).toBe(`/w/${wsA}/cards?card=${card.id}`);
+    expect(results.find((r) => r.kind === "highlight")?.href).toBe(`/w/${wsA}/read/${srcId}?chunk=ck1`);
   });
 });

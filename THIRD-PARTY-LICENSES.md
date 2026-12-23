@@ -36,9 +36,9 @@ The full text of the GNU General Public License v3.0 is available at
 
 ## Fonts
 
-The UI uses Geist, Geist Mono, JetBrains Mono and Source Serif 4, loaded via
-`next/font` from Google Fonts. These fonts are distributed under the SIL Open
-Font License 1.1 / Apache License 2.0.
+The UI uses the fonts installed with the operating system and ships none of its
+own. Formulas use the math fonts included in the `katex` npm package, under that
+package's license.
 
 ## JavaScript / Rust dependencies
 

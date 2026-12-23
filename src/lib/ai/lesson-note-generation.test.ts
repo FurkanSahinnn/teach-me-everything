@@ -233,33 +233,64 @@ describe("generateLessonNote", () => {
     ).rejects.toBeInstanceOf(LessonNoteGenError);
   });
 
-  it("throws no_refs when the model cites no known sources", async () => {
+  const GHOST_JSON = JSON.stringify({
+    title: "T",
+    contentMarkdown: "Paid body",
+    sourceRefs: [{ sourceId: "src_ghost" }],
+  });
+  const ghostArgs = (workspaceId: string, curriculumItemId: string) => ({
+    workspaceId,
+    curriculumItemId,
+    workspace: { name: "W" },
+    item: { title: "T", objective: "O", sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_1"] }] },
+    sources: [buildSource()],
+    modelId: SONNET,
+    apiKey: "sk-test",
+    locale: "en" as const,
+    chatProvider: fakeProvider(streamEvents(GHOST_JSON)),
+  });
+
+  it("saves with the curriculum item's refs when the model cites no known sources", async () => {
     const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
     const itemId = await makeCurriculumItem(ws.id);
 
-    const ghostJson = JSON.stringify({
-      title: "T",
-      contentMarkdown: "Body",
-      sourceRefs: [{ sourceId: "src_ghost" }],
+    const { note } = await generateLessonNote(ghostArgs(ws.id, itemId));
+
+    expect(note.contentMarkdown).toBe("Paid body");
+    expect(note.sourceRefs).toEqual([{ sourceId: "src_1", chunkIds: ["ck_1"] }]);
+  });
+
+  it("lists the supplied sources when the item's refs match none of them either", async () => {
+    const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
+    const itemId = await makeCurriculumItem(ws.id);
+    const args = ghostArgs(ws.id, itemId);
+
+    const { note } = await generateLessonNote({
+      ...args,
+      item: { ...args.item, sourceRefs: [{ sourceId: "src_old" }] },
     });
 
-    await expect(
-      generateLessonNote({
-        workspaceId: ws.id,
-        curriculumItemId: itemId,
-        workspace: { name: "W" },
-        item: {
-          title: "T",
-          objective: "O",
-          sourceRefs: [{ sourceId: "src_1" }],
-        },
-        sources: [buildSource()],
-        modelId: SONNET,
-        apiKey: "sk-test",
-        locale: "en",
-        chatProvider: fakeProvider(streamEvents(ghostJson)),
-      }),
-    ).rejects.toMatchObject({ code: "no_refs" });
+    expect(note.sourceRefs).toEqual([{ sourceId: "src_1" }]);
+  });
+
+  it("keeps a regenerated note's own refs when the model cites no known sources", async () => {
+    const ws = await createWorkspace({ name: "W", color: "#000", initials: "W" });
+    const itemId = await makeCurriculumItem(ws.id);
+    const existing = await createLessonNote({
+      workspaceId: ws.id,
+      curriculumItemId: itemId,
+      title: "Old",
+      contentMarkdown: "Old body",
+      sourceRefs: [{ sourceId: "src_1", chunkIds: ["ck_1"], section: "Own" }],
+      generationPromptVersion: LESSON_NOTE_PROMPT_VERSION,
+      modelId: "m",
+      status: "ready",
+    });
+
+    const { note } = await generateLessonNote({ ...ghostArgs(ws.id, itemId), existingNoteId: existing.id });
+
+    expect(note.contentMarkdown).toBe("Paid body");
+    expect(note.sourceRefs).toEqual(existing.sourceRefs);
   });
 
   it("throws no_chunks when the supplied source has empty chunks", async () => {

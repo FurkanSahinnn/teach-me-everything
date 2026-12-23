@@ -60,10 +60,13 @@ import type { CrossAnalysisRecord } from "@/lib/cross-analysis/types";
 // was present; `undefined` is normalised to `null` here so JSON keys are stable.
 export type ChunkBackupShape = Omit<
   ChunkRecord,
-  "embedding" | "embeddingModel"
+  "embedding" | "embeddingModel" | "embeddingDim" | "embeddingProvider"
 > & {
   embedding: string | null;
   embeddingModel: string | null;
+  // Optional: backups written before these were exported do not carry them.
+  embeddingDim?: number | undefined;
+  embeddingProvider?: string | undefined;
 };
 
 export interface BackupV2 {
@@ -384,6 +387,10 @@ function chunkToBackupShape(chunk: ChunkRecord): ChunkBackupShape {
     createdAt: chunk.createdAt,
     embedding,
     embeddingModel: chunk.embeddingModel ?? null,
+    ...(chunk.embeddingDim !== undefined ? { embeddingDim: chunk.embeddingDim } : {}),
+    ...(chunk.embeddingProvider !== undefined
+      ? { embeddingProvider: chunk.embeddingProvider }
+      : {}),
   };
 }
 
@@ -400,6 +407,8 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 export async function exportBackup(): Promise<Blob> {
+  // One read transaction, so the file is a single consistent snapshot even if
+  // something writes while a large library is being read.
   const [
     workspaces,
     sources,
@@ -425,32 +434,62 @@ export async function exportBackup(): Promise<Blob> {
     roadmapEdges,
     articleAnalyses,
     crossAnalyses,
-  ] = await Promise.all([
-    db.workspaces.toArray(),
-    db.sources.toArray(),
-    db.chunks.toArray(),
-    db.highlights.toArray(),
-    db.decks.toArray(),
-    db.flashcards.toArray(),
-    db.reviewLogs.toArray(),
-    db.chatThreads.toArray(),
-    db.chatMessages.toArray(),
-    db.quizSessions.toArray(),
-    db.concepts.toArray(),
-    db.conceptEdges.toArray(),
-    db.curricula.toArray(),
-    db.curriculumItems.toArray(),
-    db.lessonNotes.toArray(),
-    db.studyJournalEntries.toArray(),
-    db.podcasts.toArray(),
-    db.notes.toArray(),
-    db.noteFolders.toArray(),
-    db.roadmaps.toArray(),
-    db.roadmapNodes.toArray(),
-    db.roadmapEdges.toArray(),
-    db.articleAnalyses.toArray(),
-    db.crossAnalyses.toArray(),
-  ]);
+  ] = await db.transaction(
+    "r",
+    [
+      db.workspaces,
+      db.sources,
+      db.chunks,
+      db.highlights,
+      db.decks,
+      db.flashcards,
+      db.reviewLogs,
+      db.chatThreads,
+      db.chatMessages,
+      db.quizSessions,
+      db.concepts,
+      db.conceptEdges,
+      db.curricula,
+      db.curriculumItems,
+      db.lessonNotes,
+      db.studyJournalEntries,
+      db.podcasts,
+      db.notes,
+      db.noteFolders,
+      db.roadmaps,
+      db.roadmapNodes,
+      db.roadmapEdges,
+      db.articleAnalyses,
+      db.crossAnalyses,
+    ],
+    () =>
+      Promise.all([
+        db.workspaces.toArray(),
+        db.sources.toArray(),
+        db.chunks.toArray(),
+        db.highlights.toArray(),
+        db.decks.toArray(),
+        db.flashcards.toArray(),
+        db.reviewLogs.toArray(),
+        db.chatThreads.toArray(),
+        db.chatMessages.toArray(),
+        db.quizSessions.toArray(),
+        db.concepts.toArray(),
+        db.conceptEdges.toArray(),
+        db.curricula.toArray(),
+        db.curriculumItems.toArray(),
+        db.lessonNotes.toArray(),
+        db.studyJournalEntries.toArray(),
+        db.podcasts.toArray(),
+        db.notes.toArray(),
+        db.noteFolders.toArray(),
+        db.roadmaps.toArray(),
+        db.roadmapNodes.toArray(),
+        db.roadmapEdges.toArray(),
+        db.articleAnalyses.toArray(),
+        db.crossAnalyses.toArray(),
+      ]),
+  );
 
   const chunks = rawChunks.map(chunkToBackupShape);
 

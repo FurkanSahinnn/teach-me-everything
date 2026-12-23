@@ -326,6 +326,48 @@ describe("generatePodcastScript", () => {
     );
   });
 
+  it("adds the repair call's usage to the first attempt's", async () => {
+    const ws = await createWorkspace({ name: "QFT", color: "#000", initials: "QF" });
+    const single = streamEvents(VALID_OUTPUT);
+    const run = (provider: ChatProvider) =>
+      generatePodcastScript({
+        workspaceId: ws.id,
+        workspace: { name: ws.name },
+        sources: [buildSource()],
+        voices: VOICES,
+        modelId: SONNET,
+        apiKey: "k",
+        locale: "tr",
+        chatProvider: provider,
+      });
+    const once = await run(fakeProvider(single));
+    const repaired = await run(fakeProviderSequence([streamEvents("prose"), single]).provider);
+
+    expect(repaired.usage.output_tokens).toBe(2 * once.usage.output_tokens!);
+    expect(repaired.estimatedCostUsd).toBeCloseTo(2 * once.estimatedCostUsd, 10);
+  });
+
+  it("reports a cut-off script instead of repairing it into a shorter one", async () => {
+    const ws = await createWorkspace({ name: "QFT", color: "#000", initials: "QF" });
+    const cut = streamEvents(VALID_OUTPUT.slice(0, 120)).map((e) =>
+      e.kind === "delta" ? { ...e, stopReason: "max_tokens" } : e,
+    );
+    const { provider, requests } = fakeProviderSequence([cut, streamEvents(VALID_OUTPUT)]);
+    await expect(
+      generatePodcastScript({
+        workspaceId: ws.id,
+        workspace: { name: ws.name },
+        sources: [buildSource()],
+        voices: VOICES,
+        modelId: SONNET,
+        apiKey: "k",
+        locale: "tr",
+        chatProvider: provider,
+      }),
+    ).rejects.toMatchObject({ code: "truncated" });
+    expect(requests).toHaveLength(1);
+  });
+
   it("persists a PodcastRecord with status=scripted on the happy path", async () => {
     const ws = await createWorkspace({
       name: "QFT",

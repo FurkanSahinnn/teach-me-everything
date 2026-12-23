@@ -5,9 +5,10 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -22,56 +23,21 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import {
-  createSource,
-  setEmbeddingStatus,
-  setIngestStatus,
-  updateSource,
-} from "@/lib/db/sources";
-import { bulkAddChunks, setChunkEmbedding } from "@/lib/db/chunks";
-import { saveSourceBlob } from "@/lib/db/source-blobs";
-import { getApiKey, hasApiKey } from "@/lib/db/api-keys-repo";
-import {
-  parsePdf,
-  parsePlainText,
-  type ParseHandle,
-  type ParsePhase,
-} from "@/lib/ingest/pdf";
-import {
-  parseDocx,
-  type DocxParseHandle,
-  type DocxParsePhase,
-} from "@/lib/ingest/docx";
-import {
-  embedSourceChunks,
-  type EmbedJobHandle,
-} from "@/lib/ingest/embed";
-import {
-  EMBED_PRESETS,
-  type EmbedPreset,
-  type EmbedPresetId,
-} from "@/lib/ai/providers/embed-presets";
-import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
-import { presetToProviderId } from "@/lib/ingest/reembed";
-import { useVault } from "@/stores/vault";
-import { usePrefs } from "@/stores/prefs";
+  clearFinishedUploads,
+  detectSourceType,
+  dismissUpload,
+  enqueueUploads,
+  getUploads,
+  retryUploads,
+  setUploadNoticeHandler,
+  subscribeUploads,
+  type QueueItem,
+} from "./upload-queue";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
-import type { SourceType } from "@/lib/db/types";
-import type { Provider } from "@/lib/db/schema";
-
-type QueueStatus = "queued" | "uploading" | "ready" | "error";
-
-type QueueItem = {
-  id: string;
-  file: File;
-  status: QueueStatus;
-  progress: number;
-  error?: string | undefined;
-};
 
 const ACCEPT =
   ".pdf,.docx,.md,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain";
-const MAX_PARALLEL = 3;
 const MAX_BYTES_DEFAULT = 50 * 1024 * 1024; // PDF / TXT / MD
 const MAX_BYTES_DOCX = 80 * 1024 * 1024; // DOCX is page-less so larger files are common
 
@@ -87,25 +53,10 @@ function maxBytesFor(file: File): number {
   return MAX_BYTES_DEFAULT;
 }
 
-function detectSourceType(file: File): SourceType | null {
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (ext === "pdf" || file.type === "application/pdf") return "pdf";
-  if (ext === "docx") return "docx";
-  if (ext === "md" || ext === "markdown") return "md";
-  if (ext === "txt" || file.type === "text/plain") return "txt";
-  return null;
-}
-
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
-let queueIdCounter = 0;
-function nextQueueId(): string {
-  queueIdCounter += 1;
-  return `q_${Date.now().toString(36)}_${queueIdCounter}`;
 }
 
 type SourceUploadApi = {
@@ -131,33 +82,51 @@ export function SourceUploadProvider({
   children: ReactNode;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [open, setOpen] = useState(false);
+  const uploads = useSyncExternalStore(subscribeUploads, getUploads, getUploads);
+  const queue = useMemo(
+    () => uploads.filter((q) => q.workspaceId === workspaceId),
+    [uploads, workspaceId],
+  );
+  // Coming back to a workspace with unfinished uploads shows them again.
+  const [open, setOpen] = useState(() =>
+    getUploads().some((q) => q.workspaceId === workspaceId && q.status !== "ready"),
+  );
   const [dragOver, setDragOver] = useState(false);
   const dragCounterRef = useRef(0);
-  // Mirrors the latest queue so the processing effect's cleanup can tell
-  // "user dismissed this item" (item gone) from "ingest pushed a progress
-  // update" (item still present). Without this, every progress setQueue
-  // would re-run the effect, fire its cleanup, set `cancelled = true` in
-  // the running IIFE's closure, and abort the parse before pdfjs ever
-  // started. Setting `.current` in render is safe because we read it only
-  // from cleanup, which fires after the new render commits.
-  const queueRef = useRef(queue);
-  useLayoutEffect(() => {
-    queueRef.current = queue;
-  }, [queue]);
   const { toast } = useToast();
   const pick = useLocalePick();
 
-  // Legacy callers may still request a gate; credential storage no longer
-  // has a master-password modal or a deferred unlock operation.
-  const requestVaultUnlock = useCallback(async (): Promise<boolean> =>
-    useVault.getState().isUnlocked, []);
+  useEffect(() => {
+    setUploadNoticeHandler((notice) =>
+      toast(
+        notice.kind === "missing_key"
+          ? {
+              variant: "warn",
+              title: pick(
+                `${notice.presetLabel} anahtarı yok`,
+                `${notice.presetLabel} key missing`,
+              ),
+              description: pick(
+                "Embedding atlandı. Ayarlardan ekleyince retrieval'a hazır.",
+                "Embedding skipped. Add it in Settings to enable retrieval.",
+              ),
+            }
+          : {
+              variant: "warn",
+              title: pick("Embedding tamamlanamadı", "Embedding failed"),
+              description: pick(
+                "Kaynak okunabilir kaldı. Ayarlar → Embedding bölümünden tekrar deneyebilirsin.",
+                "The source remains readable. Retry from Settings → Embedding.",
+              ),
+            },
+      ),
+    );
+  }, [pick, toast]);
 
   const enqueue = useCallback(
     (files: FileList | File[]): void => {
       const arr = Array.from(files);
-      const items: QueueItem[] = [];
+      const accepted: File[] = [];
       let rejected = 0;
       let rejectReason: "size" | "type" | "mixed" | null = null;
       for (const f of arr) {
@@ -172,65 +141,11 @@ export function SourceUploadProvider({
           rejectReason = rejectReason === "size" ? "mixed" : "type";
           continue;
         }
-        items.push({
-          id: nextQueueId(),
-          file: f,
-          status: "queued",
-          progress: 0,
-        });
+        accepted.push(f);
       }
-      if (items.length > 0) {
-        // Block the upload behind the vault prompt — if the embedding step
-        // will need a master password to fetch the saved key, ask for it
-        // FIRST, then enqueue. Otherwise the user can refresh / navigate
-        // away mid-parse and end up with a half-ingested source whose
-        // embedding never ran. Local embed presets (Ollama/LM Studio) and
-        // an already-unlocked vault both skip straight to enqueue.
-        void (async () => {
-          let needsVault = false;
-          try {
-            const { embedPresetId } = usePrefs.getState().modelBindings;
-            const preset =
-              EMBED_PRESETS[embedPresetId as EmbedPresetId] ??
-              EMBED_PRESETS["openai-3-small"];
-            const isLocal =
-              preset.isLocal === true || isLocalUrl(preset.baseUrl);
-            const { isUnlocked } = useVault.getState();
-            if (!isLocal && !isUnlocked) {
-              const providerId = presetToProviderId(preset.id);
-              const stored = await hasApiKey(providerId as Provider).catch(
-                () => false,
-              );
-              if (stored) needsVault = true;
-            }
-          } catch {
-            // Probe failure is non-fatal — fall through to a normal upload.
-          }
-
-          if (needsVault) {
-            const unlocked = await requestVaultUnlock();
-            if (!unlocked) {
-              // User dismissed the vault prompt — abort the entire upload
-              // so they don't end up with a parsed-but-never-embedded
-              // source they didn't realise they were creating.
-              toast({
-                variant: "warn",
-                title: pick(
-                  "Yükleme iptal edildi",
-                  "Upload cancelled",
-                ),
-                description: pick(
-                  "Embedding için master parola gerekiyor. Yeniden denemek için kaynağı tekrar ekle.",
-                  "The master password is needed for embedding. Re-add the source to try again.",
-                ),
-              });
-              return;
-            }
-          }
-
-          setQueue((q) => [...q, ...items]);
-          setOpen(true);
-        })();
+      if (accepted.length > 0) {
+        enqueueUploads(workspaceId, accepted);
+        setOpen(true);
       }
       if (rejected > 0) {
         const desc =
@@ -258,13 +173,12 @@ export function SourceUploadProvider({
         });
       }
     },
-    [pick, toast, requestVaultUnlock],
+    [pick, toast, workspaceId],
   );
 
   const openPicker = useCallback((): void => {
     inputRef.current?.click();
   }, []);
-
 
   useEffect(() => {
     function isFileDrag(e: DragEvent): boolean {
@@ -310,338 +224,16 @@ export function SourceUploadProvider({
     };
   }, [enqueue]);
 
-  useEffect(() => {
-    const inFlight = queue.filter((q) => q.status === "uploading").length;
-    if (inFlight >= MAX_PARALLEL) return;
-    const next = queue.find((q) => q.status === "queued");
-    if (!next) return;
-
-    let cancelled = false;
-    let parseHandle: ParseHandle | null = null;
-    let docxHandle: DocxParseHandle | null = null;
-    let embedHandle: EmbedJobHandle | null = null;
-    const targetId = next.id;
-    const targetFile = next.file;
-
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setQueue((q) =>
-        q.map((it) =>
-          it.id === targetId
-            ? { ...it, status: "uploading" as QueueStatus, progress: 4 }
-            : it,
-        ),
-      );
-    });
-
-    function setItemError(id: string, err: unknown): void {
-      const msg = err instanceof Error ? err.message : String(err);
-      setQueue((q) =>
-        q.map((it) =>
-          it.id === id
-            ? { ...it, status: "error" as QueueStatus, error: msg }
-            : it,
-        ),
-      );
-    }
-
-    (async () => {
-      const type = detectSourceType(targetFile);
-      if (!type) {
-        if (!cancelled) setItemError(targetId, new Error("unsupported_type"));
-        return;
-      }
-
-      let sourceId: string | null = null;
-      try {
-        const source = await createSource({
-          workspaceId,
-          type,
-          title: targetFile.name.replace(/\.[^.]+$/, ""),
-          byteSize: targetFile.size,
-          ingestStatus: "parsing",
-        });
-        sourceId = source.id;
-      } catch (err) {
-        if (!cancelled) setItemError(targetId, err);
-        return;
-      }
-      if (cancelled) return;
-
-      try {
-        let parsed;
-        if (type === "pdf") {
-          let lastPhase: ParsePhase | null = null;
-          parseHandle = parsePdf(targetFile, {
-            onProgress: (p) => {
-              if (cancelled) return;
-              const ui = Math.min(80, 4 + Math.floor((p.pct / 100) * 76));
-              setQueue((q) =>
-                q.map((it) =>
-                  it.id === targetId ? { ...it, progress: ui } : it,
-                ),
-              );
-              if (p.phase !== lastPhase && sourceId) {
-                lastPhase = p.phase;
-                void setIngestStatus(sourceId, p.phase);
-              }
-            },
-          });
-          parsed = await parseHandle.promise;
-        } else if (type === "docx") {
-          let lastPhase: DocxParsePhase | null = null;
-          docxHandle = parseDocx(targetFile, {
-            onProgress: (p) => {
-              if (cancelled) return;
-              const ui = Math.min(80, 4 + Math.floor((p.pct / 100) * 76));
-              setQueue((q) =>
-                q.map((it) =>
-                  it.id === targetId ? { ...it, progress: ui } : it,
-                ),
-              );
-              if (p.phase !== lastPhase && sourceId) {
-                lastPhase = p.phase;
-                void setIngestStatus(sourceId, p.phase);
-              }
-            },
-          });
-          parsed = await docxHandle.promise;
-        } else if (type === "txt" || type === "md") {
-          parsed = await parsePlainText(targetFile);
-        } else {
-          throw new Error("unsupported_type");
-        }
-
-        if (cancelled) return;
-
-        const sid = sourceId;
-        if (!sid) throw new Error("source_id_missing");
-
-        let storedChunks: Array<{ id: string; text: string }> = [];
-        if (parsed.chunks.length > 0) {
-          const records = await bulkAddChunks(
-            parsed.chunks.map((c) => ({
-              sourceId: sid,
-              workspaceId,
-              index: c.index,
-              text: c.text,
-              tokenCount: c.tokenCount,
-              page: c.page,
-              section: c.section,
-              headings: c.headings,
-            })),
-          );
-          storedChunks = records.map((r) => ({ id: r.id, text: r.text }));
-        }
-
-        await updateSource(sid, {
-          pageCount: parsed.meta.pageCount,
-          contentHash: parsed.meta.contentHash,
-          byteSize: parsed.meta.byteSize,
-        });
-
-        // Persist the original file. For PDF/DOCX the reader renders it
-        // visually (canvas + textLayer); for every type it is what a later
-        // re-chunk (Settings → Source structure) rebuilds the chunks from —
-        // chunk text alone cannot be re-split once structure is lost.
-        try {
-          await saveSourceBlob(sid, targetFile);
-        } catch {
-          // Storing the blob is best-effort; the chunked reader still works
-          // without it. A failed save (quota / private mode) just means the
-          // "Original PDF" toggle will surface the missing-blob banner and
-          // re-chunking will ask for a re-upload.
-        }
-
-        await setIngestStatus(sid, "ready");
-
-        // Embedding phase. The default preset comes from prefs.modelBindings
-        // — local presets skip the vault entirely; cloud presets read the key
-        // matching the preset's owning ProviderId. Missing key = skip with a
-        // toast; chunks remain queryable, retrieval just won't kick in until
-        // the user adds a key.
-        if (storedChunks.length > 0) {
-          const { embedPresetId } = usePrefs.getState().modelBindings;
-          const preset: EmbedPreset =
-            EMBED_PRESETS[embedPresetId as EmbedPresetId] ??
-            EMBED_PRESETS["openai-3-small"];
-          const providerId = presetToProviderId(preset.id);
-          const isLocal =
-            preset.isLocal === true || isLocalUrl(preset.baseUrl);
-
-          const { isUnlocked, masterKey } = useVault.getState();
-          let apiKey: string | null = null;
-          let lockedButStored = false;
-          if (isLocal) {
-            apiKey = "";
-          } else if (isUnlocked && masterKey) {
-            try {
-              apiKey = await getApiKey(providerId as Provider);
-            } catch {
-              apiKey = null;
-            }
-          } else {
-            // Vault locked — check whether the user already saved a key so we
-            // can prompt for the master password instead of skipping with the
-            // misleading "key missing" toast (which sent users to Settings to
-            // re-enter a key they already had).
-            lockedButStored = await hasApiKey(providerId as Provider).catch(
-              () => false,
-            );
-            if (lockedButStored && !cancelled) {
-              const unlocked = await requestVaultUnlock();
-              if (cancelled) return;
-              if (unlocked) {
-                const fresh = useVault.getState();
-                if (fresh.isUnlocked && fresh.masterKey) {
-                  try {
-                    apiKey = await getApiKey(providerId as Provider);
-                  } catch {
-                    apiKey = null;
-                  }
-                }
-              }
-            }
-          }
-
-          if (apiKey == null) {
-            await setEmbeddingStatus(sid, "skipped", {
-              provider: String(providerId),
-              model: preset.model,
-              errorMessage: lockedButStored ? "vault_locked" : "missing_key",
-            });
-            toast({
-              variant: "warn",
-              title: lockedButStored
-                ? pick("Vault kilitli", "Vault locked")
-                : pick(
-                    `${preset.label} anahtarı yok`,
-                    `${preset.label} key missing`,
-                  ),
-              description: lockedButStored
-                ? pick(
-                    `${preset.label} anahtarın kayıtlı ama vault kilitli. Master parolayı girince embedding otomatik çalışacak.`,
-                    `${preset.label} key is saved but the vault is locked. Unlock with your master password to enable embedding.`,
-                  )
-                : pick(
-                    "Embedding atlandı. Ayarlardan ekleyince retrieval'a hazır.",
-                    "Embedding skipped. Add it in Settings to enable retrieval.",
-                  ),
-            });
-          } else {
-            await setEmbeddingStatus(sid, "embedding", {
-              provider: String(providerId),
-              model: preset.model,
-            });
-            try {
-              embedHandle = embedSourceChunks({
-                apiKey,
-                providerId,
-                model: preset.model,
-                chunks: storedChunks,
-                onProgress: ({ done, total }) => {
-                  if (cancelled) return;
-                  const ui = 80 + Math.floor((done / Math.max(1, total)) * 18);
-                  setQueue((q) =>
-                    q.map((it) =>
-                      it.id === targetId ? { ...it, progress: ui } : it,
-                    ),
-                  );
-                },
-              });
-              const embedResult = await embedHandle.promise;
-              if (cancelled) return;
-              for (const e of embedResult.embeddings) {
-                await setChunkEmbedding(e.id, e.vector, embedResult.model, {
-                  dim: embedResult.dim,
-                  provider: embedResult.providerId,
-                });
-              }
-              await setEmbeddingStatus(sid, "ready", {
-                provider: String(embedResult.providerId),
-                model: embedResult.model,
-              });
-            } catch (err) {
-              await setEmbeddingStatus(sid, "error", {
-                provider: String(providerId),
-                model: preset.model,
-                errorMessage: err instanceof Error ? err.message : String(err),
-              });
-              toast({
-                variant: "warn",
-                title: pick("Embedding tamamlanamadı", "Embedding failed"),
-                description: pick(
-                  "Kaynak okunabilir kaldı. Ayarlar > Embedding bölümünden tekrar deneyebilirsin.",
-                  "The source remains readable. Retry from Settings > Embedding.",
-                ),
-              });
-            }
-          }
-        } else {
-          await setEmbeddingStatus(sid, "missing");
-        }
-
-        if (cancelled) return;
-        setQueue((q) =>
-          q.map((it) =>
-            it.id === targetId
-              ? { ...it, status: "ready" as QueueStatus, progress: 100 }
-              : it,
-          ),
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (sourceId) {
-          try {
-            await setIngestStatus(sourceId, "error", msg);
-          } catch {
-            // best-effort; keep UI error visible regardless
-          }
-        }
-        if (!cancelled) setItemError(targetId, err);
-      }
-    })();
-
-    return () => {
-      // The IIFE drives setQueue several times per upload (status flip,
-      // progress ticks, status flip again). Each one re-runs this effect
-      // and would otherwise cancel our own in-flight job. Only cancel if
-      // the item has actually left the queue (user dismissed it) — when
-      // it's still there, leave the handles alone so the IIFE can finish.
-      if (queueRef.current.some((it) => it.id === targetId)) return;
-      cancelled = true;
-      parseHandle?.cancel();
-      docxHandle?.cancel();
-      embedHandle?.cancel();
-    };
-  }, [queue, workspaceId, pick, toast, requestVaultUnlock]);
-
   function retry(id: string): void {
-    setQueue((q) =>
-      q.map((it) =>
-        it.id === id
-          ? { ...it, status: "queued", progress: 0, error: undefined }
-          : it,
-      ),
-    );
-  }
-
-  function dismiss(id: string): void {
-    setQueue((q) => q.filter((it) => it.id !== id));
+    retryUploads((q) => q.id === id);
   }
 
   function clearDone(): void {
-    setQueue((q) => q.filter((it) => it.status !== "ready"));
+    clearFinishedUploads(workspaceId);
   }
 
   function retryAllFailed(): void {
-    setQueue((q) =>
-      q.map((it) =>
-        it.status === "error"
-          ? { ...it, status: "queued", progress: 0, error: undefined }
-          : it,
-      ),
-    );
+    retryUploads((q) => q.workspaceId === workspaceId);
   }
 
   const allDone = queue.length > 0 && queue.every((q) => q.status === "ready");
@@ -723,14 +315,12 @@ export function SourceUploadProvider({
                 key={q.id}
                 item={q}
                 onRetry={retry}
-                onDismiss={dismiss}
+                onDismiss={dismissUpload}
               />
             ))}
           </ul>
         )}
       </Modal>
-
-      
     </SourceUploadCtx.Provider>
   );
 }

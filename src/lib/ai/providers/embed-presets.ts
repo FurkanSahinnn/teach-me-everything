@@ -133,7 +133,7 @@ export const EMBED_PRESETS: Record<EmbedPresetId, EmbedPreset> = {
     baseUrl: "https://api.voyageai.com/v1",
     auth: { kind: "bearer" },
     model: "voyage-3-large",
-    dim: 2048,
+    dim: 1024,
     freeTier: false,
     docsUrl: "https://docs.voyageai.com/docs/embeddings",
   },

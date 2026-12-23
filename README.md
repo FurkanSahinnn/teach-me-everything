@@ -83,7 +83,7 @@ npm run test:e2e     # End-to-end tests (Playwright)
 
 ## 🔄 Automated Releases & In-App Auto-Updater
 
-- **CI/CD Release Pipeline (`.github/workflows/release.yml`):** A push to `main` or a `v*` tag builds Windows installers and Linux AppImage, DEB, and RPM packages for one version. The final job validates the packages and the signatures referenced by the shared `latest.json` updater manifest before publishing. A manual preview run makes the packages available as GitHub Actions artifacts.
+- **CI/CD Release Pipeline (`.github/workflows/release.yml`):** A push to `main` or a `v*` tag runs typecheck, lint and the tests, then builds Windows installers and Linux AppImage, DEB, and RPM packages for one version. The final job validates the packages and the signatures referenced by the shared `latest.json` updater manifest before publishing. A manual preview run makes the packages available as GitHub Actions artifacts.
 - **In-App Update Panel (`UpdateCheckMount`):** When users open the installed desktop app and a newer release is available on GitHub Releases, an **Update Welcome Panel** appears with the new version badge, release notes, a one-click **"Update & Restart Now"** progress bar, and an optional toggle to auto-install future updates on launch.
 
 ---
@@ -97,7 +97,7 @@ npm run test:e2e     # End-to-end tests (Playwright)
 | Language | **TypeScript 5** & **Rust (2021 Edition)** |
 | Styling & Themes | **Tailwind CSS v4** + 10 Custom CSS Token Themes |
 | State & Storage | **Zustand** (preferences) + **Dexie.js / IndexedDB** & Local Markdown Vault |
-| AI Providers (BYOK) | Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Perplexity, Ollama, LM Studio, llama.cpp |
+| AI Providers (BYOK) | Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, DeepSeek, GLM, Mistral, xAI, Together, Cerebras, Perplexity, Ollama, LM Studio, llama.cpp, custom endpoints; local Claude Code, Codex and OpenCode CLIs (desktop) |
 | Local TTS | **Piper** offline neural text-to-speech sidecar |
 
 ---

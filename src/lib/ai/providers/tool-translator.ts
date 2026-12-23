@@ -1,3 +1,4 @@
+import { getPreset } from "./presets";
 import { ProviderError, type ProviderId } from "./types";
 import type { AnthropicTool } from "../tools";
 import type { StreamEvent, ToolResultBlock, ToolUseBlock, Usage } from "./types";
@@ -63,7 +64,7 @@ export function toProviderTools(
   | GeminiFunctionDecl[] {
   if (providerId === "anthropic") return tools;
   if (isOpenAIFamily(providerId)) {
-    return tools.map((t) => ({
+    return functionTools(tools).map((t) => ({
       type: "function" as const,
       function: {
         name: t.name,
@@ -73,10 +74,10 @@ export function toProviderTools(
     }));
   }
   if (providerId === "google-gemini") {
-    return tools.map((t) => ({
+    return functionTools(tools).map((t) => ({
       name: t.name,
       description: t.description,
-      parameters: t.input_schema,
+      parameters: toGeminiSchema(t.input_schema) as AnthropicTool["input_schema"],
     }));
   }
   throw new ProviderError(
@@ -342,21 +343,48 @@ export function renderBlocksAsJsonProtocolText(
   return parts.join("\n\n");
 }
 
+// Derived from the preset so a newly added provider cannot be forgotten here.
+// Custom Gemini endpoints are translated by their adapter as "google-gemini".
 function isOpenAIFamily(id: ProviderId): boolean {
-  // OpenAI-compatible family: native + every cloud preset using OpenAI tool-calling.
-  return (
-    id === "openai" ||
-    id === "openrouter" ||
-    id === "groq" ||
-    id === "deepseek" ||
-    id === "glm" ||
-    id === "xai" ||
-    id === "mistral" ||
-    id === "together" ||
-    id === "cerebras" ||
-    id === "perplexity" ||
-    (typeof id === "string" && id.startsWith("custom:"))
-  );
+  return id.startsWith("custom:") || getPreset(id)?.family === "openai-compat";
+}
+
+// A web-search adapter may splice a server-tool block (no input_schema) into a
+// chat turn's function tools. These wire formats cannot carry it, and sending a
+// nameless function fails the whole request. A request made only of server
+// tools is left alone so the caller still gets the upstream error.
+function functionTools(tools: AnthropicTool[]): AnthropicTool[] {
+  const functions = tools.filter((t) => typeof t.input_schema === "object");
+  return functions.length > 0 ? functions : tools;
+}
+
+// The subset of JSON Schema that Gemini's `Schema` type declares. Google
+// rejects the whole request on any unknown field (e.g. additionalProperties).
+const GEMINI_SCHEMA_KEYS = new Set([
+  "type", "format", "title", "description", "nullable", "enum", "items",
+  "maxItems", "minItems", "properties", "required", "minProperties",
+  "maxProperties", "minimum", "maximum", "minLength", "maxLength", "pattern",
+  "example", "anyOf", "propertyOrdering", "default",
+]);
+
+function toGeminiSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(toGeminiSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (!GEMINI_SCHEMA_KEYS.has(key)) continue;
+    if (key === "properties" && value && typeof value === "object") {
+      // Keys here are property names, not schema keywords.
+      out[key] = Object.fromEntries(
+        Object.entries(value).map(([name, sub]) => [name, toGeminiSchema(sub)]),
+      );
+    } else if (key === "items" || key === "anyOf") {
+      out[key] = toGeminiSchema(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 function cryptoRandomId(): string {

@@ -44,6 +44,7 @@ import {
   useWorkspace,
 } from "@/lib/db/hooks";
 import { createNote, updateNote } from "@/lib/db/notes";
+import { keepConflictCopy } from "@/lib/notes/conflict-copy";
 import {
   PANEL_WIDTH_MAX,
   PANEL_WIDTH_MIN,
@@ -153,12 +154,31 @@ export default function NotesPage() {
     [handleSelectNote],
   );
 
-  const handleEditorChange = useCallback(
-    async (doc: string) => {
-      if (!noteIdParam) return;
-      await updateNote(noteIdParam, { content: doc });
+  // The id comes from the editor: the URL moves before the note on screen does.
+  const handleEditorChange = useCallback(async (doc: string, noteId: string) => {
+    await updateNote(noteId, { content: doc });
+  }, []);
+
+  const handleEditorConflict = useCallback(
+    (external: string, noteId: string) => {
+      void keepConflictCopy(noteId, external, pick("diğer sürüm", "other version"))
+        .then(() =>
+          toast({
+            title: pick(
+              "Not başka yerde de değişti. Yazdığın korundu, diğer sürüm ayrı bir nota kaydedildi.",
+              "The note also changed elsewhere. Your text was kept; the other version was saved as a separate note.",
+            ),
+            variant: "warn",
+          }),
+        )
+        .catch(() =>
+          toast({
+            title: pick("Notun diğer sürümü saklanamadı", "Could not keep the other version of the note"),
+            variant: "error",
+          }),
+        );
     },
-    [noteIdParam],
+    [pick, toast],
   );
 
   const handleWikilinkClick = useCallback(
@@ -471,9 +491,10 @@ export default function NotesPage() {
                 />
               ) : (
                 <NoteEditor
-                  key={selectedNote.id}
-                  initialContent={selectedNote.content}
+                  noteId={selectedNote.id}
+                  content={selectedNote.content}
                   onChange={handleEditorChange}
+                  onConflict={handleEditorConflict}
                   onWikilinkClick={handleWikilinkClick}
                   onTagClick={handleTagClick}
                   onEditorReady={handleEditorReady}

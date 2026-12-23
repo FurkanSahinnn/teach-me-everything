@@ -8,16 +8,14 @@ import { PassageLink } from "@/components/obsidian/PassageLink";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
-import { findChatOption } from "@/lib/ai/model-options";
-import { getPreset } from "@/lib/ai/providers/presets";
-import { runQuizEval } from "@/lib/ai/quiz-eval";
-import { finishQuizSession, getQuizSession, saveQuizAnswer, saveQuizOpenVerdict } from "@/lib/db/quiz-sessions";
+import { countUngraded, finishQuizSession, getQuizSession, saveQuizAnswer } from "@/lib/db/quiz-sessions";
 import { answerForIndex, nextItem } from "@/lib/quiz/session";
 import type { QuizSessionRecord } from "@/lib/quiz/types";
 import { cn } from "@/lib/utils/cn";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
+import { gradeOpenAnswer } from "./grade-open-answer";
 
 export function QuizSession({ sessionId, onClose, onFinish }: { sessionId: string; onClose: () => void; onFinish: () => void }) {
   const pick = useLocalePick();
@@ -34,13 +32,42 @@ export function QuizSession({ sessionId, onClose, onFinish }: { sessionId: strin
   return <QuizAttempt key={sessionId} session={session} onClose={onClose} onFinish={onFinish} />;
 }
 
+/**
+ * Store written drafts as "not graded" so leaving them behind cannot lose them.
+ * Reads the stored attempt instead of the rendered one, because this also runs
+ * after unmount.
+ */
+async function storeDrafts(sessionId: string, drafts: Record<number, string>): Promise<void> {
+  let failure: unknown;
+  for (const [key, value] of Object.entries(drafts)) {
+    const index = Number(key);
+    const text = value.trim();
+    if (!text) continue;
+    try {
+      const session = await getQuizSession(sessionId);
+      // Deleted or finished: nothing may be written any more.
+      if (!session || session.finishedAt !== undefined) return;
+      const saved = answerForIndex(session, index);
+      if (saved && (saved.kind !== "open" || saved.correct !== null || saved.text === text)) continue;
+      await saveQuizAnswer(sessionId, index, { kind: "open", text });
+    } catch (cause) {
+      // Keep going: one failed question must not drop the others.
+      failure = cause;
+    }
+  }
+  if (failure !== undefined) throw failure;
+}
+
 function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecord; onClose: () => void; onFinish: () => void }) {
   const pick = useLocalePick();
+  const { toast } = useToast();
   const locale = usePrefs((state) => state.locale);
   const [activeIndex, setActiveIndex] = useState(() => nextItem(session, 0) ?? session.items.length - 1);
   const [view, setView] = useState(locale);
   const [choices, setChoices] = useState<Record<number, number>>({});
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  // Stored by navigating away, never sent for checking: still to be answered.
+  const [unsubmitted, setUnsubmitted] = useState<ReadonlySet<number>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const operation = useRef<AbortController | null>(null);
@@ -53,9 +80,39 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
   const selectedIndex = answer?.kind === "mcq" ? answer.selectedIndex : choices[activeIndex];
   const draft = drafts[activeIndex] ?? (answer?.kind === "open" ? answer.text : "");
   const question = view === "en" ? item?.qEn ?? item?.q : item?.q;
-  const nextIndex = nextItem(session, activeIndex + 1);
+  // An open answer that was submitted but has no verdict yet.
+  const pending = answer !== undefined && answer.correct === null && !unsubmitted.has(activeIndex);
+  const ungraded = countUngraded(session);
+  const done = checked || pending;
+  // Pending answers are not revisited automatically: the user chose to move on
+  // and can still return through the question list.
+  const nextIndex = [...session.items.keys()]
+    .map((offset) => (activeIndex + 1 + offset) % session.items.length)
+    .find((index) => index !== activeIndex && (unsubmitted.has(index) || !answerForIndex(session, index))) ?? null;
 
   useEffect(() => () => operation.current?.abort(), []);
+
+  // A sidebar link unmounts the quiz without asking, so the cleanup needs the
+  // latest drafts without re-running (and saving) on every keystroke.
+  const unmountSave = useRef({ drafts, failed: (() => {}) as (cause: unknown) => void });
+  useEffect(() => {
+    unmountSave.current = {
+      drafts,
+      failed: (cause) =>
+        toast({
+          variant: "error",
+          title: pick("Quiz taslağı kaydedilemedi", "The quiz draft could not be saved"),
+          description: cause instanceof Error ? cause.message : String(cause),
+        }),
+    };
+  });
+  useEffect(
+    () => () => {
+      const { drafts: latest, failed } = unmountSave.current;
+      void storeDrafts(session.id, latest).catch(failed);
+    },
+    [session.id],
+  );
 
   useEffect(() => {
     if (focusQuestion.current) {
@@ -68,7 +125,18 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
     if (operation.current || index === activeIndex) return;
     focusQuestion.current = true;
     setError(null);
+    keepDraft(activeIndex);
     setActiveIndex(index);
+  }
+
+  function keepDraft(index: number) {
+    const text = drafts[index];
+    if (!text?.trim()) return;
+    if (!answerForIndex(session, index)) setUnsubmitted((current) => new Set(current).add(index));
+    void storeDrafts(session.id, { [index]: text }).catch((cause: unknown) => {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      setError(pick(`Soru ${index + 1} taslağı kaydedilemedi: ${reason}`, `The draft for question ${index + 1} could not be saved: ${reason}`));
+    });
   }
 
   async function checkAnswer() {
@@ -85,29 +153,8 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
         const text = draft.trim();
         if (!text) return;
         const timestamp = await saveQuizAnswer(session.id, activeIndex, { kind: "open", text });
-        const modelId = usePrefs.getState().modelBindings.summary;
-        const option = findChatOption(modelId);
-        if (!option) throw new Error(pick("Değerlendirme modelini Ayarlar’dan seç.", "Choose an evaluation model in Settings."));
-        const presetId = option.presetId;
-        const baseUrl = (presetId.startsWith("custom:") ? findCustomEndpoint(presetId.slice(7))?.baseUrl : undefined) ?? getPreset(presetId)?.baseUrl ?? "";
-        const credential = presetIsKeyless(presetId, baseUrl) ? { apiKey: "" } : await resolveChatCredentialForPreset(presetId);
-        if (!credential) throw new Error(pick("Değerlendirme sağlayıcısı için Ayarlar’da bir anahtar ekle.", "Add a credential for the evaluation provider in Settings."));
-        task.signal.throwIfAborted();
-        const feedbackLocale = session.langMode === "en" ? "en"
-          : session.langMode === "both" ? view
-          : session.langMode ? "tr" : locale;
-        const verdict = await runQuizEval({
-          modelId,
-          apiKey: credential.apiKey,
-          ...(credential.authKind ? { authKind: credential.authKind } : {}),
-          question: question ?? item.q,
-          rubric: view === "en" ? item.rubricEn ?? item.rubric : item.rubric,
-          userAnswer: text,
-          locale: feedbackLocale,
-          signal: task.signal,
-        });
-        task.signal.throwIfAborted();
-        await saveQuizOpenVerdict(session.id, activeIndex, { text, answeredAt: timestamp }, verdict);
+        setUnsubmitted((current) => new Set([...current].filter((index) => index !== activeIndex)));
+        await gradeOpenAnswer({ session, index: activeIndex, submitted: { text, answeredAt: timestamp }, view, pick, signal: task.signal });
       }
     } catch (cause) {
       if (!task.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
@@ -117,18 +164,36 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
     }
   }
 
+  async function close() {
+    try {
+      // Every unsubmitted draft, not only the visible one.
+      await storeDrafts(session.id, drafts);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
   async function proceed() {
-    if (!checked || operation.current) return;
+    if (!done || operation.current) return;
+    try {
+      await storeDrafts(session.id, drafts);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
     if (nextIndex !== null) {
       goTo(nextIndex);
       return;
     }
+    // A second click may have started finishing while the drafts were stored.
+    if (operation.current) return;
     const task = new AbortController();
     operation.current = task;
     setBusy(true);
     setError(null);
     try {
-      await finishQuizSession(session.id);
+      await finishQuizSession(session.id, undefined, { allowUngraded: true });
       if (!task.signal.aborted) onFinish();
     } catch (cause) {
       if (!task.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
@@ -168,7 +233,7 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
   return (
     <section className="mx-auto max-w-3xl">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <Button size="sm" variant="ghost" onClick={onClose} className="shadow-none"><ArrowLeft className="size-4" aria-hidden /> {pick("Quiz’lere dön", "Back to quizzes")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => void close()} disabled={busy} className="shadow-none"><ArrowLeft className="size-4" aria-hidden /> {pick("Quiz’lere dön", "Back to quizzes")}</Button>
         {session.langMode === "both" ? (
           <SegmentedControl size="sm" value={view} onChange={setView} disabled={busy}
             options={[{ value: "tr", label: "TR" }, { value: "en", label: "EN" }]}
@@ -233,14 +298,19 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
         {result}
         {error ? <p role="alert" className="rounded-xl border border-err/30 bg-err/10 p-3 text-sm text-ink">{error}</p> : null}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-4">
+          {pending && !busy ? (
+            <Button variant="ghost" onClick={() => void proceed()}>
+              {nextIndex === null ? pick("Değerlendirmeden bitir", "Finish without grading") : pick("Değerlendirmeden devam et", "Continue without grading")}
+            </Button>
+          ) : null}
           {checked ? (
             <Button variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink" onClick={() => void proceed()} disabled={busy}>
-              {nextIndex === null ? pick("Quiz’i bitir", "Finish quiz") : pick("Sonraki", "Next")} <ArrowRight className="size-4" aria-hidden />
+              {nextIndex !== null ? pick("Sonraki", "Next") : ungraded ? pick("Değerlendirmeden bitir", "Finish without grading") : pick("Quiz’i bitir", "Finish quiz")} <ArrowRight className="size-4" aria-hidden />
             </Button>
           ) : (
             <Button variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink" onClick={() => void checkAnswer()} disabled={busy || (item.kind === "mcq" ? selectedIndex == null : !draft.trim())}>
               {busy ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <Check className="size-4" aria-hidden />}
-              {busy ? pick("Kontrol ediliyor…", "Checking…") : pick("Yanıtı kontrol et", "Check answer")}
+              {busy ? pick("Kontrol ediliyor…", "Checking…") : pending ? pick("Değerlendirmeyi yeniden dene", "Retry grading") : pick("Yanıtı kontrol et", "Check answer")}
             </Button>
           )}
         </div>

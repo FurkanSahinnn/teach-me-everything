@@ -73,6 +73,7 @@ export function FlashcardProposalModal({
   const [editable, setEditable] = useState<Editable[]>([]);
   const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // Reset draft state every time the modal opens with a new proposal set.
   useEffect(() => {
@@ -85,6 +86,7 @@ export function FlashcardProposalModal({
     queueMicrotask(() => {
       setEditable(nextEditable);
       setTarget("");
+      setConfirmDiscard(false);
     });
   }, [open, cards]);
 
@@ -157,6 +159,14 @@ export function FlashcardProposalModal({
     }
   }
 
+  // Esc, the backdrop and the X are easy to hit by accident and the cards were
+  // paid for; the explicit "Discard" button stays a single click.
+  function requestClose(): void {
+    if (saving) return;
+    if (editable.length > 0) setConfirmDiscard(true);
+    else onClose();
+  }
+
   const costLabel = useMemo(() => {
     if (estimatedCostUsd <= 0) return pick("Ücretsiz", "Free");
     if (estimatedCostUsd < 0.001) return "<$0.001";
@@ -166,7 +176,7 @@ export function FlashcardProposalModal({
   return (
     <Modal
       open={open}
-      onClose={saving ? () => {} : onClose}
+      onClose={requestClose}
       closeOnEsc={!saving}
       closeOnBackdrop={!saving}
       size="full"
@@ -180,7 +190,15 @@ export function FlashcardProposalModal({
         `${editable.length} kart üretildi · seçileni desteye ekle (${costLabel}).`,
         `${editable.length} cards generated · pick what to keep (${costLabel}).`,
       )}
-      footer={
+      footer={confirmDiscard ? (
+        <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-ink">{pick(`Kaydedilmemiş ${editable.length} kart silinsin mi?`, `Discard ${editable.length} unsaved card${editable.length === 1 ? "" : "s"}?`)}</span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => setConfirmDiscard(false)}>{pick("Düzenlemeye dön", "Keep editing")}</Button>
+            <Button size="sm" variant="danger" onClick={onClose}>{pick("Kartları sil", "Discard cards")}</Button>
+          </div>
+        </div>
+      ) : (
         <div className="flex items-center justify-between gap-3">
           <span className="font-mono text-[11px] text-ink-3">
             {pick(
@@ -207,7 +225,7 @@ export function FlashcardProposalModal({
             </Button>
           </div>
         </div>
-      }
+      )}
     >
       {editable.length > 0 ? (
         <div className="mb-4 rounded-xl border border-rule bg-paper-2 p-3">

@@ -1,6 +1,8 @@
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
+import { rejectCrossOrigin } from "../_lib/guard";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -24,9 +26,6 @@ type ProxyBody = {
   system?: unknown;
   messages?: unknown;
   max_tokens?: unknown;
-  // Optional override — when present, SDK uses this binary instead of its
-  // bundled native deps. Lets the user point at their own `claude` install.
-  pathToClaudeCodeExecutable?: unknown;
 };
 
 const MCP_SERVER_NAME = "tme";
@@ -167,6 +166,9 @@ function buildToolsServer() {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   const auth = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(auth);
   const token = match?.[1]?.trim();
@@ -227,9 +229,6 @@ export async function POST(req: Request): Promise<Response> {
       includePartialMessages: true,
       persistSession: false,
       maxTurns: 5,
-      ...(typeof body.pathToClaudeCodeExecutable === "string"
-        ? { pathToClaudeCodeExecutable: body.pathToClaudeCodeExecutable }
-        : {}),
     },
   });
 
@@ -337,7 +336,7 @@ export async function POST(req: Request): Promise<Response> {
           err instanceof Error ? err.message : "SDK query failed.";
         // Friendly error for missing CLI binary.
         const friendly = /ENOENT|spawn.*claude|not found/i.test(message)
-          ? "Claude Code CLI bulunamadı. `claude` PATH'inde olmalı veya pathToClaudeCodeExecutable belirt."
+          ? "Claude Code CLI bulunamadı. `claude` PATH'inde olmalı."
           : message;
         writeFrame("error", {
           type: "error",

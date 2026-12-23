@@ -5,6 +5,7 @@ import {
   CHAT_LLM_SEARCH_CATALOG,
 } from "./chat-llm-search";
 import type { StreamEvent } from "@/lib/ai/providers/types";
+import { getPreset } from "@/lib/ai/providers/presets";
 
 // Mock the chat provider registry so we can inject a fake streaming chat.
 vi.mock("@/lib/ai/providers/registry", () => ({
@@ -244,7 +245,17 @@ describe("ChatLlmSearchProvider", () => {
     ).rejects.toMatchObject({ code: "no_adapter", status: 500 });
   });
 
+  it("takes every default model from the provider preset", () => {
+    for (const { chatProviderId, modelId } of Object.values(CHAT_LLM_SEARCH_CATALOG)) {
+      const preset = getPreset(chatProviderId === "openai-responses" ? "openai" : chatProviderId);
+      expect(modelId).toBe(preset?.defaultModels.chat);
+    }
+  });
+
   it("exposes a catalog with 8 known chat-LLM search ids", () => {
+    expect(CHAT_LLM_SEARCH_CATALOG["gemini-search"]?.modelId).toBe(
+      getPreset("google-gemini")?.defaultModels.chat,
+    );
     const keys = Object.keys(CHAT_LLM_SEARCH_CATALOG);
     expect(keys).toEqual([
       "anthropic-search",

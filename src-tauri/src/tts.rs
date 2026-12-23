@@ -32,6 +32,8 @@ use tauri_plugin_shell::process::CommandEvent;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 
+use crate::downloads;
+
 const HUGGINGFACE_BASE: &str =
   "https://huggingface.co/rhasspy/piper-voices/resolve/main";
 const MIN_PIPER_ONNX_BYTES: u64 = 1024 * 1024;
@@ -114,25 +116,30 @@ fn piper_binary_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> 
     .map_err(|e| format!("piper resource path resolve failed: {e}"))
 }
 
+/// Ids become folder and file names under app data. No dots at all: `..` and
+/// `.` would address the parent or the whole provider folder.
+fn validate_id(id: &str) -> Result<(), String> {
+  let ok = id.starts_with(|c: char| c.is_ascii_alphanumeric())
+    && id.len() <= 64
+    && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+  if ok {
+    Ok(())
+  } else {
+    Err(format!("invalid id: {id:?}"))
+  }
+}
+
+fn voice_key(provider: &str, voice_id: &str) -> String {
+  format!("tts/{provider}/{voice_id}")
+}
+
 fn voice_dir<R: Runtime>(
   app: &AppHandle<R>,
   provider: &str,
   voice_id: &str,
 ) -> Result<PathBuf, String> {
-  // Defend against `..` smuggle — voice ids are restricted to alnum +
-  // underscore + hyphen + dot. Reject anything else.
-  if !voice_id
-    .chars()
-    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-  {
-    return Err(format!("invalid voice id: {voice_id}"));
-  }
-  if !provider
-    .chars()
-    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-  {
-    return Err(format!("invalid provider id: {provider}"));
-  }
+  validate_id(provider)?;
+  validate_id(voice_id)?;
   Ok(tts_root(app)?.join(provider).join(voice_id))
 }
 
@@ -370,6 +377,7 @@ pub async fn tts_install_voice<R: Runtime>(
   }
   let dir = voice_dir(&app, &provider, &voice_id)?;
   cleanup_stale_downloads(&tts_root(&app)?).await;
+  let _download = downloads::Download::start(voice_key(&provider, &voice_id))?;
   fs::create_dir_all(&dir)
     .await
     .map_err(|e| format!("create voice dir failed: {e}"))?;
@@ -393,7 +401,6 @@ pub async fn tts_install_voice<R: Runtime>(
   }
   .await;
   if let Err(err) = install_result {
-    cleanup_stale_downloads(&dir).await;
     let _ = fs::remove_dir_all(&dir).await;
     return Err(err);
   }
@@ -418,6 +425,7 @@ pub async fn tts_delete_voice<R: Runtime>(
   voice_id: String,
 ) -> Result<(), String> {
   let dir = voice_dir(&app, &provider, &voice_id)?;
+  let _busy = downloads::Download::start(voice_key(&provider, &voice_id))?;
   if dir.exists() {
     fs::remove_dir_all(&dir)
       .await
@@ -428,48 +436,49 @@ pub async fn tts_delete_voice<R: Runtime>(
 
 // ---------- internals ----------
 
+/// Removes what an interrupted install left in `<root>/<provider>/<voice>/`:
+/// temporary files, and folders that never got their model. Folders with a
+/// download in progress are not touched.
 async fn cleanup_stale_downloads(root: &Path) {
-  if !root.exists() {
-    return;
+  for provider in sub_dirs(root).await {
+    for voice in sub_dirs(&provider).await {
+      let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+      let (Some(provider_id), Some(voice_id)) = (name(&provider), name(&voice)) else {
+        continue;
+      };
+      let Ok(_busy) = downloads::Download::start(voice_key(&provider_id, &voice_id)) else {
+        continue;
+      };
+      remove_partial_files(&voice).await;
+      if provider_id == "piper" && !voice.join(format!("{voice_id}.onnx")).exists() {
+        if let Err(err) = fs::remove_dir_all(&voice).await {
+          log::warn!("tts cleanup: remove {} failed: {err}", voice.display());
+        }
+      }
+    }
   }
-  let mut stack = vec![root.to_path_buf()];
-  while let Some(dir) = stack.pop() {
-    let mut entries = match fs::read_dir(&dir).await {
-      Ok(entries) => entries,
-      Err(err) => {
-        log::warn!("tts cleanup: read_dir {} failed: {err}", dir.display());
-        continue;
+}
+
+async fn sub_dirs(dir: &Path) -> Vec<PathBuf> {
+  let mut out = Vec::new();
+  if let Ok(mut entries) = fs::read_dir(dir).await {
+    while let Ok(Some(entry)) = entries.next_entry().await {
+      if entry.path().is_dir() {
+        out.push(entry.path());
       }
-    };
-    loop {
-      let entry = match entries.next_entry().await {
-        Ok(Some(entry)) => entry,
-        Ok(None) => break,
-        Err(err) => {
-          log::warn!(
-            "tts cleanup: read_dir entry {} failed: {err}",
-            dir.display()
-          );
-          break;
-        }
-      };
-      let path = entry.path();
-      let meta = match entry.metadata().await {
-        Ok(meta) => meta,
-        Err(err) => {
-          log::warn!("tts cleanup: metadata {} failed: {err}", path.display());
-          continue;
-        }
-      };
-      if meta.is_dir() {
-        stack.push(path);
-        continue;
-      }
-      let file_name = entry.file_name().to_string_lossy().into_owned();
-      if file_name.ends_with(".download.tmp") {
-        if let Err(err) = fs::remove_file(&path).await {
-          log::warn!("tts cleanup: remove {} failed: {err}", path.display());
-        }
+    }
+  }
+  out
+}
+
+async fn remove_partial_files(dir: &Path) {
+  let Ok(mut entries) = fs::read_dir(dir).await else {
+    return;
+  };
+  while let Ok(Some(entry)) = entries.next_entry().await {
+    if entry.file_name().to_string_lossy().ends_with(".download.tmp") {
+      if let Err(err) = fs::remove_file(entry.path()).await {
+        log::warn!("tts cleanup: remove {} failed: {err}", entry.path().display());
       }
     }
   }
@@ -572,7 +581,9 @@ async fn download_with_progress<R: Runtime>(
   emit_progress: bool,
 ) -> Result<(), String> {
   let tmp = dest.with_extension("download.tmp");
-  let resp = reqwest::get(url)
+  let resp = downloads::client()?
+    .get(url)
+    .send()
     .await
     .map_err(|e| format!("download GET failed: {e}"))?;
   if !resp.status().is_success() {
@@ -614,6 +625,44 @@ async fn download_with_progress<R: Runtime>(
     .await
     .map_err(|e| format!("rename tmp→dest failed: {e}"))?;
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn ids_cannot_leave_the_models_folder() {
+    for id in ["tr_TR-dfki-medium", "en_US-libritts_r-medium", "piper"] {
+      assert!(validate_id(id).is_ok(), "{id}");
+    }
+    for id in ["", ".", "..", "a/b", "a\\b", "c:", "en_US.x", "-x", "a b"] {
+      assert!(validate_id(id).is_err(), "{id:?}");
+    }
+  }
+
+  #[test]
+  fn clean_up_removes_partial_folders_but_not_active_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let voice = |name: &str, files: &[&str]| {
+      let dir = root.path().join("piper").join(name);
+      std::fs::create_dir_all(&dir).unwrap();
+      for file in files {
+        std::fs::write(dir.join(file), "x").unwrap();
+      }
+      dir
+    };
+    let partial = voice("partial", &["partial.onnx.json", "partial.onnx.download.tmp"]);
+    let whole = voice("whole", &["whole.onnx", "whole.onnx.json"]);
+    let busy = voice("busy", &["busy.onnx.download.tmp"]);
+    let _download = crate::downloads::Download::start(voice_key("piper", "busy")).unwrap();
+
+    tauri::async_runtime::block_on(cleanup_stale_downloads(root.path()));
+
+    assert!(!partial.exists());
+    assert!(whole.join("whole.onnx").exists());
+    assert!(busy.join("busy.onnx.download.tmp").exists());
+  }
 }
 
 async fn dir_size(path: &Path) -> std::io::Result<u64> {

@@ -1,6 +1,8 @@
 import { getPreset } from "@/lib/ai/providers/presets";
 import type { CloudProviderId } from "@/lib/ai/providers/types";
 
+import { redact, rejectCrossOrigin } from "../_lib/guard";
+
 export const dynamic = "force-dynamic";
 
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -26,7 +28,37 @@ function jsonError(status: number, code: string, message: string): Response {
   });
 }
 
+// The client adapters read the upstream shape (`error.message`, `.type`,
+// `.status`, `.details`), so the object is passed through, not flattened.
+function upstreamError(status: number, code: string, raw: string, key: string): Response {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(redact(raw, key));
+  } catch {
+    parsed = undefined;
+  }
+  // Gemini's streaming endpoint wraps its error in an array.
+  const body = ((Array.isArray(parsed) ? parsed[0] : parsed) ?? {}) as {
+    error?: unknown;
+    message?: unknown;
+    detail?: unknown;
+  };
+  const inner =
+    body.error && typeof body.error === "object" ? (body.error as Record<string, unknown>) : {};
+  const message =
+    [inner.message, body.error, body.message, body.detail].find(
+      (v): v is string => typeof v === "string" && v.length > 0,
+    ) ?? `HTTP ${status}`;
+  return new Response(
+    JSON.stringify({ ok: false, code, error: { type: code, ...inner, message } }),
+    { status, headers: { "content-type": "application/json" } },
+  );
+}
+
 export async function POST(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   const auth = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(auth);
   const key = match?.[1]?.trim();
@@ -126,19 +158,10 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   if (!upstream.ok || !upstream.body) {
-    let message = `HTTP ${upstream.status}`;
     let code = "upstream_error";
     if (upstream.status === 401) code = "unauthorized";
     else if (upstream.status === 429) code = "rate_limited";
-    try {
-      const errBody = (await upstream.clone().json()) as {
-        error?: { message?: string };
-      };
-      if (errBody?.error?.message) message = errBody.error.message;
-    } catch {
-      /* ignore */
-    }
-    return jsonError(upstream.status || 502, code, message);
+    return upstreamError(upstream.status || 502, code, await upstream.text().catch(() => ""), key);
   }
 
   return new Response(upstream.body, {

@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { consumeAnthropicStream } from "./anthropic";
-import type { StreamEvent } from "./types";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { AnthropicChatProvider, consumeAnthropicStream } from "./anthropic";
+import { AnthropicOAuthChatProvider } from "./anthropic-oauth";
+import type { ChatProvider, StreamEvent } from "./types";
 
 function toStream(parts: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -234,5 +235,80 @@ describe("consumeAnthropicStream — raw event pass-through", () => {
       | undefined;
     expect(raw?.payload.type).toBe("content_block_start");
     expect(raw?.payload.content_block?.type).toBe("web_search_tool_result");
+  });
+});
+
+describe("consumeAnthropicStream truncation and CRLF", () => {
+  const run = async (raw: string) => {
+    const out: StreamEvent[] = [];
+    for await (const e of consumeAnthropicStream(toStream([raw]), new AbortController().signal)) {
+      if (e.kind !== "raw") out.push(e);
+    }
+    return out;
+  };
+  const start = frame("message_start", { type: "message_start", message: { model: "m" } });
+  const text = frame("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "half" } });
+
+  it("reports a stream that ends before the message does, keeping the text", async () => {
+    const events = await run(start + text);
+    expect(events).toContainEqual({ kind: "text", delta: "half" });
+    expect(events.at(-1)).toMatchObject({ kind: "error", message: expect.stringMatching(/^incomplete_stream:/) });
+  });
+
+  it("parses a CRLF stream", async () => {
+    const stop = frame("message_stop", { type: "message_stop" });
+    const events = await run((start + text + stop).replace(/\n/g, "\r\n"));
+    expect(events).toContainEqual({ kind: "text", delta: "half" });
+    expect(events.at(-1)).toEqual({ kind: "stop" });
+  });
+});
+
+describe("Anthropic error reporting", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const firstError = async (provider: ChatProvider, response: Response) => {
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+    for await (const e of provider.streamChat({ apiKey: "k", model: "m", system: [], messages: [] }).events) {
+      if (e.kind === "error") return e;
+    }
+    return undefined;
+  };
+  const upstream = (status: number, type: string) =>
+    new Response(JSON.stringify({ type: "error", error: { type, message: "why" } }), { status });
+
+  it.each([
+    [401, "authentication_error", "unauthorized"],
+    [429, "rate_limit_error", "rate_limited"],
+    [529, "overloaded_error", "overloaded"],
+    [500, "api_error", "upstream_error"],
+    [403, "permission_error", "forbidden"],
+    [402, "billing_error", "billing"],
+    [404, "not_found_error", "not_found"],
+    [413, "request_too_large", "request_too_large"],
+  ])("maps a direct %i %s to %s", async (status, type, code) => {
+    for (const provider of [new AnthropicChatProvider(), new AnthropicOAuthChatProvider()]) {
+      expect(await firstError(provider, upstream(status, type))).toEqual({
+        kind: "error",
+        status,
+        message: `${code}: why`,
+      });
+    }
+  });
+
+  it("keeps the dev proxy's flat error shape", async () => {
+    const res = new Response(JSON.stringify({ ok: false, code: "rate_limited", error: "slow down" }), { status: 429 });
+    expect(await firstError(new AnthropicChatProvider(), res)).toMatchObject({ message: "rate_limited: slow down" });
+  });
+
+  it("classifies an error event sent mid-stream", async () => {
+    const res = new Response(
+      frame("error", { type: "error", error: { type: "overloaded_error", message: "busy" } }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+    expect(await firstError(new AnthropicChatProvider(), res)).toEqual({
+      kind: "error",
+      status: 529,
+      message: "overloaded: busy",
+    });
   });
 });

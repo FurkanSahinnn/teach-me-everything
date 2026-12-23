@@ -114,7 +114,7 @@ type ReadinessResponse = {
 
 const adapter: TtsAdapter = {
   id: "piper",
-  async checkReadiness(): Promise<TtsReadinessState> {
+  async checkReadiness(voiceIds: readonly string[]): Promise<TtsReadinessState> {
     const invoke = await getInvoke();
     if (!invoke) {
       return {
@@ -123,18 +123,19 @@ const adapter: TtsAdapter = {
       };
     }
     try {
-      const res = await invoke<ReadinessResponse>("tts_piper_check_readiness", {
-        voiceId: DEFAULT_VOICE_BY_SPEAKER.deniz,
-      });
-      if (res.state === "ready") return { kind: "ready" };
-      if (res.state === "missing-binary") {
-        return { kind: "missing-binary", binaryName: "piper" };
+      for (const voiceId of new Set(voiceIds)) {
+        const res = await invoke<ReadinessResponse>("tts_piper_check_readiness", { voiceId });
+        if (res.state === "ready") continue;
+        if (res.state === "missing-binary") {
+          return { kind: "missing-binary", binaryName: "piper" };
+        }
+        return {
+          kind: "missing-model",
+          modelId: res.voiceId,
+          sizeBytes: res.sizeBytes ?? VOICE_SIZE_BYTES,
+        };
       }
-      return {
-        kind: "missing-model",
-        modelId: res.voiceId,
-        sizeBytes: res.sizeBytes ?? VOICE_SIZE_BYTES,
-      };
+      return { kind: "ready" };
     } catch (err) {
       return {
         kind: "missing-binary",

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _setVaultFsForTests, type VaultFsImpl } from "./fs-adapter";
 import {
   _setLockClockForTests,
@@ -58,6 +58,7 @@ describe("vault/process-lock", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     _setVaultFsForTests(null);
     _setLockClockForTests(null);
     _setLockIdGenForTests(null);
@@ -78,6 +79,28 @@ describe("vault/process-lock", () => {
     expect(result.metadata.acquiredAt).toBe(now);
     expect(result.metadata.version).toBe(1);
     expect(stub.files.get(LOCK_PATH)).toContain("lock-1");
+  });
+
+  describe("a fresh lock left behind when the app was closed or reloaded", () => {
+    beforeEach(async () => {
+      const saved = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => saved.set(key, value),
+      });
+      await acquireVaultProcessLock(VAULT);
+      now += 1_000;
+    });
+
+    it("is taken over without asking, because this installation wrote it", async () => {
+      expect((await acquireVaultProcessLock(VAULT)).kind).toBe("acquired");
+      expect(stub.files.get(LOCK_PATH)).toContain("lock-2");
+    });
+
+    it("still asks when another computer has taken the folder over since", async () => {
+      stub.files.set(LOCK_PATH, JSON.stringify({ version: 1, lockId: "other", acquiredAt: now }));
+      expect((await acquireVaultProcessLock(VAULT)).kind).toBe("held");
+    });
   });
 
   it("includes appVersion when provided", async () => {
@@ -184,6 +207,32 @@ describe("vault/process-lock", () => {
     stub.files.delete(LOCK_PATH);
     await result.release();
     expect(stub.removes).toEqual([]);
+  });
+
+  it("renew keeps the lock fresh past the stale limit", async () => {
+    const result = await acquireVaultProcessLock(VAULT);
+    if (result.kind !== "acquired") throw new Error("expected acquired");
+    now += STALE_LOCK_AGE_MS - 1;
+    expect(await result.renew()).toBe(true);
+    now += STALE_LOCK_AGE_MS - 1;
+    expect((await acquireVaultProcessLock(VAULT)).kind).toBe("held");
+  });
+
+  it("renew reports a takeover and leaves the new owner's lock", async () => {
+    const result = await acquireVaultProcessLock(VAULT);
+    if (result.kind !== "acquired") throw new Error("expected acquired");
+    await acquireVaultProcessLock(VAULT, { force: true });
+    expect(await result.renew()).toBe(false);
+    expect((await readVaultLock(VAULT))?.lockId).toBe("lock-2");
+  });
+
+  it("refuses a sentinel that is a link instead of writing through it", async () => {
+    _setVaultFsForTests({
+      ...makeStub(stub),
+      lstat: async () => ({ size: 0, mtimeMs: null, isDirectory: false, isFile: false, isSymlink: true }),
+    });
+    await expect(acquireVaultProcessLock(VAULT)).rejects.toThrow("is a link");
+    expect(stub.writes).toEqual([]);
   });
 
   it("treats a corrupt lock file as no lock and acquires", async () => {

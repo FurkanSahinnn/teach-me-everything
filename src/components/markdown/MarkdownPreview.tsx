@@ -2,12 +2,36 @@
 
 import { type MouseEvent, useCallback, useMemo } from "react";
 import { findChunkForRef } from "@/components/notebook/CitationChip";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import type { ChunkRecord } from "@/lib/db/types";
 import { type CodeStylerLabels, readCodeForCopy } from "@/lib/markdown/code-styler";
+import { fetchImageUrl } from "@/lib/markdown/fetch-image";
+import { remoteHost } from "@/lib/markdown/remote-url";
 import { renderMarkdownToHtml } from "@/lib/markdown/render";
 import { cn } from "@/lib/utils/cn";
 
 const COPIED_RESET_MS = 1500;
+
+// The renderer shows a remote image as a placeholder link naming its host;
+// clicking it loads the image in place. Inside another link it is a span. After
+// a failure the placeholder is an ordinary link that opens in the browser.
+async function loadRemoteImage(placeholder: HTMLElement, failed: (host: string) => string): Promise<void> {
+  if (placeholder.ariaBusy === "true") return;
+  placeholder.ariaBusy = "true";
+  const src = placeholder.getAttribute("href") ?? placeholder.title;
+  try {
+    const url = await fetchImageUrl(src);
+    const image = document.createElement("img");
+    image.onload = () => URL.revokeObjectURL(url);
+    image.src = url;
+    image.alt = placeholder.dataset.alt ?? "";
+    placeholder.replaceWith(image);
+  } catch {
+    placeholder.ariaBusy = null;
+    placeholder.dataset.failed = "";
+    placeholder.textContent = `${failed(remoteHost(src))} ↗`;
+  }
+}
 
 function copyCode(button: HTMLElement): void {
   const idle = button.dataset.label ?? button.textContent ?? "";
@@ -48,6 +72,7 @@ export function MarkdownPreview({
   /** Overrides for the code block header strings (copy / copied / collapsed). */
   labels?: Partial<CodeStylerLabels> | undefined;
 }) {
+  const pick = useLocalePick();
   const html = useMemo(
     () => renderMarkdownToHtml(text, citationChunks, labels ? { labels, vault } : { vault }),
     [text, citationChunks, labels, vault],
@@ -69,6 +94,14 @@ export function MarkdownPreview({
         copyCode(copyButton);
         return;
       }
+      const placeholder = target?.closest<HTMLElement>(".markdown-remote-image:not([data-failed])");
+      if (placeholder) {
+        event.preventDefault();
+        event.stopPropagation();
+        void loadRemoteImage(placeholder, (host) =>
+          pick(`Resim yüklenemedi, ${host} adresini aç`, `Could not load the image, open ${host}`));
+        return;
+      }
       if (!onCitationClick || !citationChunks) return;
       const el = (event.target as HTMLElement | null)?.closest<HTMLElement>(
         "[data-citation-ref]",
@@ -78,7 +111,7 @@ export function MarkdownPreview({
       const chunk = findChunkForRef(ref, citationChunks);
       if (chunk) onCitationClick(chunk);
     },
-    [onCitationClick, citationChunks],
+    [onCitationClick, citationChunks, pick],
   );
 
   return (

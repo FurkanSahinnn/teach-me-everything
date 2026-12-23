@@ -232,3 +232,57 @@ describe("embedNoteAsSource", () => {
     ).rejects.toThrow(/note .* not found/);
   });
 });
+
+describe("embedNoteAsSource after the embedding model changed", () => {
+  const longNote = [
+    "# Section A\n\n" + "Lorem ipsum dolor sit amet, ".repeat(200),
+    "# Section B\n\n" + "Consectetur adipiscing elit, ".repeat(200),
+  ].join("\n\n");
+
+  function otherEmbedder(model: string, dim: number): MockEmbedder {
+    const embedder = makeMockEmbedder();
+    return {
+      ...embedder,
+      model,
+      embed: async (inputs) => {
+        embedder.calls.push([...inputs]);
+        return inputs.map(() => new Float32Array(dim));
+      },
+    };
+  }
+
+  async function vectorKinds(sourceId: string): Promise<string[]> {
+    const chunks = await db.chunks.where("sourceId").equals(sourceId).toArray();
+    return [...new Set(chunks.map((c) => `${c.embeddingModel}:${c.embedding?.length}:${c.embeddingDim}`))];
+  }
+
+  async function embeddedNote() {
+    const note = await createNote({ workspaceId: "ws", content: longNote });
+    const first = await embedNoteAsSource(note.id, makeMockEmbedder());
+    expect(first.chunkCount).toBeGreaterThanOrEqual(2);
+    return { note, first };
+  }
+
+  it("re-embeds unchanged chunks of an edited note with the new model", async () => {
+    const { note, first } = await embeddedNote();
+    await updateNote(note.id, { content: `${longNote} More.` });
+    const second = await embedNoteAsSource(note.id, otherEmbedder("other-model", 3));
+    // Same dimension, different space: nothing may be carried over.
+    expect(second.embedsRun).toBe(second.chunkCount);
+    expect(await vectorKinds(first.sourceId)).toEqual(["other-model:3:3"]);
+  });
+
+  it("re-embeds an unchanged note when asked with a new model", async () => {
+    const { note, first } = await embeddedNote();
+    const second = await embedNoteAsSource(note.id, otherEmbedder("other-model", 4));
+    expect(second.embedsRun).toBe(second.chunkCount);
+    expect(await vectorKinds(first.sourceId)).toEqual(["other-model:4:4"]);
+  });
+
+  it("re-embeds everything when the same model now returns another dimension", async () => {
+    const { note, first } = await embeddedNote();
+    await updateNote(note.id, { content: `${longNote} More.` });
+    await embedNoteAsSource(note.id, otherEmbedder("mock-embed", 5));
+    expect(await vectorKinds(first.sourceId)).toEqual(["mock-embed:5:5"]);
+  });
+});

@@ -1,7 +1,7 @@
 // YouTube transcript fetcher.
 //
 // Web mode: proxies through the same-origin `/api/ai/research/youtube`
-// Edge route which uses the `youtube-transcript` Node package. The route
+// route which uses the `youtube-transcript` Node package. The route
 // also calls YouTube's oEmbed endpoint server-side to pull title +
 // channel metadata.
 //

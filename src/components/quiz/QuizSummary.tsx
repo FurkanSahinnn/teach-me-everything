@@ -1,18 +1,19 @@
 ﻿"use client";
 
-import { ArrowLeft, Check, ClipboardCheck, FileText, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, Check, ClipboardCheck, FileText, Loader2, Minus, RotateCcw, X } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GenerateBatchModal } from "@/components/flashcards/GenerateBatchModal";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { createQuizSession, getQuizSession } from "@/lib/db/quiz-sessions";
-import { answerForIndex, computeScore } from "@/lib/quiz/session";
+import { countUngraded, createQuizSession, getQuizSession, gradedScore } from "@/lib/db/quiz-sessions";
+import { answerForIndex } from "@/lib/quiz/session";
 import { cn } from "@/lib/utils/cn";
 import { usePrefs } from "@/stores/prefs";
+import { gradeOpenAnswer } from "./grade-open-answer";
 import { SessionReportModal } from "./SessionReportModal";
 
 export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string; onClose: () => void; onRetry: (id: string) => void }) {
@@ -25,13 +26,32 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
   const [reportOpen, setReportOpen] = useState(false);
   const [retried, setRetried] = useState(false);
   const [genChunks, setGenChunks] = useState<string[] | null>(null);
+  const [grading, setGrading] = useState<number | null>(null);
+  const gradeTask = useRef<AbortController | null>(null);
+  useEffect(() => () => gradeTask.current?.abort(), []);
   if (session === undefined) return <Skeleton variant="rect" height={340} />;
   if (session === null) {
     return <Button size="sm" onClick={onClose}><ArrowLeft className="size-4" aria-hidden /> {pick("Quiz’lere dön", "Back to quizzes")}</Button>;
   }
   const rows = session.items.map((item, index) => ({ item, index, answer: answerForIndex(session, index) }));
   const missed = rows.filter(({ answer }) => answer?.correct !== true);
-  const score = Math.round(computeScore(session) * 100);
+  const ungraded = countUngraded(session);
+  const score = gradedScore(session);
+  const correct = rows.length - missed.length;
+
+  async function grade(index: number, submitted: { text: string; answeredAt: number }) {
+    if (!session || grading !== null) return;
+    const task = new AbortController();
+    gradeTask.current = task;
+    setGrading(index);
+    try {
+      await gradeOpenAnswer({ session, index, submitted, view, pick, signal: task.signal });
+    } catch (cause) {
+      if (!task.signal.aborted) toast({ variant: "error", title: pick("Değerlendirilemedi", "Grading failed"), description: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setGrading(null);
+    }
+  }
 
   async function retryMissed() {
     if (!session || missed.length === 0 || retried) return;
@@ -58,8 +78,10 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2 text-sm font-semibold text-accent-ink"><ClipboardCheck className="size-4" aria-hidden /> {pick("Quiz sonucu", "Quiz result")}</h1>
-            <p className="mt-2 font-serif text-5xl tracking-tight text-ink tabular-nums">{new Intl.NumberFormat(locale, { style: "percent" }).format(score / 100)}</p>
-            <p className="mt-2 text-sm text-ink-3">{pick(`${rows.length - missed.length} / ${rows.length} doğru yanıt`, `${rows.length - missed.length} of ${rows.length} correct`)}</p>
+            <p className="mt-2 font-serif text-5xl tracking-tight text-ink tabular-nums">{score === undefined ? "—" : new Intl.NumberFormat(locale, { style: "percent" }).format(score)}</p>
+            <p className="mt-2 text-sm text-ink-3">{pick(`${correct} / ${rows.length} doğru yanıt`, `${correct} of ${rows.length} correct`)}
+              {ungraded ? pick(` · ${ungraded} değerlendirilmedi (yüzde yalnız değerlendirilenleri sayar)`, ` · ${ungraded} not graded (the percentage counts graded answers only)`) : null}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="ghost" className="shadow-none" onClick={() => setReportOpen(true)}>
@@ -103,14 +125,20 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
                     <span>{view === "en" ? item.qEn ?? item.q : item.q}</span>
                   </span>
                   <span className={cn("ml-2 inline-flex items-center gap-1 text-xs", isCorrect ? "text-ink-2" : "text-ink-3")}>
-                    {isCorrect ? <Check className="size-3.5 text-ok" aria-hidden /> : <X className="size-3.5 text-err" aria-hidden />}
-                    {isCorrect ? pick("Doğru", "Correct") : answer?.correct === false ? pick("Yanlış", "Incorrect") : pick("Değerlendirilmedi", "Not checked")}
+                    {isCorrect ? <Check className="size-3.5 text-ok" aria-hidden /> : answer?.correct === false ? <X className="size-3.5 text-err" aria-hidden /> : <Minus className="size-3.5 text-ink-3" aria-hidden />}
+                    {isCorrect ? pick("Doğru", "Correct") : answer?.correct === false ? pick("Yanlış", "Incorrect") : pick("Değerlendirilmedi", "Not graded")}
                   </span>
                 </summary>
                 <div className="space-y-2 border-t border-rule px-4 py-3 text-sm leading-6 text-ink-2">
                   {response ? <p><strong>{pick("Yanıtın", "Your answer")}</strong> · {response}</p> : null}
                   {item.kind === "mcq" ? <p><strong>{pick("Doğru cevap", "Correct answer")}</strong> · {options[item.correctIndex]}</p> : null}
                   {feedback ? <p className="whitespace-pre-wrap">{feedback}</p> : null}
+                  {answer?.kind === "open" && answer.correct === null ? (
+                    <Button size="sm" variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink" disabled={grading !== null} onClick={() => void grade(index, answer)}>
+                      {grading === index ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <Check className="size-4" aria-hidden />}
+                      {pick("Şimdi değerlendir", "Grade now")}
+                    </Button>
+                  ) : null}
                 </div>
               </details>
             );

@@ -16,14 +16,14 @@ TME, aktif öğrenmeye odaklı, yerel öncelikli bir çalışma alanı uygulamas
 
 ## Yığın
 
-Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (4 tema, `data-theme`) · Zustand · Dexie 4 · Zod 4 · next-intl · CodeMirror 6 · pdfjs-dist, mammoth · Tauri 2 (Rust, `src-tauri/`) · Vitest + Playwright. Ayrıntı: [dependencies](CODEMAPS/dependencies.md), [ARCHITECTURE.md](ARCHITECTURE.md).
+Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (10 tema, `data-theme`) · Zustand · Dexie 4 · Zod 4 · next-intl · CodeMirror 6 · pdfjs-dist, mammoth · Tauri 2 (Rust, `src-tauri/`) · Vitest + Playwright. Ayrıntı: [dependencies](CODEMAPS/dependencies.md), [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Sürümler
 
 | Ne | Değer | Nerede |
 |---|---|---|
-| Uygulama | 1.0.0 | `package.json` `version`, `src-tauri/tauri.conf.json` `version` |
-| Dexie şeması | v30 | `src/lib/db/schema.ts`, en yüksek `this.version(30)` |
+| Uygulama | 1.1.0 | `package.json` `version`, `src-tauri/tauri.conf.json` `version` |
+| Dexie şeması | v32 | `src/lib/db/schema.ts`, en yüksek `this.version(32)` |
 | Tercihler (persist) | 26 | `PREFS_VERSION`, `src/stores/prefs.ts` |
 | Yedek biçimi | 11 | `BACKUP_SCHEMA_VERSION`, `src/lib/backup/export.ts` |
 
@@ -65,7 +65,7 @@ Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (4 tema, `
 - **Flashcard / SRS:** kartlar `flashcards` tablosunda, desteler `decks`'te; SM-2 aralıklı tekrar (`src/lib/srs/`), tekrarlar `reviewLogs`'ta.
 - **Concept:** kaynaklardan çıkarılan kavram ve aralarındaki ilişki (`concepts`, `conceptEdges`); zihin haritasını besler.
 - **Note / wikilink / daily note:** Markdown notlar (`notes`, `noteFolders`), `[[wikilink]]` ile bağlanır; günlük not `src/lib/notes/daily.ts`.
-- **Vault:** çalışma alanının `.md` klasörüyle iki yönlü senkronu (`src/lib/vault/`, yalnız Tauri). Kaldırılan "master-password vault" ile karıştırmayın; eski `vault` Dexie tablosu şemada silinmiştir.
+- **Vault:** çalışma alanı notlarının bir `.md` klasörüyle iki yönlü senkronu (`src/lib/vault/`, yalnız Tauri; seçilen kök altında çalışma alanı başına bir klasör). Kaldırılan "master-password vault" ile karıştırmayın; eski `vault` Dexie tablosu şemada silinmiştir.
 - **Roadmap:** düğüm ve kenarlardan oluşan ön koşul grafı (`roadmaps`, `roadmapNodes`, `roadmapEdges`).
 - **Lesson / Curriculum:** rehberli çalışma planı (`curricula`, `curriculumItems`) ve ders notları (`lessonNotes`); günlük kayıtları `studyJournalEntries`.
 - **Analysis / Cross-analysis:** bir makalenin çok aşamalı analizi (`articleAnalyses`); birden çok analizin karşılaştırması (`crossAnalyses`).

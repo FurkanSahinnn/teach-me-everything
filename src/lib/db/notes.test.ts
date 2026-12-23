@@ -257,3 +257,21 @@ describe("notes repo", () => {
     expect(fetched?.autoEmbedOnSave).toBeUndefined();
   });
 });
+
+describe("updateNote concurrency", () => {
+  it("does not let a concurrent move undo a content save", async () => {
+    const folder = await createNoteFolder({ workspaceId: "ws", name: "Ders" });
+    const note = await createNote({ workspaceId: "ws", content: "# A\n\nold" });
+
+    await Promise.all([
+      updateNote(note.id, { content: "# A\n\nnew" }),
+      moveNote(note.id, folder.id),
+    ]);
+
+    expect(await getNote(note.id)).toMatchObject({
+      content: "# A\n\nnew",
+      folderId: folder.id,
+      path: "Ders/A.md",
+    });
+  });
+});

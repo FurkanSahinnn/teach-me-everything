@@ -111,3 +111,28 @@ describe("createDebouncedSaver", () => {
     expect(saved).not.toHaveBeenCalled();
   });
 });
+
+// Each of these took seconds while its pattern rescanned the rest of the text
+// from every opening bracket. The bound is deliberately generous.
+describe("countWords on unclosed openers", () => {
+  const within = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    expect(performance.now() - start).toBeLessThan(1000);
+  };
+
+  it("stays fast on a long run of [[", () => {
+    const text = "[[".repeat(60000);
+    within(() => countWords(text));
+  });
+
+  it("stays fast on a long run of ![", () => {
+    const text = "![".repeat(60000);
+    within(() => countWords(text));
+  });
+
+  it("stays fast on a long run of [a](", () => {
+    const text = "[a](".repeat(30000);
+    within(() => countWords(text));
+  });
+});

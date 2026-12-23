@@ -6,11 +6,13 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { fetchImageUrl } from "@/lib/markdown/fetch-image";
+import { isRemoteUrl, remoteHost } from "@/lib/markdown/remote-url";
 import type { DecoSpec } from "./types";
 
 export type ImageMatch = { from: number; to: number; alt: string; url: string; width: number | null; height: number | null };
 
-const IMAGE_RE = /!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\s*\)/g;
+const IMAGE_RE = /!\[([^[\]\n]*)\]\(\s*(<[^<>\n]+>|(?:[^)\s\]]|\](?!\())+)(?:\s+"[^"\n]*")?\s*\)/g;
 const SAFE_URL_RE = /^(?:https?:\/\/|data:image\/)/i;
 
 /** `alt|300` / `alt|300x200` (Obsidian) -> alt text + size. */
@@ -39,7 +41,7 @@ export type FootnoteMatch = { from: number; to: number; id: string; isDefinition
 /** `[^id]` references and a leading `[^id]:` definition marker. */
 export function scanFootnotes(text: string): FootnoteMatch[] {
   const out: FootnoteMatch[] = [];
-  const re = /\[\^([^\]\s]+)\]/g;
+  const re = /\[\^([^[\]\s]+)\]/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     if (m.index > 0 && text[m.index - 1] === "\\") continue;
@@ -89,14 +91,48 @@ class ImageWidget extends WidgetType {
       text.textContent = this.m.alt || this.m.url;
       return text;
     }
+    // CodeMirror redraws a widget whose root element is replaced, so every
+    // later swap happens inside this wrapper.
+    const root = document.createElement("span");
+    if (!isRemoteUrl(this.m.url)) {
+      root.append(this.image(view));
+      return root;
+    }
+    // Fetched only on request: opening a note must not contact a third party.
+    const load = document.createElement("button");
+    load.type = "button";
+    load.className = "cm-tme-image-fallback cm-tme-image-remote";
+    load.title = this.m.url;
+    const label = [this.m.alt, remoteHost(this.m.url)].filter(Boolean).join(" · ") + " ↓";
+    load.textContent = label;
+    load.addEventListener("mousedown", (event) => event.preventDefault());
+    load.addEventListener("click", () => {
+      if (load.disabled) return;
+      load.disabled = true;
+      void fetchImageUrl(this.m.url).then(
+        (url) => {
+          const img = this.image(view, url);
+          img.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+          load.replaceWith(img);
+        },
+        () => {
+          load.disabled = false;
+          load.textContent = `${view.state.phrase("Image could not be loaded")} · ${label}`;
+        },
+      );
+    });
+    root.append(load);
+    return root;
+  }
+
+  private image(view: EditorView, src = this.m.url): HTMLElement {
     const img = document.createElement("img");
     img.className = "cm-tme-image";
     img.loading = "lazy";
     img.alt = this.m.alt;
     if (this.m.width !== null) img.style.width = `${this.m.width}px`;
     if (this.m.height !== null) img.style.height = `${this.m.height}px`;
-    // Remote hosts are blocked by the app's CSP (img-src 'self' data: blob:)
-    // and links rot; show a labelled placeholder instead of a broken icon.
+    // Show a labelled placeholder instead of a broken icon.
     img.addEventListener(
       "error",
       () => {
@@ -108,7 +144,7 @@ class ImageWidget extends WidgetType {
       },
       { once: true },
     );
-    img.src = this.m.url;
+    img.src = src;
     return img;
   }
 }
@@ -197,6 +233,11 @@ export const inlineBlocksTheme: Extension = EditorView.theme({
     maxWidth: "100%",
     borderRadius: "6px",
     verticalAlign: "middle",
+  },
+  ".cm-tme-image-remote": {
+    background: "var(--color-paper-2)",
+    cursor: "pointer",
+    fontFamily: "inherit",
   },
   ".cm-tme-image-fallback": {
     display: "inline-flex",

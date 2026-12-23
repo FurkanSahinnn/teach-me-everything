@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { renderMarkdownToHtml } from "./render";
 
@@ -69,5 +70,74 @@ describe("renderMarkdownToHtml — Obsidian extensions", () => {
     expect(html).toContain("<p>Para two.</p>");
     expect(html).toContain("<hr>");
     expect(html).toContain("<h2>H2</h2>");
+  });
+});
+
+// Each of these took seconds while its pattern rescanned the rest of the text
+// from every opening bracket. The bound is deliberately generous.
+describe("renderMarkdownToHtml on unclosed openers", () => {
+  const within = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    expect(performance.now() - start).toBeLessThan(1000);
+  };
+
+  it("stays fast on a long run of [§", () => {
+    const text = "[§".repeat(60000);
+    within(() => renderMarkdownToHtml(text));
+  });
+
+  it("stays fast on a long run of [^", () => {
+    const text = "[^".repeat(60000);
+    within(() => renderMarkdownToHtml(text));
+  });
+
+  it("stays fast on a long run of [^a", () => {
+    const text = "[^a".repeat(40000);
+    within(() => renderMarkdownToHtml(text));
+  });
+});
+
+describe("renderMarkdownToHtml — remote resources", () => {
+  const dom = (text: string) => new DOMParser().parseFromString(renderMarkdownToHtml(text), "text/html");
+
+  it.each(["https://evil.io/p.png?d=secret", "//evil.io/p.png?d=secret"])(
+    "does not load the remote image %s; it offers a link that names the host",
+    (url) => {
+      const html = dom(`![chart](${url})`);
+      expect(html.querySelector("img")).toBeNull();
+      const link = html.querySelector("a");
+      expect(link?.getAttribute("href")).toBe(url);
+      expect(link?.getAttribute("target")).toBe("_blank");
+      expect(link?.textContent).toContain("chart");
+      expect(link?.textContent).toContain("evil.io");
+      expect(link?.textContent).not.toContain("secret");
+    },
+  );
+
+  it("does not nest a link when the remote image is itself a link", () => {
+    const html = dom("[![badge](https://img.io/b.png)](https://site.io)");
+    expect(html.querySelector("img")).toBeNull();
+    expect(html.querySelectorAll("a")).toHaveLength(1);
+    expect(html.querySelector("a")?.getAttribute("href")).toBe("https://site.io");
+    expect(html.querySelector("a")?.textContent).toContain("img.io");
+  });
+
+  it("escapes a hostile alt text", () => {
+    expect(renderMarkdownToHtml('![<img src=x>](https://evil.io/a.png)')).not.toContain("<img");
+  });
+
+  it.each(["a.png", "data:image/png;base64,AAA"])("keeps showing the local image %s", (url) => {
+    expect(dom(`![x](${url})`).querySelector("img")?.getAttribute("src")).toBe(url);
+  });
+
+  it("opens a protocol-relative link outside the app window", () => {
+    const link = dom("[x](//evil.io/page)").querySelector("a");
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toBe("noreferrer");
+  });
+
+  it("leaves in-app links in the window", () => {
+    expect(dom("[x](/w/1/notes)").querySelector("a")?.hasAttribute("target")).toBe(false);
   });
 });

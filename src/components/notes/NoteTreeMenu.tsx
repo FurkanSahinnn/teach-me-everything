@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { FolderStudyModal } from "@/components/folder-study/FolderStudyModal";
+import { useToast } from "@/components/ui/Toast";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import {
   deleteNoteFolder,
   type FolderDeleteMode,
@@ -60,7 +62,7 @@ export type UseNoteTreeMenuArgs = {
   expandedIds: string[];
   setExpandedFolders: (ids: string[]) => void;
   onCreateNote: (folderId: string | null) => Promise<void>;
-  onCreateFolder: (parentId: string | null) => Promise<void>;
+  onCreateFolder: (parentId: string | null) => void;
   onStartRename: (kind: ContextMenuKind, id: string, label: string) => void;
 };
 
@@ -80,6 +82,22 @@ export type NoteTreeMenuLayerProps = {
   onCloseStudy: () => void;
 };
 
+/** Tree writes are fire-and-forget clicks; this is how their failure is shown. */
+export function useTreeFailureToast(): (tr: string, en: string, error: unknown) => void {
+  const { toast } = useToast();
+  const pick = useLocalePick();
+  return useCallback(
+    (tr: string, en: string, error: unknown) => {
+      toast({
+        variant: "error",
+        title: pick(tr, en),
+        description: error instanceof Error ? error.message : String(error),
+      });
+    },
+    [toast, pick],
+  );
+}
+
 export function useNoteTreeMenu({
   workspaceId,
   folders,
@@ -97,6 +115,7 @@ export function useNoteTreeMenu({
   layerProps: NoteTreeMenuLayerProps;
 } {
   const tActions = useTranslations("notes.tree.actions");
+  const reportFailure = useTreeFailureToast();
   const [contextMenu, setContextMenu] = useState<ContextTarget>({
     open: false,
     anchor: null,
@@ -147,7 +166,12 @@ export function useNoteTreeMenu({
           // prefs.expandedFolders below so the tree doesn't carry orphans.
         }
       }
-      await deleteNoteFolder(target.id, mode);
+      try {
+        await deleteNoteFolder(target.id, mode);
+      } catch (error) {
+        reportFailure("Klasör silinemedi", "Could not delete the folder", error);
+        return;
+      }
       // Drop the folder + its descendants from the prefs expanded list so
       // a re-created folder with the same id (rare, but possible if a
       // backup is restored) doesn't auto-open.
@@ -164,14 +188,19 @@ export function useNoteTreeMenu({
       descendantsByFolder,
       expandedIds,
       setExpandedFolders,
+      reportFailure,
     ],
   );
 
   const handleDeleteNote = useCallback(async () => {
     const target = deleteNoteTarget;
     if (!target) return;
-    await deleteNote(target.id);
-  }, [deleteNoteTarget]);
+    try {
+      await deleteNote(target.id);
+    } catch (error) {
+      reportFailure("Not silinemedi", "Could not delete the note", error);
+    }
+  }, [deleteNoteTarget, reportFailure]);
 
   // ─── Context menu dispatch ──────────────────────────────────────────────
 
@@ -188,7 +217,7 @@ export function useNoteTreeMenu({
       if (action === "new_note") {
         void onCreateNote(target.id);
       } else if (action === "new_folder") {
-        void onCreateFolder(target.id);
+        onCreateFolder(target.id);
       } else if (action === "rename") {
         onStartRename(target.kind, target.id, target.label);
       } else if (action === "delete") {

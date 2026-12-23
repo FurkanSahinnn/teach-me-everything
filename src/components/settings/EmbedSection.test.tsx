@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { EmbedSection } from "./EmbedSection";
+import { usePrefs } from "@/stores/prefs";
 
 const mocks = vi.hoisted(() => ({
   workspaces: [] as { id: string; name: string }[],
@@ -29,6 +30,15 @@ it("does not repeat probes for equivalent workspace data but probes changed IDs"
   rerender(<EmbedSection />);
   await waitFor(() => expect(mocks.plan).toHaveBeenCalledTimes(2));
   expect(mocks.plan).toHaveBeenLastCalledWith({ kind: "workspace", workspaceId: "b" }, "openai-3-small");
+});
+
+it("compares against the user's current embedding model", async () => {
+  const before = usePrefs.getState().modelBindings;
+  usePrefs.setState({ modelBindings: { ...before, embedPresetId: "gemini-embed-2" } });
+  render(<EmbedSection />);
+  await waitFor(() => expect(mocks.plan).toHaveBeenCalled());
+  expect(mocks.plan).toHaveBeenLastCalledWith({ kind: "workspace", workspaceId: "a" }, "gemini-embed-2");
+  usePrefs.setState({ modelBindings: before });
 });
 
 it("treats IDs containing commas as distinct from multiple workspace IDs", async () => {

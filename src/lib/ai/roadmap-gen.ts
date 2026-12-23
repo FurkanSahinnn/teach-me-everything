@@ -1,8 +1,6 @@
 import { findChatOption } from "@/lib/ai/model-options";
-import { presetIsKeyless, resolveChatCredentialForPreset, type ChatCredential } from "@/lib/ai/anthropic-credential";
-import { PRICING } from "@/lib/ai/pricing";
-import { getPreset } from "@/lib/ai/providers/presets";
-import { findCustomEndpoint } from "@/stores/prefs";
+import { resolveChatCredentialForPreset, type ChatCredential } from "@/lib/ai/anthropic-credential";
+import { findModelPricing } from "@/lib/ai/pricing";
 import {
   buildRoadmapGenSystem,
   buildRoadmapGenUserMessage,
@@ -14,15 +12,18 @@ import {
   type RoadmapSubtaskSystemInput,
   type RoadmapTranslateItem,
 } from "@/lib/ai/prompts/roadmap-gen";
+import { MIN_OUTPUT_TOKENS, LONG_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
 import {
   parseRoadmapResponse,
   parseRoadmapTranslateResponse,
   parseSubtaskResponse,
+  RoadmapTranslateResponseSchema,
   type RoadmapAiResponse,
   type SubtaskAiResponse,
 } from "@/lib/roadmap/schema";
+import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import {
   getMaxOutputTokens,
   getSubtaskMaxOutputTokens,
@@ -40,7 +41,8 @@ export class RoadmapGenError extends Error {
       | "aborted"
       | "parse_error"
       | "empty_response"
-      | "content_filter",
+      | "content_filter"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -49,7 +51,7 @@ export class RoadmapGenError extends Error {
 }
 
 function estimateCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const input = usage.input_tokens ?? 0;
   const output = usage.output_tokens ?? 0;
@@ -76,10 +78,7 @@ export type RoadmapGenSharedArgs = {
 export async function resolveRoadmapCredential(modelId: string): Promise<ChatCredential | null> {
   const option = findChatOption(modelId);
   if (!option) throw new RoadmapGenError("unknown_model", modelId);
-  const baseUrl = getPreset(option.presetId)?.baseUrl ?? findCustomEndpoint(option.presetId)?.baseUrl ?? "";
-  return presetIsKeyless(option.presetId, baseUrl)
-    ? { apiKey: "" }
-    : resolveChatCredentialForPreset(option.presetId);
+  return resolveChatCredentialForPreset(option.presetId);
 }
 
 export type RunRoadmapGenArgs = RoadmapGenSharedArgs &
@@ -119,18 +118,21 @@ export async function runRoadmapGen(
     model: upstreamModel,
     system,
     messages: [{ role: "user", content: userText }],
-    maxTokens: getMaxOutputTokens(args.timeframe),
+    maxTokens: Math.max(LONG_OUTPUT_TOKENS, getMaxOutputTokens(args.timeframe)),
     ...(args.signal ? { signal: args.signal } : {}),
   };
   const { buffer, model, usage, stopReason } = await drainStream(
     provider.streamChat(request),
     upstreamModel,
   );
-  if (buffer.trim().length === 0) {
+  if (buffer.trim().length === 0 && !isOutputTruncated(stopReason)) {
     throw emptyOrFilterError(stopReason);
   }
   const parsed = parseRoadmapResponse(buffer);
   if (!parsed.ok) {
+    if (isOutputTruncated(stopReason)) {
+      throw new RoadmapGenError("truncated", truncatedOutputMessage(args.locale));
+    }
     throw new RoadmapGenError(
       "parse_error",
       `${parsed.reason}${parsed.detail ? `: ${parsed.detail}` : ""}`,
@@ -178,18 +180,21 @@ export async function runRoadmapSubtask(
     model: upstreamModel,
     system,
     messages: [{ role: "user", content: userText }],
-    maxTokens: getSubtaskMaxOutputTokens(),
+    maxTokens: Math.max(MIN_OUTPUT_TOKENS, getSubtaskMaxOutputTokens()),
     ...(args.signal ? { signal: args.signal } : {}),
   };
   const { buffer, model, usage, stopReason } = await drainStream(
     provider.streamChat(request),
     upstreamModel,
   );
-  if (buffer.trim().length === 0) {
+  if (buffer.trim().length === 0 && !isOutputTruncated(stopReason)) {
     throw emptyOrFilterError(stopReason);
   }
   const parsed = parseSubtaskResponse(buffer);
   if (!parsed.ok) {
+    if (isOutputTruncated(stopReason)) {
+      throw new RoadmapGenError("truncated", truncatedOutputMessage(args.locale));
+    }
     throw new RoadmapGenError(
       "parse_error",
       `${parsed.reason}${parsed.detail ? `: ${parsed.detail}` : ""}`,
@@ -281,21 +286,27 @@ export async function runRoadmapTranslate(
         messages: [
           { role: "user", content: buildRoadmapTranslateUserMessage(batch) },
         ],
-        maxTokens: getMaxOutputTokens("monthly"),
+        maxTokens: LONG_OUTPUT_TOKENS,
         ...(args.signal ? { signal: args.signal } : {}),
       };
-      const { buffer, model, usage } = await drainStream(
+      const { buffer, model, usage, stopReason } = await drainStream(
         provider.streamChat(request),
         upstreamModel,
       );
       const parsed = parseRoadmapTranslateResponse(buffer);
       if (!parsed.ok) {
+        const salvaged = isOutputTruncated(stopReason)
+          ? RoadmapTranslateResponseSchema.shape.items.safeParse(salvageArrayItems(buffer, "items"))
+          : undefined;
+        if (salvaged?.success && salvaged.data.length > 0) {
+          return { items: salvaged.data, model, usage, cutOff: true };
+        }
         throw new RoadmapGenError(
           "parse_error",
           `${parsed.reason}${parsed.detail ? `: ${parsed.detail}` : ""}`,
         );
       }
-      return { items: parsed.value.items, model, usage };
+      return { items: parsed.value.items, model, usage, cutOff: false };
     }),
   );
 
@@ -311,6 +322,7 @@ export async function runRoadmapTranslate(
           description: it.description,
         });
       }
+      if (r.value.cutOff) partial = true;
       model = r.value.model;
       usage = mergeUsage(usage, r.value.usage);
     } else {

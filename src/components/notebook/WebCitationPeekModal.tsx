@@ -1,16 +1,14 @@
 "use client";
 
-import Image from "next/image";
-
-import { ExternalLink, Loader2, Plus } from "lucide-react";
+import { ExternalLink, Globe, Loader2, Plus } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { openExternal } from "@/components/notebook/open-external";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { WebCitation } from "@/lib/ai/web-search/types";
 import {
   citationDomainLabel,
-  googleFaviconUrl,
 } from "./WebCitationChip";
 
 type IngestState =
@@ -68,9 +66,6 @@ export function WebCitationPeekModal({
 
   const result = citation?.result ?? null;
   const domain = result ? citationDomainLabel(result.url) : "";
-  const favicon = result
-    ? (result.faviconUrl ?? googleFaviconUrl(result.url))
-    : null;
   const publishedLabel = result
     ? formatPublishedDate(result.publishedAt, pick("tr", "en") as "tr" | "en")
     : null;
@@ -95,10 +90,9 @@ export function WebCitationPeekModal({
 
   function handleOpenExternal(): void {
     if (!result) return;
-    // `noopener noreferrer` keeps the referrer policy strict; `noreferrer`
-    // doubles as a privacy guard for users worried about reverse-search
-    // attribution.
-    window.open(result.url, "_blank", "noopener,noreferrer");
+    void openExternal(result.url).catch((err: unknown) => {
+      setState({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+    });
   }
 
   if (!citation || !result) {
@@ -119,16 +113,7 @@ export function WebCitationPeekModal({
       size="md"
       title={
         <div className="flex items-start gap-2.5">
-          {favicon ? (
-            <Image unoptimized
-              src={favicon}
-              alt=""
-              aria-hidden
-              width={20}
-              height={20}
-              className="mt-0.5 h-5 w-5 rounded-[3px]"
-            />
-          ) : null}
+          <Globe aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-ink-3" />
           <span className="font-serif text-[16px] font-medium leading-tight text-ink">
             {result.title || domain}
           </span>
