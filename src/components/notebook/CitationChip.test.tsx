@@ -119,3 +119,33 @@ describe("CitationChip (Phase 6.9.7 — note tone)", () => {
     expect(onActivate).not.toHaveBeenCalled();
   });
 });
+
+describe("findChunkForRef with source titles", () => {
+  const at = (id: string, sourceId: string, section: string) =>
+    ({ ...mk(id, { section }), sourceId }) as ChunkRecord;
+  const chunks = [at("a1", "a", "Sonuç"), at("b1", "b", "Sonuç"), at("b2", "b", "Yöntem")];
+  const titles = new Map([
+    ["a", ["İklim Raporu"]],
+    ["b", ["Kuantum Hesaplamaya Giriş", "Introduction to Quantum Computing"]],
+  ]);
+
+  it("opens the section of the cited source, not the first one that has it", () => {
+    expect(findChunkForRef("Kuantum Hesaplamaya Giriş · Sonuç", chunks, titles)?.id).toBe("b1");
+  });
+
+  it("tolerates case, the other language's title and truncation", () => {
+    expect(findChunkForRef("kuantum hesaplamaya… · Sonuç", chunks, titles)?.id).toBe("b1");
+    expect(findChunkForRef("Introduction to Quantum Computing · Sonuç", chunks, titles)?.id).toBe("b1");
+    expect(findChunkForRef("iklim raporu · sonuç", chunks, titles)?.id).toBe("a1");
+  });
+
+  it("does not wander to another source when the cited one lacks the section", () => {
+    expect(findChunkForRef("İklim Raporu · Yöntem", chunks, titles)).toBeNull();
+  });
+
+  it("resolves an unknown title only when the section is unambiguous", () => {
+    expect(findChunkForRef("Başka Kitap · Yöntem", chunks, titles)?.id).toBe("b2");
+    expect(findChunkForRef("Başka Kitap · Sonuç", chunks, titles)).toBeNull();
+    expect(findChunkForRef("Sonuç", chunks)).toBeNull();
+  });
+});

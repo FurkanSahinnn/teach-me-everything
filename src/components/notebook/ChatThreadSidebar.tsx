@@ -147,63 +147,84 @@ export function ChatThreadSidebar({
                 active={th.id === activeThreadId}
                 onSelect={() => onSelect(th.id)}
                 onRequestDelete={() => setPendingDeleteId(th.id)}
-                pick={pick}
-                t={t}
               />
             ))
           )}
         </nav>
       </aside>
-      <ConfirmDeleteModal
-        open={Boolean(pendingDeleteThread)}
+      <DeleteThreadDialog
+        thread={pendingDeleteThread}
         onClose={() => setPendingDeleteId(null)}
-        onConfirm={async () => {
-          if (!pendingDeleteThread) return;
-          try {
-            const wasActive = pendingDeleteThread.id === activeThreadId;
-            await deleteThread(pendingDeleteThread.id);
-            setPendingDeleteId(null);
-            if (wasActive) {
-              const next = sorted.find((th) => th.id !== pendingDeleteThread.id);
-              if (next) onSelect(next.id);
-            }
-          } catch (err) {
-            toast({
-              variant: "error",
-              title: pick("Silinemedi", "Delete failed"),
-              description: err instanceof Error ? err.message : String(err),
-            });
-          }
+        onDeleted={(id) => {
+          if (id !== activeThreadId) return;
+          const next = sorted.find((th) => th.id !== id);
+          if (next) onSelect(next.id);
         }}
-        title={t("delete_confirm_title")}
-        description={t("delete_confirm_desc")}
-        confirmText={pick("sil", "delete")}
-        confirmInputLabel={pick(
-          "Onaylamak için 'sil' yaz.",
-          "Type 'delete' to confirm.",
-        )}
-        confirmButtonLabel={t("delete")}
-        cancelButtonLabel={pick("Vazgeç", "Cancel")}
       />
     </>
   );
 }
 
-function ThreadItem({
+export function DeleteThreadDialog({
+  thread,
+  onClose,
+  onDeleted,
+}: {
+  /** The chat awaiting confirmation; null keeps the dialog closed. */
+  thread: ChatThreadRecord | null;
+  onClose: () => void;
+  onDeleted?: (threadId: string) => void;
+}) {
+  const t = useTranslations("chat_thread");
+  const pick = useLocalePick();
+  const { toast } = useToast();
+  return (
+    <ConfirmDeleteModal
+      open={Boolean(thread)}
+      onClose={onClose}
+      onConfirm={async () => {
+        if (!thread) return;
+        try {
+          await deleteThread(thread.id);
+          onClose();
+          onDeleted?.(thread.id);
+        } catch (err) {
+          toast({
+            variant: "error",
+            title: pick("Silinemedi", "Delete failed"),
+            description: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }}
+      title={t("delete_confirm_title")}
+      description={t("delete_confirm_desc")}
+      confirmText={pick("sil", "delete")}
+      confirmInputLabel={pick(
+        "Onaylamak için 'sil' yaz.",
+        "Type 'delete' to confirm.",
+      )}
+      confirmButtonLabel={t("delete")}
+      cancelButtonLabel={pick("Vazgeç", "Cancel")}
+    />
+  );
+}
+
+export function ThreadItem({
   thread,
   active,
   onSelect,
   onRequestDelete,
-  pick,
-  t,
+  disabled = false,
 }: {
   thread: ChatThreadRecord;
   active: boolean;
   onSelect: () => void;
   onRequestDelete: () => void;
-  pick: (tr: string, en: string) => string;
-  t: ReturnType<typeof useTranslations<"chat_thread">>;
+  /** A reply is running: the chat cannot be switched or changed. */
+  disabled?: boolean;
 }) {
+  const t = useTranslations("chat_thread");
+  const pick = useLocalePick();
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(thread.title);
@@ -311,7 +332,9 @@ function ThreadItem({
           type="button"
           onClick={onSelect}
           onDoubleClick={() => setEditing(true)}
-          className="min-w-0 flex-1 truncate text-left"
+          disabled={disabled}
+          aria-current={active || undefined}
+          className="min-w-0 flex-1 truncate text-left disabled:opacity-60"
         >
           <div className="truncate font-medium">{thread.title}</div>
           <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-4">
@@ -322,6 +345,7 @@ function ThreadItem({
       <div className="relative" ref={menuRef}>
         <button
           type="button"
+          disabled={disabled}
           onClick={(e) => {
             e.stopPropagation();
             setMenuOpen((v) => !v);

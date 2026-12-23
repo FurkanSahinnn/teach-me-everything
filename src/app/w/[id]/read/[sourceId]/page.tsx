@@ -2,25 +2,31 @@
 
 import { useChatSession } from "@/lib/ai/runners/chat-session";
 import { createStreamWriter } from "@/lib/ai/runners/stream-writer";
+import { embeddingOrigin } from "@/lib/ai/runners/embedding-origin";
+import { trimHistory } from "@/lib/ai/runners/history-budget";
+import { createRetryTurn, visibleMessages } from "@/lib/ai/runners/retry-turn";
+import { lastTurnStart, planRetry, type RetryPlan } from "@/lib/ai/runners/turns";
+import { useStableCallback } from "@/lib/ai/runners/use-stable-callback";
+import { parseJsonToolUseFromText } from "@/lib/ai/providers/tool-translator";
+import { addCitationAsSource } from "@/components/notebook/citation-to-source";
+import { ReaderOutline } from "@/components/notebook/ReaderOutline";
+import { ReaderSelectionToolbar } from "@/components/notebook/ReaderSelectionToolbar";
+import { applyHighlights } from "@/components/notebook/reader-highlights";
+import { useStickToBottom } from "@/components/notebook/use-stick-to-bottom";
 
 import {
   AlertCircle,
   ArrowLeft,
   BookText,
-  ChevronDown,
   CircleStop,
   CornerUpLeft,
   FileImage,
   Gauge,
   Globe,
-  Highlighter,
   KeyRound,
   Languages,
-  List,
   Loader2,
   Lock,
-  NotebookPen,
-  PencilLine,
   Send,
   Settings2,
   Sparkles,
@@ -54,21 +60,23 @@ import { GenerateBatchModal } from "@/components/flashcards/GenerateBatchModal";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { getChatProvider, getEmbedProvider } from "@/lib/ai/providers/registry";
 import { getAnthropicOAuthChatProvider } from "@/lib/ai/providers/anthropic-oauth";
-import { DEFAULT_EMBED_MODEL } from "@/lib/ai/providers/embed-openai";
 import { ProviderError, type ProviderId } from "@/lib/ai/providers/types";
 import { getPreset } from "@/lib/ai/providers/presets";
 import { findChatOption } from "@/lib/ai/model-options";
-import { getWebSearchAdapter } from "@/lib/ai/web-search/adapter";
+import { chatSupportsWebSearch, getWebSearchAdapter } from "@/lib/ai/web-search/adapter";
 import type { WebCitation, WebSearchUsage } from "@/lib/ai/web-search/types";
-import { presetIsKeyless, resolveAnthropicCredential } from "@/lib/ai/anthropic-credential";
+import {
+  resolveAnthropicCredential,
+  resolveChatCredentialForPreset,
+  resolvePresetEndpoint,
+} from "@/lib/ai/anthropic-credential";
+import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
+import { friendlyChatError, parseEventCode } from "@/lib/ai/runners/chat-errors";
 import { deriveContextFill } from "@/lib/ai/context-window";
 import { buildReaderUserMessage, CHAT_MAX_OUTPUT_TOKENS } from "@/lib/ai/prompts/chat-guidance";
 import { selectFallbackChunks } from "@/lib/ai/retrieval/fallback";
 import { buildNotebookSystem } from "@/lib/ai/prompts/notebook-chat";
 import { buildNotebookTools, type AnthropicTool } from "@/lib/ai/tools";
-import { ingestResearchUrl } from "@/lib/research/ingest";
-import type { ResearchProviderId } from "@/lib/research/providers/types";
-import { resolveResearchCredential } from "@/lib/research/credential";
 import {
   runAddFlashcard,
   runOpenCitation,
@@ -84,7 +92,6 @@ import { getApiKey } from "@/lib/db/api-keys-repo";
 import {
   addMessage,
   addToolResult,
-  deleteMessage,
   getThread,
   findOrCreateSourceThread,
   forkThread,
@@ -94,9 +101,7 @@ import {
   setToolStatus,
 } from "@/lib/db/chats";
 import { deleteFlashcard } from "@/lib/db/flashcards";
-import { createNote } from "@/lib/db/notes";
 import { updateSourceReaderView } from "@/lib/db/sources";
-import { buildHighlightExtractContent } from "@/lib/notes/daily";
 import {
   SaveJournalEntryModal,
   type SaveJournalEntryDraft,
@@ -126,7 +131,7 @@ import type {
   SourceRecord,
 } from "@/lib/db/types";
 import type { AiResponseLocale } from "@/stores/prefs";
-import { usePrefs, webSearchPrefsToOptions } from "@/stores/prefs";
+import { findCustomEndpoint, usePrefs, webSearchPrefsToOptions } from "@/stores/prefs";
 import { useSelection, type SelectionData } from "@/stores/selection";
 import { useVault } from "@/stores/vault";
 import { cn } from "@/lib/utils/cn";
@@ -135,7 +140,6 @@ import {
   stripMarkdownHeading,
 } from "@/lib/reader/markdown";
 import {
-  buildReaderOutline,
   splitChunkIntoMarkdownSegments,
 } from "@/lib/reader/outline";
 
@@ -181,95 +185,8 @@ const EMBEDDING_COPY: Record<
 type ChatStatus =
   | { kind: "idle" }
   | { kind: "preparing" }
-  | { kind: "streaming"; messageId: string }
+  | { kind: "streaming"; messageId: string; replacing?: readonly string[] }
   | { kind: "error"; code: string; message: string };
-
-// The proxy + provider wrap upstream errors as `${code}: ${message}` because
-// the legacy StreamEvent error shape has no separate code field. Pull the code
-// back out so the UI can pick a friendly localized message and the right icon.
-function parseEventCode(message: string): { code: string | null; clean: string } {
-  const match = /^([a-z_][a-z0-9_]*):\s*(.+)$/i.exec(message);
-  if (match && match[1] && match[2]) {
-    return { code: match[1], clean: match[2] };
-  }
-  return { code: null, clean: message };
-}
-
-function friendlyChatError(
-  code: string,
-  fallback: string,
-  pick: (tr: string, en: string) => string,
-  context?: {
-    presetLabel?: string;
-    modelId?: string;
-    // Anthropic-only: which credential actually carried the request. When
-    // present we can tell the user OAuth-vs-API-key specifically, instead
-    // of the generic "API key was rejected" — confusing when they thought
-    // they were on OAuth.
-    authKind?: "oauth" | "api-key";
-    // True when OAuth was preferred but no OAuth token was on file, so the
-    // request silently fell back to the Anthropic API key (which also failed).
-    fellBackFromOAuth?: boolean;
-    // Raw upstream error text (e.g. Anthropic's `{error.message}`) so the
-    // user can tell apart "invalid bearer token" from "direct browser
-    // access disabled for this organisation" from rate-limit specifics.
-    upstreamDetail?: string;
-  },
-): string {
-  // Surface the resolved provider/model so users can tell at a glance which
-  // surface actually failed — without this they assume "the chat broke" when
-  // really it was the specific upstream they picked in Settings → Models.
-  const tag = context?.presetLabel
-    ? context.modelId
-      ? ` (${context.presetLabel} · ${context.modelId})`
-      : ` (${context.presetLabel})`
-    : "";
-  const detail =
-    context?.upstreamDetail && context.upstreamDetail.trim().length > 0
-      ? ` — ${context.upstreamDetail.trim()}`
-      : "";
-  switch (code) {
-    case "rate_limited":
-      return pick(
-        `Sağlayıcı oran sınırına ulaştı${tag}${detail}. Birkaç dakika bekle ya da Ayarlar → Models'tan farklı bir model seç.`,
-        `Provider rate limit reached${tag}${detail}. Wait a few minutes or pick a different model in Settings → Models.`,
-      );
-    case "unauthorized":
-      if (context?.authKind === "oauth") {
-        return pick(
-          `Claude Code OAuth token reddedildi${tag}${detail}. Terminalde \`claude setup-token\` ile yenisini üret, sonra Ayarlar → API anahtarlarından güncelle. Eğer Anthropic "direct browser access" engellemesi söylüyorsa Anthropic konsolunda "Direct browser access" izinini aç.`,
-          `Claude Code OAuth token was rejected${tag}${detail}. Generate a new one with \`claude setup-token\` in your terminal, then update Settings → API keys. If Anthropic says "direct browser access" is blocked, enable that toggle in your Anthropic console.`,
-        );
-      }
-      if (context?.fellBackFromOAuth) {
-        return pick(
-          `OAuth tercih ettin ama Claude Code OAuth token yok — yedek olarak API anahtarı denendi, o da reddedildi${tag}${detail}. Ayarlar → API anahtarlarından OAuth token ekle ya da geçerli bir API key gir.`,
-          `OAuth was preferred but no Claude Code OAuth token is set — fell back to the Anthropic API key, which was also rejected${tag}${detail}. Add an OAuth token or a valid API key in Settings → API keys.`,
-        );
-      }
-      return pick(
-        `API anahtarı reddedildi${tag}${detail}. Ayarlar → API anahtarlarından kontrol et.`,
-        `API key was rejected${tag}${detail}. Check Settings → API keys.`,
-      );
-    case "missing_key":
-      return pick(
-        `API anahtarı yok${tag}. Ayarlar → API anahtarlarından ekle.`,
-        `No API key configured${tag}. Add one in Settings → API keys.`,
-      );
-    case "network":
-      return pick(
-        `Ağ hatası${tag}. Bağlantını kontrol edip tekrar dene.`,
-        `Network error${tag}. Check your connection and try again.`,
-      );
-    case "upstream_error":
-      return pick(
-        `Sağlayıcı geçici bir hata döndürdü${tag}. Tekrar dene.`,
-        `Provider returned a transient error${tag}. Try again.`,
-      );
-    default:
-      return fallback;
-  }
-}
 
 export default function NotebookReaderPage() {
   const { id: workspaceId, sourceId } = useRouteParams<{ id: string; sourceId: string }>();
@@ -407,7 +324,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
   // "Make a source" against `ingestResearchUrl`.
   const [peekCitation, setPeekCitation] = useState<WebCitation | null>(null);
   // Sticky-in-session toggle. Initialized from the user's stored default
-  // in Settings → Preferences (`prefs.webSearchPrefs.enabled`) but the
+  // in Settings → Search & research (`prefs.webSearchPrefs.enabled`) but the
   // user can flip it per-message; we don't write the per-message state
   // back to prefs because the Settings value is "what to start with",
   // not "what's currently active".
@@ -603,23 +520,20 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
       sourceChunks: ChunkRecord[],
       opts?: {
         webSearchEnabled?: boolean;
-        // Retry path: supply a truncated message list to use as API history.
-        // Without this, runChat reads `messages` from its closure, which on
-        // retry still contains the failed assistant turn — producing both a
-        // duplicate "..." bubble and a duplicate user turn in the request.
-        historyOverride?: ChatMessageRecord[];
-        deleteMessageIds?: string[];
+        // Answer the stored question again; its old answer stays until the
+        // new one has content.
+        retry?: RetryPlan;
+        /** Called once the question is stored. */
+        onAccepted?: () => void;
       },
-    ) => session.run(async () => {
-      if (opts?.deleteMessageIds) {
-        await Promise.all(opts.deleteMessageIds.map((id) => deleteMessage(id)));
-      }
+    ) => {
+      const retry = opts?.retry;
+      const turn = createRetryTurn(retry?.staleIds);
+      return session.run(() => turn.guard(async () => {
       if (session.cancelled) return;
       const useWebSearch = opts?.webSearchEnabled === true;
-      // Read fresh from the store — when this fires from MasterPasswordModal's
-      // onSuccess via queueMicrotask, the captured `masterKey` from useCallback
-      // closure is still the pre-unlock null because React hasn't re-rendered
-      // yet. Reading via getState() always sees the just-set CryptoKey.
+      // `useVault` is an always-unlocked stub (the master-password vault was
+      // removed), so this guard never fires; it keeps the old call shape.
       const currentMasterKey = useVault.getState().masterKey;
       if (!currentMasterKey) {
         setChatStatus({
@@ -643,7 +557,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
           kind: "error",
           code: "model_unknown",
           message: pick(
-            "Seçili model artık kayıtlı değil. Ayarlar → Models'tan başka bir model seç.",
+            "Seçili model artık kayıtlı değil. Ayarlar → Modeller'den başka bir model seç.",
             "Selected model is no longer registered. Pick another in Settings → Models.",
           ),
         });
@@ -651,9 +565,11 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
       }
       const chatPresetId: ProviderId = chosen.presetId;
       const chatModelId = chosen.modelId;
-      const chatPreset = getPreset(chatPresetId);
-      const chatPresetLabel = chatPreset?.label ?? String(chatPresetId);
-      const chatIsKeyless = presetIsKeyless(chatPresetId, chatPreset?.baseUrl ?? "");
+      const chatPresetLabel =
+        getPreset(chatPresetId)?.label ??
+        findCustomEndpoint(chatPresetId.replace(/^custom:/, ""))?.label ??
+        chatPresetId;
+      const chatEndpoint = resolvePresetEndpoint(chatPresetId);
 
       let apiKey = "";
       let authKind: "oauth" | "api-key" | undefined;
@@ -682,18 +598,17 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             kind: "error",
             code: "key_missing",
             message: pick(
-              "Anthropic kimliği yok. Ayarlar → API anahtarları.",
-              "No Anthropic credential. Settings → API keys.",
+              "Anthropic kimliği yok. Ayarlar → Sağlayıcılar.",
+              "No Anthropic credential. Settings → Providers.",
             ),
           });
           return;
         }
         apiKey = credential.key;
         authKind = credential.kind;
-      } else if (chatIsKeyless) {
-        // Local self-hosted endpoints (Ollama / LM Studio / llama.cpp) skip
-        // the proxy entirely and accept an empty bearer.
-        apiKey = "";
+      } else if (chatEndpoint.keyless) {
+        // No key needed, but a local gateway may have a stored one.
+        apiKey = (await resolveChatCredentialForPreset(chatPresetId))?.apiKey ?? "";
       } else {
         let key: string | null = null;
         try {
@@ -714,8 +629,8 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             kind: "error",
             code: "key_missing",
             message: pick(
-              `${chatPresetLabel} için API anahtarı yok. Ayarlar → API anahtarları.`,
-              `No API key for ${chatPresetLabel}. Settings → API keys.`,
+              `${chatPresetLabel} için API anahtarı yok. Ayarlar → Sağlayıcılar.`,
+              `No API key for ${chatPresetLabel}. Settings → Providers.`,
             ),
           });
           return;
@@ -734,12 +649,15 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
 
       session.bindThread(thread.id);
       if (session.cancelled) return;
-      await addMessage({
-        threadId: thread.id,
-        workspaceId,
-        role: "user",
-        content: userMessage,
-      });
+      if (!retry) {
+        await addMessage({
+          threadId: thread.id,
+          workspaceId,
+          role: "user",
+          content: userMessage,
+        });
+        opts?.onAccepted?.();
+      }
 
       // Retrieval. If we have any embedded chunks, embed the query via OpenAI
       // and pick top-K. If no embeddings exist yet (e.g. user never added an
@@ -749,13 +667,10 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
       let promptChunks = selectFallbackChunks(sourceChunks, userMessage, RETRIEVAL_FALLBACK_LIMIT);
       let retrievalEmpty = false;
 
-      if (chunksWithEmbeddings.length > 0) {
-        const embeddingProvider =
-          chunksWithEmbeddings.find((c) => c.embeddingProvider)?.embeddingProvider ??
-          "openai";
-        const embeddingModel =
-          chunksWithEmbeddings.find((c) => c.embeddingModel)?.embeddingModel ??
-          DEFAULT_EMBED_MODEL;
+      // Unknown origin leaves the text-ranked fallback chunks in place.
+      const origin = embeddingOrigin(chunksWithEmbeddings, [sourceRec]);
+      if (origin) {
+        const { provider: embeddingProvider, model: embeddingModel } = origin;
         let embedKey: string | null = null;
         try {
           embedKey =
@@ -820,7 +735,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
       // provider-specific shape (Anthropic's `web_search_20260209` lacks
       // `input_schema`); we cast to AnthropicTool because the API accepts
       // both classic tools and server tools in the same `tools` array.
-      const webSearchAdapter = useWebSearch
+      const webSearchAdapter = useWebSearch && chatSupportsWebSearch(chatPresetId)
         ? getWebSearchAdapter(chatPresetId)
         : null;
       if (webSearchAdapter) {
@@ -829,20 +744,31 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
         tools.push(toolBlock as unknown as AnthropicTool);
       }
 
+      const pastMessages: AnthropicMessage[] = (retry?.history ?? messages)
+        .filter(
+          (m) =>
+            (m.role === "user" || m.role === "assistant") &&
+            !m.toolName &&
+            m.content.trim().length > 0,
+        )
+        .map((m) => ({
+          role: m.role as "user" | "assistant",
+          content: m.content,
+        }));
       const apiMessages: AnthropicMessage[] = [
-        ...(opts?.historyOverride ?? messages)
-          .filter(
-            (m) =>
-              (m.role === "user" || m.role === "assistant") &&
-              !m.toolName &&
-              m.content.trim().length > 0,
-          )
-          .map((m) => ({
-            role: m.role as "user" | "assistant",
-            content: m.content,
-          })),
+        ...trimHistory(pastMessages, {
+          modelId: chatModelId,
+          system,
+          current: userMessage,
+          maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
+          selfHosted: isLocalUrl(chatEndpoint.baseUrl),
+        }),
         { role: "user", content: userMessage },
       ];
+
+      // A retry replaces the old answer only once the new turn ends cleanly
+      // with content: any text, or a tool call.
+      let hasContent = false;
 
       let streamError: { code: string; message: string } | undefined;
       let interrupted = false;
@@ -865,16 +791,16 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
                 "No passage in this source matched the query.\n\n",
               )
             : "";
-        const assistant = await addMessage({
+        const assistant = turn.track(await addMessage({
           threadId: thread.id,
           workspaceId,
           role: "assistant",
           content: initialAssistantContent,
           model: chatModelId,
-        });
+        }));
 
         lastAssistantId = assistant.id;
-        setChatStatus({ kind: "streaming", messageId: assistant.id });
+        setChatStatus({ kind: "streaming", messageId: assistant.id, ...turn.replacing });
 
         const provider = isOAuth
           ? getAnthropicOAuthChatProvider()
@@ -918,9 +844,11 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
               cacheCreation =
                 event.usage.cache_creation_input_tokens ?? cacheCreation;
             } else if (event.kind === "text") {
+              if (event.delta) hasContent = true;
               buffer += event.delta;
               scheduleFlush();
             } else if (event.kind === "tool_start") {
+              hasContent = true;
               toolCalls[event.index] = {
                 id: event.id,
                 name: event.name,
@@ -980,6 +908,10 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
           };
         }
 
+        // Models without native tools write the call into their answer.
+        if (toolCalls.some((t) => t?.id.startsWith("json-"))) {
+          buffer = parseJsonToolUseFromText(buffer).cleanText;
+        }
         await writer.finish();
         interrupted ||= session.cancelled;
         await patchMessageUsage(assistant.id, {
@@ -1045,7 +977,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
 
         for (const tc of parsedCalls) {
           if (session.cancelled) { interrupted = true; break; }
-          const toolUseRecord = await addMessage({
+          const toolUseRecord = turn.track(await addMessage({
             threadId: thread.id,
             workspaceId,
             role: "assistant",
@@ -1054,7 +986,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             toolArgs: tc.parsed,
             toolUseId: tc.id,
             toolStatus: "pending",
-          });
+          }));
 
           if (session.cancelled) {
             await setToolStatus(toolUseRecord.id, "error");
@@ -1126,25 +1058,25 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             const r = runSimplifyExplanation(tc.parsed, userMessage, locale);
             resultStr = summarizeToolResult(tc.name, r);
             simplifyExtraText = r.requeue;
-            await addMessage({
+            turn.track(await addMessage({
               threadId: thread.id,
               workspaceId,
               role: "user",
               content: r.requeue,
-            });
+            }));
           } else {
             resultStr = JSON.stringify({ ok: false, error: "unknown_tool" });
             status = "error";
           }
 
-          await addToolResult({
+          turn.track(await addToolResult({
             threadId: thread.id,
             workspaceId,
             toolUseId: tc.id,
             toolName: tc.name,
             content: resultStr,
             status,
-          });
+          }));
           await setToolStatus(toolUseRecord.id, status);
           resultBlocks.push({
             type: "tool_result",
@@ -1168,6 +1100,29 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
 
       session.current = null;
       interrupted ||= session.cancelled;
+      if (retry) {
+        if (!streamError && !interrupted && !hasContent) {
+          streamError = {
+            code: "empty_response",
+            message: pick("Sağlayıcı boş yanıt döndürdü.", "The provider returned an empty response."),
+          };
+        }
+        if (streamError || interrupted) {
+          await turn.discard();
+          lastAssistantId = undefined;
+          if (!streamError) {
+            toast({
+              variant: "info",
+              title: pick(
+                "Yeniden deneme durduruldu, önceki yanıt korundu.",
+                "Retry stopped. Your previous answer was kept.",
+              ),
+            });
+          }
+        } else {
+          await turn.commit();
+        }
+      }
       if (interrupted && lastAssistantId) {
         await patchMessageUsage(lastAssistantId, { interrupted: true });
       }
@@ -1205,6 +1160,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             modelId: chatModelId,
             ...(authKind ? { authKind } : {}),
             ...(fellBackFromOAuth ? { fellBackFromOAuth: true } : {}),
+            ...(retry ? { keptPrevious: true } : {}),
             // parsed.clean already strips the "code: " prefix off
             // streamError.message, so it's the upstream's human-readable
             // reason verbatim. Surface it so the user can distinguish
@@ -1217,19 +1173,20 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
         return;
       }
 
-    }, pick("Yanıt tamamlanamadı. Lütfen tekrar deneyin.", "Could not complete the response. Please try again.")),
+    }), pick("Yanıt tamamlanamadı. Lütfen tekrar deneyin.", "Could not complete the response. Please try again."));
+    },
     [session, setChatStatus, threadId, locale, aiResponseLocale, messages, pick, sourceId, toast, workspaceId, jumpToChunk],
   );
 
   const sendMessage = useCallback(
-    (raw: string) => {
+    (raw: string, onAccepted?: () => void) => {
       const message = raw.trim();
       if (!message) return;
       if (chatStatus.kind === "preparing" || chatStatus.kind === "streaming") {
         return;
       }
       if (!source || source.workspaceId !== workspaceId) return;
-      // Draft is owned by ChatPanel and cleared there after onSend.
+      // Draft is owned by ChatPanel and cleared there once accepted.
 
       if (!isVaultUnlocked || !masterKey) {
         pendingMessageRef.current = message;
@@ -1237,7 +1194,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
         return;
       }
 
-      void runChat(message, source, chunks, { webSearchEnabled });
+      void runChat(message, source, chunks, { webSearchEnabled, ...(onAccepted ? { onAccepted } : {}) });
     },
     [chatStatus.kind, chunks, isVaultUnlocked, masterKey, runChat, source, webSearchEnabled, workspaceId],
   );
@@ -1246,43 +1203,12 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
     session.cancel();
   }, [session]);
 
-  const handleRetry = useCallback(
-    async (messageId: string) => {
-      // Don't kick off a retry while a chat is already in flight — otherwise
-      // the page renders a second "..." placeholder for the new attempt while
-      // the previous one is still streaming/preparing.
-      if (chatStatus.kind === "preparing" || chatStatus.kind === "streaming") {
-        return;
-      }
-      // Find the message and walk back to the most recent preceding user msg.
-      const idx = messages.findIndex((m) => m.id === messageId);
-      if (idx < 0) return;
-      let userIdx = -1;
-      for (let i = idx; i >= 0; i--) {
-        const cand = messages[i];
-        if (cand && cand.role === "user" && !cand.toolName) {
-          userIdx = i;
-          break;
-        }
-      }
-      if (userIdx < 0) return;
-      const userMsg = messages[userIdx];
-      if (!userMsg || !source) return;
-      // Drop the failed turn (the user message we're retrying + anything
-      // after it: empty assistant placeholder, tool results) from Dexie so
-      // the chat thread shows a clean re-run instead of stacking bubbles.
-      // We pass the pre-user-msg slice to runChat as historyOverride because
-      // the closure's `messages` won't reflect the deletes synchronously.
-      const historyOverride = messages.slice(0, userIdx);
-      const toDelete = messages.slice(userIdx);
-      void runChat(userMsg.content, source, chunks, {
-        webSearchEnabled,
-        historyOverride,
-        deleteMessageIds: toDelete.map((m) => m.id),
-      });
-    },
-    [chatStatus.kind, chunks, messages, runChat, source, webSearchEnabled],
-  );
+  const handleRetry = (messageId: string) => {
+    if (session.isRunning || !source) return;
+    const plan = planRetry(messages, messageId);
+    if (!plan) return;
+    void runChat(plan.question.content, source, chunks, { webSearchEnabled, retry: plan });
+  };
 
   const handleFork = useCallback(
     async (messageId: string) => {
@@ -1473,7 +1399,11 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
         }
       />
 
-      <SelectionPopoverHost
+      <ReaderSelectionToolbar
+        workspaceId={workspaceId}
+        sourceId={sourceId}
+        sourceTitle={pick(source.title, source.titleEn ?? source.title)}
+        chunks={chunks}
         onAsk={(text) => {
           setQuotedText(text);
           if (panelCollapsed) changeReaderView({ panelCollapsed: false });
@@ -1489,41 +1419,11 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
         citation={peekCitation}
         onClose={() => setPeekCitation(null)}
         onMakeSource={async (citation) => {
-          // Resolve the user's research provider + key (if any) and run
-          // the ingest pipeline. Returns the new sourceId so the modal
-          // flips to "done" and the bubble shows the source-was-added
-          // confirmation. Surfacing a toast separately so the modal can
-          // stay open with the "Eklendi" badge while the user moves on.
-
-          const providerId = (usePrefs.getState().modelBindings.researchProvider as
-            ResearchProviderId | string);
-          const knownProviders: ResearchProviderId[] = [
-            "readability",
-            "firecrawl",
-            "exa",
-            "jina-reader",
-            "tavily",
-            "diffbot",
-            "brightdata",
-          ];
-          const safeProvider: ResearchProviderId = knownProviders.includes(
-            providerId as ResearchProviderId,
-          )
-            ? (providerId as ResearchProviderId)
-            : "readability";
-          const apiKey = await resolveResearchCredential(safeProvider);
-          const result = await ingestResearchUrl({
-            workspaceId,
-            rawInput: citation.result.url,
-            webProvider: safeProvider,
-            ...(apiKey ? { apiKey } : {}),
-          });
-          toast({
-            variant: "success",
-            title: pick("Kaynak eklendi", "Source added"),
-            description: result.source.title,
-          });
-          return result.source.id;
+          // Toasted separately so the modal can stay open with its "added"
+          // badge while the user moves on.
+          const added = await addCitationAsSource(workspaceId, citation);
+          toast({ variant: "success", title: pick("Kaynak eklendi", "Source added"), description: added.title });
+          return added.id;
         }}
       />
       <GenerateBatchModal
@@ -1590,8 +1490,8 @@ function StatusBanner({
           <div className="mt-0.5 text-[12.5px] opacity-80">
             {errorMessage ??
               pick(
-                "PDF parse pipeline Phase 2 sıradaki dilimi — chunks henüz üretilmedi.",
-                "PDF parse pipeline is the next slice of Phase 2 — chunks aren't generated yet.",
+                "Kaynağın metni hazırlanıyor; bittiğinde burada görünecek.",
+                "The text of this source is being prepared and will appear here.",
               )}
           </div>
         ) : null}
@@ -1636,184 +1536,11 @@ function EmbeddingBanner({
         <div className="mt-0.5 text-[12.5px] opacity-85">
           {source.embeddingError ??
             pick(
-              "Kaynak okunabilir; yalnızca AI arama/citation retrieval sınırlı çalışır. API key ekledikten sonra Ayarlar > Embedding bölümünden yeniden göm.",
-              "The source is readable; only AI search/citation retrieval is limited. After adding an API key, reembed from Settings > Embedding.",
+              "Kaynak okunabilir; yalnızca AI arama/citation retrieval sınırlı çalışır. API key ekledikten sonra Ayarlar → Embedding bölümünden yeniden göm.",
+              "The source is readable; only AI search/citation retrieval is limited. After adding an API key, reembed from Settings → Embedding.",
             )}
         </div>
       </div>
-    </div>
-  );
-}
-
-// Outline lives in a topbar flyout (Tailwind UI flyout-menu pattern).
-// Trigger button toggles a fade/slide panel; click-outside or Escape closes.
-// Click-outside uses mousedown so it fires before any selection-clearing
-// reactive logic on the doc — the panel always closes cleanly.
-function FlyoutOutline({
-  chunks,
-  highlights,
-  workspaceId,
-  sourceId,
-  pick,
-}: {
-  chunks: ChunkRecord[];
-  highlights: HighlightRecord[];
-  workspaceId: string;
-  sourceId: string;
-  pick: (tr: string, en: string) => string;
-}) {
-  const t = useTranslations("reader");
-  const tExtract = useTranslations("notes.highlight_extract");
-  const router = useRouter();
-  const { toast } = useToast();
-  const [open, setOpen] = useState(false);
-  const [extractingId, setExtractingId] = useState<string | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  const sections = useMemo(() => buildReaderOutline(chunks), [chunks]);
-
-  const handleExtract = useCallback(
-    async (highlight: HighlightRecord) => {
-      if (extractingId !== null) return;
-      setExtractingId(highlight.id);
-      try {
-        const fallbackTitle = tExtract("fallback_title");
-        const content = buildHighlightExtractContent({
-          excerpt: highlight.text,
-          sourceId,
-          fallbackTitle,
-        });
-        const note = await createNote({ workspaceId, content });
-        toast({
-          title: tExtract("toast_created"),
-          variant: "success",
-        });
-        // Route added in Phase 6.8 (`/w/[id]/notes`); link is the contract
-        // even though the page lands a build later.
-        router.push(`/w/${workspaceId}/notes?id=${note.id}`);
-      } finally {
-        setExtractingId(null);
-      }
-    },
-    [extractingId, workspaceId, sourceId, router, toast, tExtract],
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    function onDocMouseDown(e: MouseEvent): void {
-      const target = e.target as Node;
-      if (panelRef.current?.contains(target)) return;
-      if (triggerRef.current?.contains(target)) return;
-      setOpen(false);
-    }
-    function onKey(e: KeyboardEvent): void {
-      if (e.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onDocMouseDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocMouseDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  return (
-    <div className="relative shrink-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className="inline-flex items-center gap-1.5 rounded-md border border-rule bg-paper px-2.5 py-1.5 text-[12px] text-ink-2 transition-colors hover:bg-paper-2 hover:text-ink"
-      >
-        <List className="h-3.5 w-3.5" aria-hidden />
-        <span className="font-mono uppercase tracking-[0.08em] text-[10.5px]">
-          {t("icindekiler")}
-        </span>
-        <ChevronDown
-          className={cn(
-            "h-3.5 w-3.5 text-ink-4 transition-transform duration-150",
-            open && "rotate-180",
-          )}
-          aria-hidden
-        />
-      </button>
-      {open ? (
-        <div
-          ref={panelRef}
-          role="menu"
-          className="absolute right-0 z-30 mt-2 w-[340px] origin-top-right rounded-xl border border-rule bg-paper p-1 shadow-[0_18px_44px_-14px_rgba(0,0,0,0.4)]"
-        >
-          <div className="px-3 pt-2 pb-1.5">
-            <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
-              {t("icindekiler")}
-            </span>
-          </div>
-          <nav className="max-h-[320px] overflow-y-auto px-1 pb-1 text-[13px]">
-            {sections.length === 0 ? (
-              <p className="px-3 py-3 text-[12px] text-ink-4">
-                {pick(
-                  "Henüz işlenmedi — outline ingest sonrası üretilir.",
-                  "Not yet processed — outline appears after ingest.",
-                )}
-              </p>
-            ) : (
-              sections.map((o) => (
-                <div
-                  key={o.key}
-                  className={cn(
-                    "block w-full rounded py-1.5 text-left text-[12.5px] text-ink-2",
-                    o.level === 1
-                      ? "px-2 font-medium"
-                      : o.level === 2
-                        ? "px-3"
-                        : "px-5 text-ink-3",
-                  )}
-                >
-                  {o.label}
-                </div>
-              ))
-            )}
-          </nav>
-          <div className="border-t border-rule px-3 py-2.5">
-            <div className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-3">
-              {pick("Vurgular", "Highlights")} · {highlights.length}
-            </div>
-            {highlights.length === 0 ? (
-              <p className="mt-2 text-[12px] text-ink-4">
-                {pick("Metin seç → vurgu ekle.", "Select text → add highlight.")}
-              </p>
-            ) : (
-              <ul className="mt-2 space-y-2 text-[12px]">
-                {highlights.slice(0, 5).map((h) => (
-                  <li
-                    key={h.id}
-                    className="group flex items-start justify-between gap-1.5 border-l-2 pl-2 text-ink-3"
-                    style={{ borderColor: h.color }}
-                  >
-                    <span className="min-w-0 flex-1">
-                      {h.text.length > 60 ? `${h.text.slice(0, 60)}…` : h.text}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleExtract(h)}
-                      disabled={extractingId !== null}
-                      aria-label={tExtract("button")}
-                      title={tExtract("tooltip")}
-                      data-testid="highlight-extract-note"
-                      className="grid h-5 w-5 shrink-0 place-items-center rounded-[4px] text-ink-4 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-paper-3 hover:text-accent focus-visible:opacity-100 disabled:cursor-progress disabled:opacity-60"
-                    >
-                      <PencilLine className="h-3 w-3" aria-hidden />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1861,6 +1588,20 @@ function ReaderPanel({
   );
   const readingScrollRef = useReadingPosition(readerView.readingPosition, chunks.length > 0, resumeReading, saveReadingPosition);
   const lazyChunkLayout = chunks.length > 50;
+  const articleRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (articleRef.current) applyHighlights(articleRef.current, highlights);
+  }, [highlights, chunks]);
+  const jumpToAnchor = (targetId: string) => {
+    const scroll = () => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (viewMode === "reading") {
+      scroll();
+      return;
+    }
+    // The reading view has no layout until it is shown again.
+    onViewChange({ mode: "reading" });
+    window.requestAnimationFrame(() => window.requestAnimationFrame(scroll));
+  };
   // If the user uploaded the source before sourceBlobs existed, the toggle
   // shows a placeholder banner instead of trying to render an empty viewer.
   const blobMissing = blobAvailable && blob === null;
@@ -1927,12 +1668,12 @@ function ReaderPanel({
             />
           ) : null}
           <TweaksPanel readerWidth={readerWidth} onReaderWidthChange={(textWidth) => onViewChange({ textWidth })} />
-          <FlyoutOutline
+          <ReaderOutline
             chunks={chunks}
             highlights={highlights}
             workspaceId={workspaceId}
             sourceId={source.id}
-            pick={pick}
+            onJump={jumpToAnchor}
           />
         </div>
       </div>
@@ -1971,7 +1712,7 @@ function ReaderPanel({
             {chunks.length === 0 ? (
               <EmptyChunks status={source.ingestStatus} pick={pick} />
             ) : (
-              <article>
+              <article ref={articleRef}>
                 {chunks.map((chunk) => (
                   // Only large documents need estimated heights. For shorter
                   // sources, laying out every section keeps scroll offsets stable.
@@ -2091,17 +1832,22 @@ function EmptyChunks({
           : pick("Henüz okuma içeriği yok", "No reader content yet")}
       </div>
       <p className="leading-[1.6]">
-        {pick(
-          "PDF ingest pipeline Phase 2'nin sıradaki dilimi. Workers yapılandırıldıktan sonra chunks burada akacak.",
-          "PDF ingest pipeline is the next slice of Phase 2. Chunks will appear here once the worker config lands.",
-        )}
+        {status === "error"
+          ? pick(
+              "Kaynağı silip yeniden eklemeyi dene.",
+              "Try removing the source and adding it again.",
+            )
+          : pick(
+              "Metin hazır olduğunda burada görünecek. Uzun süre boş kalırsa kaynağı yeniden ekle.",
+              "The text appears here once it is ready. If it stays empty, add the source again.",
+            )}
       </p>
     </div>
   );
 }
 
 function ChatPanel({
-  messages,
+  messages: storedMessages,
   chunks,
   chatStatus,
   chunkCount,
@@ -2134,7 +1880,7 @@ function ChatPanel({
   chatStatus: ChatStatus;
   chunkCount: number;
   sourceReady: boolean;
-  onSend: (v: string) => void;
+  onSend: (v: string, onAccepted: () => void) => void;
   onCancel: () => void;
   onUnlock: () => void;
   onJumpCitation: (chunk: ChunkRecord) => void;
@@ -2202,6 +1948,7 @@ function ChatPanel({
   // can see the feature exists; tooltip points at Settings → Models.
   const webSearchAvailable = Boolean(onWebSearchToggle);
 
+  const messages = useMemo(() => visibleMessages(storedMessages, chatStatus), [storedMessages, chatStatus]);
   // Context fill is derived from the last assistant turn rather than tracked in
   // separate state: the message record already carries the model and all three
   // token buckets. Cached tokens count toward it — billing treats them
@@ -2221,9 +1968,13 @@ function ChatPanel({
       defaultQuestion: t("selected_passage_question"),
     });
     if (!message) return;
-    onSend(message);
-    if (quotedText) onClearQuote?.();
-    setDraft("");
+    const typed = draft;
+    // A rejected send (busy, no model, no key) leaves the draft and quote.
+    onSend(message, () => {
+      follow();
+      setDraft((current) => (current === typed ? "" : current));
+      if (quotedText) onClearQuote?.();
+    });
   }
   const lastAssistantId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -2233,12 +1984,15 @@ function ChatPanel({
     return null;
   }, [messages]);
 
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  const { ref: listRef, onScroll, follow } = useStickToBottom(messages);
+  // Bubbles are memoized without comparing callbacks, so these must stay
+  // stable and always reach the current ones.
+  const jumpCitation = useStableCallback(onJumpCitation);
+  const retry = useStableCallback((id: string) => onRetry?.(id));
+  const fork = useStableCallback((id: string) => onFork?.(id));
+  const proposeCards = useStableCallback((id: string) => onProposeCardsFromMessage?.(id));
+  const saveJournal = useStableCallback((id: string) => onSaveJournalEntry?.(id));
+  const turnStart = lastTurnStart(messages);
 
   return (
     <aside className="@container flex h-full min-h-0 min-w-0 flex-col bg-paper">
@@ -2257,7 +2011,7 @@ function ChatPanel({
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={pick("Sohbetleri aÃ§", "Open chats")}
+              aria-label={pick("Sohbetleri aç", "Open chats")}
               title={pick("Sohbetler", "Chats")}
               aria-expanded={threadPopoverOpen}
               onClick={() => {
@@ -2340,7 +2094,7 @@ function ChatPanel({
       </div>
 
       {skippedCount > 0 ? (
-        <div className="border-b border-rule bg-amber-50 px-4 py-2 text-[12.5px] text-amber-900">
+        <div className="border-b border-rule bg-warn/10 px-4 py-2 text-[12.5px] text-warn">
           {pick(
             `${skippedCount} chunk farklı modelle gömülü. Tutarlı sonuç için yeniden gömün.`,
             `${skippedCount} chunks were embedded with a different model. Reembed for consistent results.`,
@@ -2358,7 +2112,12 @@ function ChatPanel({
         <ChatErrorBanner status={chatStatus} onUnlock={onUnlock} pick={pick} />
       ) : null}
 
-      <div ref={listRef} className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
+      <div
+        ref={listRef}
+        onScroll={onScroll}
+        data-testid="reader-transcript"
+        className="flex-1 space-y-5 overflow-y-auto px-4 py-4"
+      >
         {messages.length === 0 ? (
           <p className="text-[12.5px] leading-[1.6] text-ink-4">
             {pick(
@@ -2367,17 +2126,17 @@ function ChatPanel({
             )}
           </p>
         ) : (
-          messages.map((m) => (
+          messages.map((m, index) => (
             <ChatBubbleStandalone
               key={m.id}
               message={m}
               chunks={chunks}
               isStreaming={isStreaming && m.id === lastAssistantId}
-              onJumpCitation={onJumpCitation}
-              {...(onRetry ? { onRetry } : {})}
-              {...(onFork ? { onFork } : {})}
-              {...(onProposeCardsFromMessage ? { onProposeCardsFromMessage } : {})}
-              {...(onSaveJournalEntry ? { onSaveJournalEntry } : {})}
+              onJumpCitation={jumpCitation}
+              {...(onRetry && index > turnStart ? { onRetry: retry } : {})}
+              {...(onFork ? { onFork: fork } : {})}
+              {...(onProposeCardsFromMessage ? { onProposeCardsFromMessage: proposeCards } : {})}
+              {...(onSaveJournalEntry ? { onSaveJournalEntry: saveJournal } : {})}
               {...(onWebCitationClick ? { onWebCitationClick } : {})}
               {...(noteSourceIds ? { noteSourceIds } : {})}
             />
@@ -2524,7 +2283,7 @@ function ChatPanel({
               <span
                 className={cn(
                   "inline-flex items-center gap-1 font-mono text-[10.5px]",
-                  contextFill.pct >= 80 ? "text-amber-600" : "text-ink-4",
+                  contextFill.pct >= 80 ? "text-warn" : "text-ink-4",
                 )}
                 title={pick(
                   `Bağlam ${contextFill.prompt.toLocaleString()} / ${contextFill.size.toLocaleString()} token · ${contextFill.model}`,
@@ -2594,111 +2353,6 @@ function TypingDots({
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-4 [animation-delay:240ms]" />
       </div>
       <span>{pick("Hazırlanıyor…", "Preparing…")}</span>
-    </div>
-  );
-}
-
-// Renders nothing until selection state changes. Lives in its own subscriber
-// so the reader page does NOT re-render on selection — only this Host (and
-// the Popover beneath it) re-renders, leaving ReaderPanel / MarkdownPreview
-// untouched. That makes the popover appear instantly even on long sources.
-function SelectionPopoverHost({ onAsk }: { onAsk: (text: string) => void }) {
-  const selection = useSelection((s) => s.selection);
-  const setSelection = useSelection((s) => s.setSelection);
-  if (!selection) return null;
-  return (
-    <SelectionPopover
-      selection={selection}
-      onAsk={() => {
-        const text = selection.text;
-        setSelection(null);
-        onAsk(text);
-      }}
-      onClose={() => setSelection(null)}
-    />
-  );
-}
-
-function SelectionPopover({
-  selection,
-  onAsk,
-  onClose,
-}: {
-  selection: NonNullable<SelectionData>;
-  onAsk: () => void;
-  onClose: () => void;
-}) {
-  const t = useTranslations("reader");
-  const toolbarRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const toolbar = toolbarRef.current;
-    if (!toolbar) return;
-    const { offsetWidth: width, offsetHeight: height } = toolbar;
-    const left = Math.max(8, Math.min(selection.x - width / 2, window.innerWidth - width - 8));
-    const preferredTop = selection.y - height >= 8 ? selection.y - height : selection.y + 16;
-    const top = Math.max(8, Math.min(preferredTop, window.innerHeight - height - 8));
-    toolbar.style.left = `${left}px`;
-    toolbar.style.top = `${top}px`;
-  }, [selection]);
-
-  useEffect(() => {
-    window.addEventListener("scroll", onClose, true);
-    window.addEventListener("resize", onClose);
-    return () => {
-      window.removeEventListener("scroll", onClose, true);
-      window.removeEventListener("resize", onClose);
-    };
-  }, [onClose]);
-
-  return (
-    <div
-      ref={toolbarRef}
-      className="fixed z-30 max-w-[calc(100vw-16px)] rounded-lg border border-rule bg-paper p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.35)]"
-      onMouseDown={(event) => event.preventDefault()}
-      role="toolbar"
-      aria-label={t("secim_aksiyonlari")}
-    >
-      <div className="flex flex-wrap items-center gap-0.5">
-        <button
-          type="button"
-          onClick={onAsk}
-          className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[12.5px] text-ink hover:bg-paper-2"
-        >
-          <Sparkles className="h-3.5 w-3.5" aria-hidden />
-          {t("bunu_sor")}
-          {selection.surface === "reading" && <Kbd className="ml-1">⌘⇧A</Kbd>}
-        </button>
-        {selection.surface === "reading" && (
-          <>
-            <span className="h-4 w-px bg-rule" />
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[12.5px] text-ink hover:bg-paper-2"
-            >
-              <Highlighter className="h-3.5 w-3.5" aria-hidden />
-              {t("highlight")}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[12.5px] text-ink hover:bg-paper-2"
-            >
-              <NotebookPen className="h-3.5 w-3.5" aria-hidden />
-              {t("not")}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[12.5px] text-ink hover:bg-paper-2"
-            >
-              <SquareStack className="h-3.5 w-3.5" aria-hidden />
-              {t("karta_ekle")}
-            </button>
-          </>
-        )}
-      </div>
     </div>
   );
 }

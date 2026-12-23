@@ -71,6 +71,7 @@ import { compareManualOrder, deleteSource, reorderSources } from "@/lib/db/sourc
 import { runReembed, presetToProviderId } from "@/lib/ingest/reembed";
 import { EMBED_PRESETS, type EmbedPresetId } from "@/lib/ai/providers/embed-presets";
 import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
+import { normalizeSearch } from "@/lib/utils/normalize-search";
 import { buildSourceClickHref } from "@/lib/notes/source-routing";
 import type { Provider } from "@/lib/db/schema";
 
@@ -342,12 +343,13 @@ function WorkspaceView({ id }: { id: string }) {
   }, [sources]);
 
   const filteredSources = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearch(query);
     const subset = sources.filter((s) => {
       if (typeFilter !== "all" && s.type !== typeFilter) return false;
       if (q) {
-        const hay =
-          `${s.title} ${s.titleEn ?? ""} ${s.author ?? ""}`.toLowerCase();
+        const hay = normalizeSearch(
+          `${s.title} ${s.titleEn ?? ""} ${s.author ?? ""}`,
+        );
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1170,7 +1172,7 @@ function FilterChip({
       className={cn(
         "inline-flex h-7 items-center rounded-full border px-3 text-[12px] font-medium transition-colors",
         active
-          ? "border-accent bg-accent text-accent-fg"
+          ? "border-accent bg-accent text-paper"
           : "border-rule bg-paper text-ink-2 hover:border-rule-strong hover:bg-paper-2",
       )}
     >

@@ -4,6 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { WebCitationPeekModal } from "./WebCitationPeekModal";
 import type { WebCitation } from "@/lib/ai/web-search/types";
 
+let desktop = false;
+const openUrl = vi.fn<(url: string) => Promise<void>>(async () => {});
+vi.mock("@/lib/tauri/env", () => ({ isTauriEnvWithOverride: () => desktop, isTauriEnv: () => desktop }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
+
 const citation: WebCitation = {
   result: {
     url: "https://arxiv.org/abs/2401.12345",
@@ -24,6 +29,22 @@ afterEach(() => {
 });
 
 describe("WebCitationPeekModal", () => {
+  it("never requests a favicon from a third party", () => {
+    render(
+      <WebCitationPeekModal
+        open
+        citation={{
+          ...citation,
+          result: { ...citation.result, faviconUrl: "https://arxiv.org/favicon.ico" },
+        }}
+        onClose={() => {}}
+        onMakeSource={() => Promise.resolve("src_1")}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
   it("renders title + snippet when open", () => {
     render(
       <WebCitationPeekModal
@@ -134,5 +155,21 @@ describe("WebCitationPeekModal", () => {
       "noopener,noreferrer",
     );
     openSpy.mockRestore();
+  });
+
+  it("uses the system browser in the desktop app", async () => {
+    desktop = true;
+    const user = userEvent.setup();
+    render(
+      <WebCitationPeekModal
+        open
+        citation={citation}
+        onClose={() => {}}
+        onMakeSource={() => Promise.resolve("src_1")}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /tarayıcıda aç|open in browser/i }));
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://arxiv.org/abs/2401.12345"));
+    desktop = false;
   });
 });
