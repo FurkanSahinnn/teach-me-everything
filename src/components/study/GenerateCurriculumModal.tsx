@@ -18,6 +18,7 @@ import {
   estimateCurriculumCost,
   generateCurriculum,
 } from "@/lib/ai/curriculum-generation";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { findChatOption } from "@/lib/ai/model-options";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
@@ -30,6 +31,8 @@ type Props = {
   onClose: () => void;
   workspaceId: string;
   workspace: { name: string; goal?: string | undefined };
+  /** Called with the new plan's id, before the dialog closes. */
+  onCreated?: (curriculumId: string) => void;
 };
 
 // Output token cap matches the runner's maxTokens floor; lets the cost
@@ -41,6 +44,7 @@ export function GenerateCurriculumModal({
   onClose,
   workspaceId,
   workspace,
+  onCreated,
 }: Props) {
   const pick = useLocalePick();
   const { toast } = useToast();
@@ -57,9 +61,8 @@ export function GenerateCurriculumModal({
   const [chunkRowsBySource, setChunkRowsBySource] = useState<
     Map<string, Awaited<ReturnType<typeof listChunksBySource>>>
   >(new Map());
-  const [selectedSourceIds, setSelectedSourceIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  // What the user unticked, so a source list refresh cannot tick it again.
+  const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
   const [, setUnlockOpen] = useState(false);
   const cancelRef = useRef<AbortController | null>(null);
 
@@ -68,22 +71,9 @@ export function GenerateCurriculumModal({
     [sources],
   );
   const selectedReadySources = useMemo(
-    () => readySources.filter((s) => selectedSourceIds.has(s.id)),
-    [readySources, selectedSourceIds],
+    () => readySources.filter((s) => !excludedIds.has(s.id)),
+    [readySources, excludedIds],
   );
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setSelectedSourceIds(new Set(readySources.map((source) => source.id)));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, readySources]);
 
   // Pre-flight chunk + token totals for cost preview. Re-runs on open
   // because chunks may have been added between modal opens.
@@ -133,12 +123,13 @@ export function GenerateCurriculumModal({
     });
   }, [chatOption?.modelId, estimatedInputTokens, modelId]);
 
-  const canRunAi =
-    !running &&
-    Boolean(chatOption) &&
+  // Starting before the source text is read would send empty sources.
+  const hasSelection =
     selectedReadySources.length > 0 &&
-    (isLocal || !isVaultLocked);
-  const canRunHeuristic = !running && selectedReadySources.length > 0;
+    selectedReadySources.every((s) => chunkRowsBySource.has(s.id));
+  const canRunAi =
+    !running && Boolean(chatOption) && hasSelection && (isLocal || !isVaultLocked);
+  const canRunHeuristic = !running && hasSelection;
 
   function handleClose(): void {
     if (running) return;
@@ -198,39 +189,72 @@ export function GenerateCurriculumModal({
         maxChunkTextChars: promptBudget.maxChunkTextChars,
         signal: ctl.signal,
       });
+      onCreated?.(result.curriculum.id);
+      const refined = result.refineStatus === "refined";
+      const cutOff = result.fallbackReason === "truncated";
+      const details = [`${result.items.length} ${pick("ders", "lessons")}`];
+      if (refined) details.push(`~$${result.estimatedCostUsd.toFixed(4)}`);
+      if (refined && cutOff) {
+        details.push(
+          pick(
+            "AI yanıtı yarıda kesildi, kalan dersler kaynak başlıklarından eklendi",
+            "The AI answer was cut off, so the remaining lessons come from the source headings",
+          ),
+        );
+      } else if (!refined) {
+        details.push(
+          cutOff
+            ? pick(
+                "AI yanıtı yarıda kesildi, plan kaynak başlıklarından çıkarıldı",
+                "The AI answer was cut off, so the plan was built from the source headings",
+              )
+            : pick(
+                "AI yanıtı kullanılamadı, plan kaynak başlıklarından çıkarıldı",
+                "The AI answer could not be used, so the plan was built from the source headings",
+              ),
+        );
+      }
       toast({
         variant: result.fallbackReason ? "warn" : "success",
-        title:
-          result.refineStatus === "refined"
-            ? pick("AI ile iyileştirildi", "Refined with AI")
-            : pick(
-                "Kaynak temelli roadmap oluşturuldu",
-                "Source-based roadmap created",
-              ),
-        description:
-          result.refineStatus === "refined"
-            ? `${result.items.length} ${pick("adım", "steps")} · AI refine ~$${result.estimatedCostUsd.toFixed(4)}`
-            : `${result.items.length} ${pick("adım", "steps")} · ${result.fallbackReason === "truncated"
-                ? pick("AI yanıtı yarıda kesildi; hızlı roadmap kaydedildi", "The AI answer was cut off; quick roadmap was saved")
-                : pick("AI yanıtı geçersizdi; hızlı roadmap kaydedildi", "AI response was invalid; quick roadmap was saved")}`,
+        title: refined
+          ? pick("Ders planı hazır", "Study plan ready")
+          : pick("Hızlı ders planı kaydedildi", "Quick study plan saved"),
+        description: details.join(" · "),
       });
       onClose();
     } catch (err) {
-      const message =
-        err instanceof CurriculumGenError
-          ? `${err.code}: ${err.message}`
-          : err instanceof Error
-            ? err.message
-            : String(err);
-      toast({
-        variant: "error",
-        title: pick("AI roadmap başarısız", "AI roadmap failed"),
-        description: message,
-      });
+      if (ctl.signal.aborted) {
+        toast({
+          variant: "info",
+          title: pick("İptal edildi", "Cancelled"),
+          description: pick("Hiçbir şey kaydedilmedi.", "Nothing was saved."),
+        });
+      } else {
+        toast({
+          variant: "error",
+          title: pick("Ders planı oluşturulamadı", "Could not create the study plan"),
+          description: failureText(err),
+        });
+      }
     } finally {
       setRunning(false);
       cancelRef.current = null;
     }
+  }
+
+  function failureText(err: unknown): string {
+    const detail = err instanceof Error ? err.message : String(err);
+    const code = err instanceof CurriculumGenError ? err.code : undefined;
+    if (code === "no_chunks" || code === "no_items" || detail.startsWith("draft-curriculum")) {
+      return pick(
+        "Seçilen kaynaklarda okunabilir metin yok. Başka bir kaynak seç.",
+        "The chosen sources have no readable text. Pick another source.",
+      );
+    }
+    if (code === "stream_error") {
+      return `${pick("AI servisi yanıt vermedi", "The AI service did not answer")}: ${detail}`;
+    }
+    return detail;
   }
 
   async function handleRunHeuristic(): Promise<void> {
@@ -239,18 +263,20 @@ export function GenerateCurriculumModal({
     try {
       const result = await createDraftCurriculumForWorkspace(workspaceId, {
         sourceIds: selectedReadySources.map((source) => source.id),
+        locale,
       });
+      onCreated?.(result.curriculum.id);
       toast({
         variant: "info",
-        title: pick("Roadmap oluşturuldu", "Roadmap created"),
-        description: `${result.items.length} ${pick("adım (AI'sız)", "steps (no AI)")}`,
+        title: pick("Ders planı hazır", "Study plan ready"),
+        description: `${result.items.length} ${pick("ders (AI kullanılmadı)", "lessons (no AI used)")}`,
       });
       onClose();
     } catch (err) {
       toast({
         variant: "error",
-        title: pick("Roadmap başarısız", "Roadmap failed"),
-        description: err instanceof Error ? err.message : String(err),
+        title: pick("Ders planı oluşturulamadı", "Could not create the study plan"),
+        description: failureText(err),
       });
     } finally {
       setRunning(false);
@@ -262,20 +288,20 @@ export function GenerateCurriculumModal({
   }
 
   function setSourceSelected(sourceId: string, selected: boolean): void {
-    setSelectedSourceIds((current) => {
+    setExcludedIds((current) => {
       const next = new Set(current);
-      if (selected) next.add(sourceId);
-      else next.delete(sourceId);
+      if (selected) next.delete(sourceId);
+      else next.add(sourceId);
       return next;
     });
   }
 
   function selectAllSources(): void {
-    setSelectedSourceIds(new Set(readySources.map((source) => source.id)));
+    setExcludedIds(new Set());
   }
 
   function clearSourceSelection(): void {
-    setSelectedSourceIds(new Set());
+    setExcludedIds(new Set(readySources.map((source) => source.id)));
   }
 
   return (
@@ -287,22 +313,17 @@ export function GenerateCurriculumModal({
         title={
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-accent" aria-hidden />
-            {pick("Roadmap oluştur", "Generate roadmap")}
+            {pick("Ders planı oluştur", "Create a study plan")}
           </div>
         }
         description={pick(
-          "Hazır kaynaklardan adım adım çalışılacak bir roadmap çıkar. AI yolu konuları sıralar, hedefleri yazar ve kaynaklara dayandırır; hızlı yol kaynak başlıklarından anında bir roadmap çıkarır.",
-          "Build a step-by-step learning roadmap from ready sources. AI orders the topics, writes goals, and grounds them in sources; the quick path creates an instant roadmap from source headings.",
+          "Hazır kaynaklarını sırayla çalışılacak derslere böler. AI ile oluşturursan konular sıralanır ve hedefleri yazılır; hızlı plan ücretsizdir ve kaynak başlıklarını kullanır.",
+          "Splits your ready sources into lessons to work through in order. With AI the topics are ordered and given goals; the quick plan is free and uses the source headings.",
         )}
         footer={
           <div className="flex items-center justify-between gap-3">
             <span className="font-mono text-[11px] text-ink-3">
-              {estimatedCost <= 0
-                ? pick(
-                    "Hızlı roadmap: ücretsiz · AI refine: ücretsiz",
-                    "Quick roadmap: free · AI refine: free",
-                  )
-                : `${pick("Hızlı roadmap", "Quick roadmap")}: ${pick("ücretsiz", "free")} · AI refine: ~$${estimatedCost.toFixed(3)}`}
+              {`${pick("Hızlı plan: ücretsiz · AI ile", "Quick plan: free · With AI")}: ${estimatedCostText(estimatedCost, chatOption?.presetId, pick)}`}
             </span>
             <div className="flex items-center gap-2">
               {running ? (
@@ -320,7 +341,7 @@ export function GenerateCurriculumModal({
                 disabled={!canRunHeuristic}
               >
                 <WandSparkles className="h-3.5 w-3.5" aria-hidden />
-                {pick("Hızlı roadmap", "Quick roadmap")}
+                {pick("Hızlı plan", "Quick plan")}
               </Button>
               <Button
                 size="sm"
@@ -345,8 +366,8 @@ export function GenerateCurriculumModal({
           {readySources.length === 0 ? (
             <div className="rounded border border-dashed border-rule bg-paper-2 p-4 text-center text-[13px] text-ink-3">
               {pick(
-                "Bu workspace'de hazır kaynak yok. Önce bir PDF/DOCX yükle.",
-                "No ready sources in this workspace. Upload a PDF/DOCX first.",
+                "Bu çalışma alanında hazır kaynak yok. Önce bir kaynak ekle.",
+                "No ready sources in this workspace. Add a source first.",
               )}
             </div>
           ) : (
@@ -377,7 +398,7 @@ export function GenerateCurriculumModal({
               </div>
               <ul className="max-h-44 space-y-1 overflow-auto pr-1 text-ink-2">
                 {readySources.map((s) => {
-                  const checked = selectedSourceIds.has(s.id);
+                  const checked = !excludedIds.has(s.id);
                   const label = pick(s.title, s.titleEn ?? s.title);
                   return (
                     <li key={s.id}>
@@ -402,8 +423,8 @@ export function GenerateCurriculumModal({
               {selectedReadySources.length === 0 ? (
                 <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] leading-5 text-warn">
                   {pick(
-                    "Roadmap oluşturmak için en az bir kaynak seç.",
-                    "Select at least one source to generate a roadmap.",
+                    "Ders planı için en az bir kaynak seç.",
+                    "Select at least one source for a study plan.",
                   )}
                 </div>
               ) : null}
@@ -414,12 +435,12 @@ export function GenerateCurriculumModal({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="font-mono text-[11px] uppercase tracking-[0.08em] text-ink-3">
-                  {pick("Chunk detayı", "Chunk detail")}
+                  {pick("Bölüm ayrıntısı", "Section detail")}
                 </div>
                 <p className="mt-1 text-[12.5px] leading-5 text-ink-3">
                   {pick(
-                    "AI roadmap için kaynaklardan ne kadar metin gönderileceğini ayarlar.",
-                    "Controls how much source text is sent for AI roadmap generation.",
+                    "AI ile oluştururken kaynaklardan ne kadar metin gönderileceğini ayarlar.",
+                    "Controls how much source text is sent when creating with AI.",
                   )}
                 </p>
               </div>
@@ -436,7 +457,7 @@ export function GenerateCurriculumModal({
               onChange={(event) =>
                 setCurriculumChunkDetail(Number(event.currentTarget.value))
               }
-              aria-label={pick("Chunk detayı", "Chunk detail")}
+              aria-label={pick("Bölüm ayrıntısı", "Section detail")}
               className="w-full accent-accent"
             />
             <div className="flex justify-between font-mono text-[10.5px] uppercase tracking-[0.06em] text-ink-4">
@@ -447,7 +468,7 @@ export function GenerateCurriculumModal({
             {chunkDetailLevel > DEFAULT_CURRICULUM_CHUNK_DETAIL ? (
               <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] leading-5 text-warn">
                 {pick(
-                  "Dengeli seviyenin üstü daha fazla bağlam ve maliyet kullanır; çok büyük workspace'lerde model limitine yaklaşabilir.",
+                  "Dengeli seviyenin üstü daha fazla bağlam ve maliyet kullanır; çok büyük çalışma alanlarında model limitine yaklaşabilir.",
                   "Above balanced uses more context and cost; very large workspaces may get close to the model limit.",
                 )}
               </div>

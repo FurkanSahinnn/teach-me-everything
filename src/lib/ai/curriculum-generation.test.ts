@@ -539,3 +539,71 @@ describe("generateCurriculum", () => {
     ).rejects.toMatchObject({ code: "unknown_model" });
   });
 });
+
+describe("generateCurriculum, what ends up saved", () => {
+  const source = (id: string, sections: number): CurriculumGenSource => ({
+    id,
+    title: id,
+    titleEn: undefined,
+    type: "pdf",
+    author: undefined,
+    chunks: Array.from({ length: sections }, (_, index) => ({
+      id: `${id}_ck${index}`,
+      index,
+      section: `${id} part ${index}`,
+      headings: undefined,
+      text: "text",
+      page: undefined,
+    })),
+  });
+
+  const run = async (
+    chatProvider: ChatProvider,
+    extra: { sources?: CurriculumGenSource[]; signal?: AbortSignal; locale?: "tr" | "en" } = {},
+  ) => {
+    const ws = await createWorkspace({ name: "Ders", color: "#000", initials: "D" });
+    return generateCurriculum({
+      workspaceId: ws.id,
+      workspace: { name: "Ders" },
+      sources: [source("src_a", 2)],
+      modelId: SONNET,
+      apiKey: "sk-test",
+      locale: "en",
+      chatProvider,
+      ...extra,
+    });
+  };
+
+  it("saves nothing when cancelled, even if the stream just ends with usable text", async () => {
+    const controller = new AbortController();
+    const provider = fakeProvider([]);
+    provider.streamChat = () => ({
+      events: (async function* () {
+        yield { kind: "text", delta: '{"items":[' } as StreamEvent;
+        yield {
+          kind: "text",
+          delta: '{"draftId":"d1","title":"A","objective":"o","sourceRefs":[{"sourceId":"src_a"}]}',
+        } as StreamEvent;
+        controller.abort();
+      })(),
+      abort: () => {},
+    });
+
+    await expect(run(provider, { signal: controller.signal })).rejects.toMatchObject({
+      code: "aborted",
+    });
+    expect(await db.curricula.count()).toBe(0);
+    expect(await db.curriculumItems.count()).toBe(0);
+  });
+
+  it("gives every source lessons when the first one is long, and names a Turkish plan in Turkish", async () => {
+    const result = await run(fakeProvider([{ kind: "text", delta: "not json" }]), {
+      sources: [source("src_a", 20), source("src_b", 3)],
+      locale: "tr",
+    });
+
+    expect(result.items).toHaveLength(10);
+    expect(result.items.filter((item) => item.sourceRefs[0]?.sourceId === "src_b")).toHaveLength(3);
+    expect(result.curriculum.title).toBe("Ders ders planı");
+  });
+});

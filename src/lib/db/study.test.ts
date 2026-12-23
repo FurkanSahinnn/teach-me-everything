@@ -15,6 +15,14 @@ import {
   createDraftCurriculumForWorkspace,
   createDraftLessonNoteForItem,
   updateLessonNote,
+  activateCurriculum,
+  deleteCurriculum,
+  deleteLessonNote,
+  describeCurriculumDeletion,
+  moveCurriculumItem,
+  openLessonNote,
+  removeCurriculumItem,
+  renameCurriculumItem,
 } from "./study";
 import { createWorkspace, deleteWorkspace } from "./workspaces";
 import { db } from "./schema";
@@ -392,5 +400,171 @@ describe("study repos", () => {
     expect(after?.modelId).toBe("claude-sonnet-4-6");
     expect(after?.status).toBe("ready");
     expect(after?.usage?.inputTokens).toBe(10);
+  });
+});
+
+async function seedPlan(titles = ["One", "Two", "Three"]) {
+  const ws = await createWorkspace({ name: "Physics", color: "#000", initials: "PH" });
+  const src = await createSource({ workspaceId: ws.id, type: "pdf", title: "waves.pdf" });
+  const [chunk] = await bulkAddChunks([
+    { workspaceId: ws.id, sourceId: src.id, index: 0, text: "Waves carry energy.", tokenCount: 4 },
+  ]);
+  const created = await createCurriculum({
+    workspaceId: ws.id,
+    title: "Waves plan",
+    sourceIds: [src.id],
+    items: titles.map((title, index) => ({
+      title,
+      objective: `Learn ${title}.`,
+      sourceRefs: [{ sourceId: src.id, chunkIds: [chunk!.id] }],
+      prerequisites: index > 0 ? [titles[index - 1]!] : [],
+      estimatedMinutes: 20,
+    })),
+  });
+  return { ws, src, ...created };
+}
+
+const titlesOf = async (curriculumId: string) =>
+  (await listCurriculumItems(curriculumId)).map((item) => item.title);
+
+describe("reviewing a study plan", () => {
+  it("accepts a draft plan", async () => {
+    const { curriculum } = await seedPlan();
+    await activateCurriculum(curriculum.id);
+    expect((await getCurriculum(curriculum.id))?.status).toBe("active");
+  });
+
+  it("moves a lesson up and down and ignores moves past either end", async () => {
+    const { curriculum, items } = await seedPlan();
+    await moveCurriculumItem(items[2]!.id, "up");
+    expect(await titlesOf(curriculum.id)).toEqual(["One", "Three", "Two"]);
+    await moveCurriculumItem(items[0]!.id, "up");
+    await moveCurriculumItem(items[1]!.id, "down");
+    expect(await titlesOf(curriculum.id)).toEqual(["One", "Three", "Two"]);
+  });
+
+  it("renames a lesson together with its note and the prerequisites naming it", async () => {
+    const { curriculum, items } = await seedPlan();
+    const note = await createDraftLessonNoteForItem(items[0]!.id);
+    await renameCurriculumItem(items[0]!.id, "  First  ");
+    const after = await listCurriculumItems(curriculum.id);
+    expect(after[0]?.title).toBe("First");
+    expect(after[1]?.prerequisites).toEqual(["First"]);
+    const renamed = await getLessonNote(note.id);
+    expect(renamed?.title).toBe("First");
+    // Renaming is not writing: the outline stays disposable.
+    expect(renamed?.updatedAt).toBe(renamed?.createdAt);
+  });
+
+  it("rejects an empty lesson name", async () => {
+    const { curriculum, items } = await seedPlan();
+    await expect(renameCurriculumItem(items[0]!.id, "   ")).rejects.toThrow();
+    expect(await titlesOf(curriculum.id)).toEqual(["One", "Two", "Three"]);
+  });
+
+  it("removes a lesson, renumbers the rest and keeps a note the user edited", async () => {
+    const { ws, curriculum, items } = await seedPlan();
+    const written = await createDraftLessonNoteForItem(items[1]!.id);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await updateLessonNote(written.id, { contentMarkdown: "My own words" });
+    await removeCurriculumItem(items[1]!.id);
+    const after = await listCurriculumItems(curriculum.id);
+    expect(after.map((i) => [i.title, i.order])).toEqual([["One", 0], ["Three", 1]]);
+    expect(after[1]?.prerequisites).toEqual([]);
+    expect((await listLessonNotesByWorkspace(ws.id)).map((n) => n.id)).toEqual([written.id]);
+  });
+});
+
+describe("deleting a study plan", () => {
+  it("says what goes, then deletes the plan and untouched outlines but keeps written notes", async () => {
+    const { ws, curriculum, items } = await seedPlan();
+    await createDraftLessonNoteForItem(items[0]!.id);
+    const asked = await createDraftLessonNoteForItem(items[1]!.id);
+    await createStudyJournalEntry({
+      workspaceId: ws.id,
+      lessonNoteId: asked.id,
+      question: "Why?",
+      answerMarkdown: "Because.",
+      sourceRefs: [],
+      tags: [],
+    });
+
+    expect(await describeCurriculumDeletion(curriculum.id)).toEqual({
+      lessons: 3,
+      droppedOutlines: 1,
+      keptNotes: 1,
+    });
+    await deleteCurriculum(curriculum.id);
+
+    expect(await getCurriculum(curriculum.id)).toBeUndefined();
+    expect(await listCurriculumItems(curriculum.id)).toEqual([]);
+    expect((await listLessonNotesByWorkspace(ws.id)).map((n) => n.id)).toEqual([asked.id]);
+    expect(await listStudyJournalEntries(ws.id)).toHaveLength(1);
+  });
+
+  it("deletes a single saved note", async () => {
+    const { ws, items } = await seedPlan();
+    const note = await createDraftLessonNoteForItem(items[0]!.id);
+    await deleteLessonNote(note.id);
+    expect(await listLessonNotesByWorkspace(ws.id)).toEqual([]);
+  });
+});
+
+describe("opening a lesson", () => {
+  it("marks the lesson as started and reuses one note even when clicked twice", async () => {
+    const { ws, curriculum, items } = await seedPlan();
+    const [first, second] = await Promise.all([
+      openLessonNote(items[0]!.id),
+      openLessonNote(items[0]!.id),
+    ]);
+    expect(second.id).toBe(first.id);
+    expect(await listLessonNotesByWorkspace(ws.id)).toHaveLength(1);
+    expect((await listCurriculumItems(curriculum.id))[0]?.status).toBe("active");
+  });
+
+  it("does not reopen a finished lesson", async () => {
+    const { curriculum, items } = await seedPlan();
+    await setCurriculumItemStatus(items[0]!.id, "done");
+    await openLessonNote(items[0]!.id);
+    expect((await listCurriculumItems(curriculum.id))[0]?.status).toBe("done");
+  });
+
+  it("writes the outline in Turkish for a Turkish user", async () => {
+    const { items } = await seedPlan();
+    const note = await openLessonNote(items[0]!.id, "tr");
+    expect(note.contentMarkdown).toContain("## Amaç");
+    expect(note.contentMarkdown).toContain("## Önemli bölümler");
+    expect(note.contentMarkdown).not.toContain("## Goal");
+  });
+});
+
+describe("quick study plan", () => {
+  it("gives every chosen source lessons, even when the first has many sections", async () => {
+    const ws = await createWorkspace({ name: "Ders", color: "#000", initials: "DE" });
+    const big = await createSource({ workspaceId: ws.id, type: "pdf", title: "big.pdf" });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const small = await createSource({ workspaceId: ws.id, type: "pdf", title: "small.pdf" });
+    for (const source of [big, small]) {
+      await db.sources.update(source.id, { ingestStatus: "ready" });
+    }
+    await bulkAddChunks([
+      ...Array.from({ length: 12 }, (_, index) => ({
+        workspaceId: ws.id,
+        sourceId: big.id,
+        index,
+        section: `Big ${index}`,
+        text: "text",
+        tokenCount: 100,
+      })),
+      { workspaceId: ws.id, sourceId: small.id, index: 0, section: "Small 0", text: "text", tokenCount: 100 },
+    ]);
+
+    const { curriculum, items } = await createDraftCurriculumForWorkspace(ws.id, { locale: "tr" });
+
+    expect(items).toHaveLength(8);
+    expect(items.at(-1)?.title).toBe("Small 0");
+    expect(items[0]?.title).toBe("Big 0");
+    expect(curriculum.title).toBe("Ders ders planı");
+    expect(items[0]?.objective).toBe("big.pdf kaynağından Big 0 konusunu çalış.");
   });
 });

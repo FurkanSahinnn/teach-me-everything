@@ -91,4 +91,14 @@ describe("recoverStaleWork", () => {
       status: "draft", fallbackReason: "interrupted",
     });
   });
+
+  it("keeps the saved part of an interrupted comparison readable", async () => {
+    await seedInProgress();
+    const cross = (await db.crossAnalyses.toArray())[0]!;
+    await db.crossAnalyses.update(cross.id, { payload: { missing: ["synthesis"] } as never });
+    await recoverStaleWork("interrupted", Date.now() + 1000);
+    expect(await db.crossAnalyses.get(cross.id)).toMatchObject({
+      status: "draft", fallbackReason: "interrupted",
+    });
+  });
 });

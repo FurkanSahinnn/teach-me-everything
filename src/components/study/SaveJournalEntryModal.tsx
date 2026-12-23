@@ -9,6 +9,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { resolveChatCredentialForPreset, resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
+import { estimatedCostText } from "@/lib/ai/cost-text";
 import { findChatOption } from "@/lib/ai/model-options";
 import {
   estimateStudyJournalCost,
@@ -289,9 +290,7 @@ export function SaveJournalEntryModal({ open, onClose, draft }: Props) {
           <div className="flex items-center justify-between gap-3">
             <span className="font-mono text-[11px] text-ink-3">
               {chatOption
-                ? estimatedCost <= 0
-                  ? pick("AI önerisi: ücretsiz", "AI suggestion: free")
-                  : `${pick("AI önerisi", "AI suggestion")}: ~$${estimatedCost.toFixed(4)}`
+                ? `${pick("AI önerisi", "AI suggestion")}: ${estimatedCostText(estimatedCost, chatOption.presetId, pick)}`
                 : pick(
                     "AI modeli seçili değil",
                     "No AI model selected",

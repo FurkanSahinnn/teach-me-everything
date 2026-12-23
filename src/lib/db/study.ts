@@ -1,3 +1,4 @@
+import { isUntouchedOutline, LOCAL_DRAFT_MODEL_ID } from "@/lib/study/plan";
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
 import type { SourceRecord } from "./types";
@@ -249,9 +250,33 @@ export async function deleteStudyJournalEntry(id: string): Promise<void> {
   await db.studyJournalEntries.delete(id);
 }
 
+export type StudyLocale = "tr" | "en";
+
+const DRAFT_PLAN_LESSONS = 8;
+
+/**
+ * Take `limit` entries, shared as evenly as possible between the groups, so one
+ * long source cannot crowd every other source out of a plan. Groups stay in
+ * order and are never mixed.
+ */
+export function shareBetweenSources<T>(groups: readonly T[][], limit: number): T[] {
+  const taken = groups.map(() => 0);
+  let total = 0;
+  for (let grew = true; grew && total < limit; ) {
+    grew = false;
+    for (let i = 0; i < groups.length && total < limit; i += 1) {
+      if (taken[i]! >= groups[i]!.length) continue;
+      taken[i]! += 1;
+      total += 1;
+      grew = true;
+    }
+  }
+  return groups.flatMap((group, i) => group.slice(0, taken[i]));
+}
+
 export async function createDraftCurriculumForWorkspace(
   workspaceId: string,
-  opts: { sourceIds?: string[] | undefined } = {},
+  opts: { sourceIds?: string[] | undefined; locale?: StudyLocale | undefined } = {},
 ): Promise<{ curriculum: CurriculumRecord; items: CurriculumItemRecord[] }> {
   const workspace = await db.workspaces.get(workspaceId);
   if (!workspace) {
@@ -287,30 +312,34 @@ export async function createDraftCurriculumForWorkspace(
     chunksBySource.set(chunk.sourceId, bucket);
   }
 
-  const items: CreateCurriculumItemInput[] = [];
+  const tr = opts.locale === "tr";
   const seenTitles = new Set<string>();
-  for (const source of readySources) {
-    const sourceChunks = chunksBySource.get(source.id) ?? [];
-    for (const chunk of sourceChunks) {
-      if (items.length >= 8) break;
+  const candidates = readySources.map((source) =>
+    (chunksBySource.get(source.id) ?? []).flatMap((chunk) => {
       const title = titleForChunk(source, chunk.section ?? chunk.headings?.[0]);
       const titleKey = title.toLowerCase();
-      if (seenTitles.has(titleKey)) continue;
+      if (seenTitles.has(titleKey)) return [];
       seenTitles.add(titleKey);
-      items.push({
-        title,
-        objective: `Study ${title} from ${source.title}.`,
-        sourceRefs: [
-          {
-            sourceId: source.id,
-            chunkIds: [chunk.id],
-            ...(chunk.section ? { section: chunk.section } : {}),
-          },
-        ],
-        prerequisites: items.length > 0 ? [items[items.length - 1]!.title] : [],
-        estimatedMinutes: estimateMinutes(chunk.tokenCount),
-      });
-    }
+      return [{ source, chunk, title }];
+    }),
+  );
+  const items: CreateCurriculumItemInput[] = [];
+  for (const { source, chunk, title } of shareBetweenSources(candidates, DRAFT_PLAN_LESSONS)) {
+    items.push({
+      title,
+      objective: tr
+        ? `${source.title} kaynağından ${title} konusunu çalış.`
+        : `Study ${title} from ${source.title}.`,
+      sourceRefs: [
+        {
+          sourceId: source.id,
+          chunkIds: [chunk.id],
+          ...(chunk.section ? { section: chunk.section } : {}),
+        },
+      ],
+      prerequisites: items.length > 0 ? [items[items.length - 1]!.title] : [],
+      estimatedMinutes: estimateMinutes(chunk.tokenCount),
+    });
   }
   if (items.length === 0) {
     throw new Error("draft-curriculum: no chunks in ready sources");
@@ -318,7 +347,7 @@ export async function createDraftCurriculumForWorkspace(
 
   return createCurriculum({
     workspaceId,
-    title: `${workspace.name} curriculum`,
+    title: tr ? `${workspace.name} ders planı` : `${workspace.name} curriculum`,
     goal: workspace.goal,
     sourceIds,
     status: "draft",
@@ -339,11 +368,21 @@ function estimateMinutes(tokenCount: number): number {
 
 export async function createDraftLessonNoteForItem(
   curriculumItemId: string,
+  locale: StudyLocale = "en",
 ): Promise<LessonNoteRecord> {
-  const existing = await db.lessonNotes
-    .where("curriculumItemId")
-    .equals(curriculumItemId)
-    .first();
+  // One transaction, so a double click cannot write two outlines for a lesson.
+  return db.transaction(
+    "rw",
+    [db.lessonNotes, db.curriculumItems, db.chunks, db.sources],
+    () => findOrWriteOutline(curriculumItemId, locale),
+  );
+}
+
+async function findOrWriteOutline(
+  curriculumItemId: string,
+  locale: StudyLocale,
+): Promise<LessonNoteRecord> {
+  const [existing] = await listLessonNotesByItem(curriculumItemId);
   if (existing) return existing;
 
   const item = await db.curriculumItems.get(curriculumItemId);
@@ -374,44 +413,40 @@ export async function createDraftLessonNoteForItem(
     );
 
   const primaryFocus = sections[0] ?? sourceTitles[0] ?? item.title;
+  const text = outlineText(locale, item, primaryFocus);
   const body: string[] = [
     `# ${item.title}`,
     "",
-    "## Goal",
+    `## ${text.goal}`,
     "",
     item.objective,
     "",
-    "## What to learn",
+    `## ${text.learn}`,
     "",
-    `- Define what **${item.title}** means in this source.`,
-    `- Explain the main problem or tradeoff behind **${primaryFocus}**.`,
-    "- Connect the source passage to the topic in your own words.",
-    "- Create at least one recall question after reading.",
+    ...text.learnSteps.map((step) => `- ${step}`),
   ];
-  body.push("", "## Key passages", "");
+  body.push("", `## ${text.passages}`, "");
   for (const ref of refs) {
     const ids = ref.chunkIds ?? [];
     if (ids.length === 0) {
-      body.push(`- Source ${ref.sourceId}`);
+      body.push(`- ${text.source} ${ref.sourceId}`);
       continue;
     }
     for (const id of ids) {
       const chunk = chunksById.get(id);
-      const preview = chunk ? firstSentence(chunk.text) : "Referenced passage";
+      const preview = chunk ? firstSentence(chunk.text) : text.missingPassage;
       body.push(`- ${preview} [§${id}]`);
     }
   }
   body.push(
     "",
-    "## Check yourself",
+    `## ${text.check}`,
     "",
-    `- What is the core idea of **${item.title}**?`,
-    `- Why does **${primaryFocus}** matter here?`,
-    "- Which part of the source passage supports your explanation?",
+    ...text.questions.map((question) => `- ${question}`),
     "",
-    "## Recap",
+    `## ${text.recap}`,
     "",
-    `Study this topic until you can explain: ${item.objective}`,
+    text.recapLine,
   );
 
   return createLessonNote({
@@ -421,9 +456,60 @@ export async function createDraftLessonNoteForItem(
     contentMarkdown: body.join("\n"),
     sourceRefs: refs,
     generationPromptVersion: "deterministic-draft-v1",
-    modelId: "local-draft",
+    modelId: LOCAL_DRAFT_MODEL_ID,
     status: "ready",
   });
+}
+
+function outlineText(
+  locale: StudyLocale,
+  item: CurriculumItemRecord,
+  focus: string,
+) {
+  if (locale === "tr") {
+    return {
+      goal: "Amaç",
+      learn: "Neler öğreneceksin",
+      learnSteps: [
+        `**${item.title}** bu kaynakta ne demek, tanımla.`,
+        `**${focus}** konusunun asıl sorununu ya da ikilemini açıkla.`,
+        "Kaynaktaki bölümü kendi cümlelerinle konuya bağla.",
+        "Okuduktan sonra en az bir hatırlama sorusu yaz.",
+      ],
+      passages: "Önemli bölümler",
+      source: "Kaynak",
+      missingPassage: "İlgili bölüm",
+      check: "Kendini sına",
+      questions: [
+        `**${item.title}** konusunun ana fikri nedir?`,
+        `**${focus}** burada neden önemli?`,
+        "Açıklamanı kaynağın hangi kısmı destekliyor?",
+      ],
+      recap: "Özet",
+      recapLine: `Şunu anlatabilene kadar çalış: ${item.objective}`,
+    };
+  }
+  return {
+    goal: "Goal",
+    learn: "What to learn",
+    learnSteps: [
+      `Define what **${item.title}** means in this source.`,
+      `Explain the main problem or tradeoff behind **${focus}**.`,
+      "Connect the source passage to the topic in your own words.",
+      "Create at least one recall question after reading.",
+    ],
+    passages: "Key passages",
+    source: "Source",
+    missingPassage: "Referenced passage",
+    check: "Check yourself",
+    questions: [
+      `What is the core idea of **${item.title}**?`,
+      `Why does **${focus}** matter here?`,
+      "Which part of the source passage supports your explanation?",
+    ],
+    recap: "Recap",
+    recapLine: `Study this topic until you can explain: ${item.objective}`,
+  };
 }
 
 function firstSentence(text: string): string {
@@ -432,4 +518,144 @@ function firstSentence(text: string): string {
   const sentenceEnd = compact.slice(0, 180).search(/[.!?]\s/);
   if (sentenceEnd > 40) return compact.slice(0, sentenceEnd + 1);
   return `${compact.slice(0, 177)}...`;
+}
+
+/** The lesson's note, written on first open, and the lesson marked as started. */
+export async function openLessonNote(
+  curriculumItemId: string,
+  locale: StudyLocale = "en",
+): Promise<LessonNoteRecord> {
+  const note = await createDraftLessonNoteForItem(curriculumItemId, locale);
+  const item = await db.curriculumItems.get(curriculumItemId);
+  if (item?.status === "not_started") {
+    await setCurriculumItemStatus(curriculumItemId, "active");
+  }
+  return note;
+}
+
+export async function activateCurriculum(id: string): Promise<void> {
+  await db.curricula.update(id, { status: "active", updatedAt: Date.now() });
+}
+
+async function renumber(items: CurriculumItemRecord[]): Promise<void> {
+  const now = Date.now();
+  for (const [order, item] of items.entries()) {
+    if (item.order !== order) {
+      await db.curriculumItems.update(item.id, { order, updatedAt: now });
+    }
+  }
+}
+
+export async function moveCurriculumItem(
+  id: string,
+  direction: "up" | "down",
+): Promise<void> {
+  await db.transaction("rw", db.curriculumItems, async () => {
+    const item = await db.curriculumItems.get(id);
+    if (!item) return;
+    const items = await listCurriculumItems(item.curriculumId);
+    const from = items.findIndex((other) => other.id === id);
+    const to = direction === "up" ? from - 1 : from + 1;
+    if (to < 0 || to >= items.length) return;
+    [items[from], items[to]] = [items[to]!, items[from]!];
+    await renumber(items);
+  });
+}
+
+export async function renameCurriculumItem(
+  id: string,
+  title: string,
+): Promise<void> {
+  const next = title.trim();
+  if (!next) throw new Error("A lesson needs a name");
+  await db.transaction("rw", [db.curriculumItems, db.lessonNotes], async () => {
+    const item = await db.curriculumItems.get(id);
+    if (!item || item.title === next) return;
+    await db.curriculumItems.update(id, { title: next, updatedAt: Date.now() });
+    // `updatedAt` of a note stays: renaming is not writing in it.
+    for (const note of await listLessonNotesByItem(id)) {
+      if (note.title === item.title) await db.lessonNotes.update(note.id, { title: next });
+    }
+    await rewritePrerequisites(item.curriculumId, item.title, next);
+  });
+}
+
+async function rewritePrerequisites(
+  curriculumId: string,
+  from: string,
+  to: string | undefined,
+): Promise<void> {
+  for (const item of await listCurriculumItems(curriculumId)) {
+    if (!item.prerequisites.includes(from)) continue;
+    const prerequisites = item.prerequisites.flatMap((title) =>
+      title !== from ? [title] : to ? [to] : [],
+    );
+    await db.curriculumItems.update(item.id, { prerequisites });
+  }
+}
+
+/** Notes of these lessons that go with them, and those the user keeps. */
+async function splitNotes(itemIds: string[]): Promise<{ dropped: string[]; kept: number }> {
+  const notes = await db.lessonNotes.where("curriculumItemId").anyOf(itemIds).toArray();
+  const asked = new Set(
+    (
+      await db.studyJournalEntries
+        .where("lessonNoteId")
+        .anyOf(notes.map((note) => note.id))
+        .toArray()
+    ).map((entry) => entry.lessonNoteId),
+  );
+  const dropped = notes
+    .filter((note) => isUntouchedOutline(note, asked.has(note.id)))
+    .map((note) => note.id);
+  return { dropped, kept: notes.length - dropped.length };
+}
+
+export async function removeCurriculumItem(id: string): Promise<void> {
+  await db.transaction(
+    "rw",
+    [db.curriculumItems, db.lessonNotes, db.studyJournalEntries],
+    async () => {
+      const item = await db.curriculumItems.get(id);
+      if (!item) return;
+      const { dropped } = await splitNotes([id]);
+      await db.lessonNotes.bulkDelete(dropped);
+      await db.curriculumItems.delete(id);
+      await rewritePrerequisites(item.curriculumId, item.title, undefined);
+      await renumber(await listCurriculumItems(item.curriculumId));
+    },
+  );
+}
+
+export type CurriculumDeletion = {
+  lessons: number;
+  droppedOutlines: number;
+  keptNotes: number;
+};
+
+export async function describeCurriculumDeletion(
+  curriculumId: string,
+): Promise<CurriculumDeletion> {
+  const items = await listCurriculumItems(curriculumId);
+  const { dropped, kept } = await splitNotes(items.map((item) => item.id));
+  return { lessons: items.length, droppedOutlines: dropped.length, keptNotes: kept };
+}
+
+/** Written notes, journal entries and sources stay; see `describeCurriculumDeletion`. */
+export async function deleteCurriculum(id: string): Promise<void> {
+  await db.transaction(
+    "rw",
+    [db.curricula, db.curriculumItems, db.lessonNotes, db.studyJournalEntries],
+    async () => {
+      const items = await listCurriculumItems(id);
+      const { dropped } = await splitNotes(items.map((item) => item.id));
+      await db.lessonNotes.bulkDelete(dropped);
+      await db.curriculumItems.bulkDelete(items.map((item) => item.id));
+      await db.curricula.delete(id);
+    },
+  );
+}
+
+export async function deleteLessonNote(id: string): Promise<void> {
+  await db.lessonNotes.delete(id);
 }

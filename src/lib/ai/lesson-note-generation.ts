@@ -211,6 +211,11 @@ async function streamLessonNoteOnce(args: {
         throw new LessonNoteGenError("aborted", "Lesson note generation aborted");
       }
     }
+    // Some providers end the stream without an abort event; saving then would
+    // put a partial text over the user's note.
+    if (args.signal?.aborted) {
+      throw new LessonNoteGenError("aborted", "Lesson note generation aborted");
+    }
   } catch (err) {
     if (err instanceof LessonNoteGenError) throw err;
     throw new LessonNoteGenError(

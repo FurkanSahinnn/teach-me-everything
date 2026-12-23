@@ -20,6 +20,7 @@ vi.mock("@/lib/db/hooks", () => ({
   useCurriculumItem: () => undefined,
   useChunksByIds: () => stable.empty,
   useStudyJournalEntries: () => stable.empty,
+  useSources: () => stable.empty,
 }));
 vi.mock("@/lib/db/study", () => ({ updateLessonNote: data.update, createStudyJournalEntry: vi.fn() }));
 vi.mock("@/components/shell/AppShell", () => ({
@@ -29,6 +30,7 @@ vi.mock("@/components/shell/AppShell", () => ({
 }));
 vi.mock("@/components/markdown/MarkdownPreview", () => ({ MarkdownPreview: () => null }));
 vi.mock("@/components/study/RegenerateLessonModal", () => ({ RegenerateLessonModal: () => null }));
+vi.mock("@/components/study/LessonPlanNav", () => ({ LessonPlanNav: () => null }));
 
 const textarea = () => screen.getByTestId("lesson-note-editor") as HTMLTextAreaElement;
 function typeInto(value: string) {
@@ -56,6 +58,13 @@ describe("StudyLessonPage with a deleted lesson", () => {
     route.lessonId = "deleted";
     render(<StudyLessonPage />);
     expect(screen.getByText("Lesson not found")).toBeTruthy();
+  });
+});
+
+describe("StudyLessonPage and the study plan", () => {
+  it("links back to the plan", () => {
+    render(<StudyLessonPage />);
+    expect(screen.getByRole("link", { name: "Study plan" })).toHaveAttribute("href", "/w/ws/study");
   });
 });
 
