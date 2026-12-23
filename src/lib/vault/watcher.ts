@@ -1,24 +1,14 @@
 // Phase 7.4.B — vault filesystem watcher.
 //
 // Wraps Tauri 2.x `@tauri-apps/plugin-fs.watch` (debounced variant) so
-// the reconciliation engine in 7.4.C receives a normalised event stream:
+// the sync engine (`engine.ts`) receives a normalised event stream:
 //
 //   { kind: "create" | "modify" | "remove" | "other", path: string }
 //
-// Filters applied at the watcher boundary:
-//   1. Non-remove events require the `*.md` extension. Folder writes
-//      and unrelated files (e.g. `.DS_Store`, Obsidian's `.obsidian/`
-//      configs) are ignored.
-//   2. Remove events skip the `.md` gate so folder removes can flow
-//      through to the reconciliation engine — which expands them into
-//      per-note synthetic remove events via `expandFolderRemoves`
-//      (Phase 7.4.E folder cascade). A folder remove path obviously
-//      doesn't end in `.md`; we let the cascade decide whether it
-//      shadows any indexed notes.
-//   3. Skip `.tmp.*` (atomic-write intermediate files).
-//   4. Skip `.tme-lock` (cross-process sentinel, populated by 7.4.G).
-//   5. Skip paths inside the active watcher-suppression window — i.e.
-//      writes WE just did via `atomicWriteTextFile`.
+// Filtered at the watcher boundary: access events, `.tmp.*` atomic-write
+// files and `.tme-lock`. Everything else, folders and echoes of our own
+// writes included, goes on: the sync engine looks at the path to decide, so
+// an echo changes nothing and an outside edit is never hidden by one.
 //
 // Caller passes `onChange(events)` which fires once per debounce
 // window. The returned handle exposes `.stop()` which awaits the Tauri
@@ -27,7 +17,6 @@
 
 import { isTauriEnvWithOverride } from "@/lib/tauri/env";
 import { VaultFsError } from "./fs-adapter";
-import { wasRecentlyWritten } from "./watcher-suppression";
 
 export type VaultWatchEventKind = "create" | "modify" | "remove" | "other";
 
@@ -90,12 +79,6 @@ export function filterEvents(events: VaultWatchEvent[]): VaultWatchEvent[] {
   for (const e of events) {
     if (isTempFile(e.path)) continue;
     if (isLockFile(e.path)) continue;
-    if (wasRecentlyWritten(e.path)) continue;
-    // Phase 7.4.E — let folder-remove events through the `.md` gate so
-    // `expandFolderRemoves` can fan them out into per-note synthetic
-    // events. Non-remove kinds still require `.md` because a random
-    // create/modify on a non-note file is just noise.
-    if (e.kind !== "remove" && !isMarkdownPath(e.path)) continue;
     out.push(e);
   }
   return out;
@@ -147,7 +130,10 @@ export function normaliseTauriEvents(raw: unknown): VaultWatchEvent[] {
   const out: VaultWatchEvent[] = [];
   for (const e of array) {
     if (!e || typeof e !== "object") continue;
-    const kind = mapEventKind((e as { type?: unknown }).type);
+    // Our own reads show up as access events on some systems.
+    const type = (e as { type?: unknown }).type;
+    if (type && typeof type === "object" && "access" in type) continue;
+    const kind = mapEventKind(type);
     const paths = (e as { paths?: unknown }).paths;
     if (!Array.isArray(paths)) continue;
     for (const p of paths) {

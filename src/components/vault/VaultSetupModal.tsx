@@ -173,8 +173,14 @@ export function VaultSetupModal({
   }, [commitPath, defaultPath, t, toast]);
 
   const onLater = useCallback(() => {
-    finalize(null);
-  }, [finalize]);
+    // Postponing a folder change must not switch off the folder already in use.
+    if (usePrefs.getState().vault.rootPath === null) {
+      void finalize(null);
+      return;
+    }
+    setVaultSetupCompleted(true);
+    onClose();
+  }, [finalize, onClose, setVaultSetupCompleted]);
 
   const onCloudContinue = useCallback(() => {
     if (!pickedPath) return;
@@ -221,7 +227,7 @@ export function VaultSetupModal({
           </div>
         }
       >
-        <div className="px-5 py-4 text-[13px] text-ink-soft">
+        <div className="px-5 py-4 text-[13px] text-ink-3">
           <code
             data-testid="vault-cloud-warning-path"
             className="break-all rounded-md bg-paper-2 px-2 py-1 text-[12px]"
@@ -249,7 +255,7 @@ export function VaultSetupModal({
           </div>
         }
       >
-        <div className="px-5 py-4 text-[13px] text-ink-soft flex items-center gap-2">
+        <div className="px-5 py-4 text-[13px] text-ink-3 flex items-center gap-2">
           <Apple className="size-5" aria-hidden="true" />
           <code
             data-testid="vault-macos-path"
@@ -352,7 +358,7 @@ function ChoiceCard({
             </span>
           ) : null}
         </span>
-        <span className="mt-1 block text-[12.5px] leading-snug text-ink-soft break-words">
+        <span className="mt-1 block text-[12.5px] leading-snug text-ink-3 break-words">
           {description}
         </span>
       </span>

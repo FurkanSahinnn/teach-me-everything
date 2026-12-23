@@ -7,7 +7,7 @@
 // controls (the underlying fs adapter throws on web).
 
 import { useCallback, useState } from "react";
-import { useHydrated } from "@/hooks/useHydrated";
+import { useIsTauri } from "@/hooks/useIsTauri";
 import { useTranslations } from "next-intl";
 // next-intl namespace for the shared cancel/etc strings.
 import { HardDrive, FolderOpen, RefreshCw, Power } from "lucide-react";
@@ -18,8 +18,11 @@ import { useToast } from "@/components/ui/Toast";
 import { Modal } from "@/components/ui/Modal";
 import { VaultSetupModal } from "@/components/vault/VaultSetupModal";
 import { usePrefs } from "@/stores/prefs";
-import { isTauriEnv } from "@/lib/tauri/env";
-import { exportVault } from "@/lib/vault/export";
+import { createVaultSync } from "@/lib/vault/engine";
+import { VaultUnreachableError } from "@/lib/vault/fs-adapter";
+import { acquireVaultProcessLock } from "@/lib/vault/process-lock";
+import { afterTeardown } from "@/lib/vault/session";
+import { conflictStamp } from "@/components/vault/conflict-label";
 import { listWorkspaces } from "@/lib/db/workspaces";
 import {
   CONFLICT_POLICIES,
@@ -38,52 +41,85 @@ export function VaultSection() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [confirmDisableOpen, setConfirmDisableOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const mounted = useHydrated();
 
-  // Server-render safe: hide controls until we know whether we're in Tauri.
-  // Avoids a flash of "desktop app only" notice during hydration in dev mode
-  // when the user is actually inside the Tauri webview.
-  const inTauri = mounted ? isTauriEnv() : false;
+  const inTauri = useIsTauri();
 
   const onReexport = useCallback(async () => {
-    if (!vault.rootPath) return;
+    const root = vault.rootPath;
+    if (!root) return;
     setBusy(true);
+    let release: (() => Promise<void>) | null = null;
     try {
-      const workspaces = await listWorkspaces({ includeArchived: false });
-      let totalWritten = 0;
-      const failed: string[] = [];
-      for (const ws of workspaces) {
-        const result = await exportVault({
-          workspaceId: ws.id,
-          vaultRoot: vault.rootPath,
+      await afterTeardown();
+      const lock = await acquireVaultProcessLock(root);
+      if (lock.kind === "held") {
+        toast({
+          title: t("process_lock.held_title"),
+          description: t("process_lock.held_body"),
+          variant: "warn",
         });
-        totalWritten += result.notesWritten;
-        if (result.errors.length > 0) {
-          failed.push(...result.errors.map((e) => e.noteTitle));
+        return;
+      }
+      release = lock.release;
+      const totals = { written: 0, imported: 0, updated: 0, detached: 0, conflicts: 0 };
+      const failed: string[] = [];
+      for (const ws of await listWorkspaces({ includeArchived: false })) {
+        // The same engine as live sync, so newer files are never overwritten.
+        const report = await createVaultSync({
+          workspaceId: ws.id,
+          root,
+          getPolicy: () => usePrefs.getState().vault.conflictPolicy,
+          conflictLabel: () =>
+            t("reconcile.conflict_label", { date: conflictStamp(new Date()) }),
+        }).fullPass();
+        if (!(await lock.renew())) {
+          toast({
+            title: t("process_lock.lost_title"),
+            description: t("process_lock.lost_body"),
+            variant: "error",
+          });
+          return;
         }
+        totals.written += report.written;
+        totals.imported += report.imported;
+        totals.updated += report.updated;
+        totals.detached += report.detached;
+        totals.conflicts += report.conflicts.length;
+        failed.push(
+          ...report.errors.map((e) =>
+            e.code === "link" ? t("reconcile.link_skipped", { path: e.title }) : `${e.title}: ${e.message}`,
+          ),
+        );
+      }
+      toast({
+        title: t("export_success_toast", { ...totals, path: root }),
+        variant: "success",
+      });
+      if (totals.conflicts > 0) {
+        toast({
+          title: t("export_conflicts_toast", { count: totals.conflicts }),
+          variant: "warn",
+          duration: 0,
+        });
+      }
+      if (totals.detached > 0) {
+        toast({ title: t("reconcile.detached", { count: totals.detached }), variant: "warn" });
       }
       if (failed.length > 0) {
         toast({
-          title: t("export_partial_toast", {
-            success: totalWritten,
-            total: totalWritten + failed.length,
-            failed: failed.length,
-          }),
-          variant: "warn",
-        });
-      } else {
-        toast({
-          title: t("export_success_toast", {
-            count: totalWritten,
-            path: vault.rootPath,
-          }),
-          variant: "success",
+          title: t("export_partial_toast", { failed: failed.length, message: failed[0] ?? "" }),
+          variant: "error",
         });
       }
     } catch (err) {
+      if (err instanceof VaultUnreachableError) {
+        toast({ title: t("reconcile.unreachable", { path: root }), variant: "error" });
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       toast({ title: t("export_failure_toast", { message }), variant: "error" });
     } finally {
+      await release?.();
       setBusy(false);
     }
   }, [t, toast, vault.rootPath]);
@@ -113,8 +149,8 @@ export function VaultSection() {
                 data-testid="vault-status"
                 className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                   vault.rootPath
-                    ? "bg-success/15 text-success"
-                    : "bg-paper-3 text-ink-soft"
+                    ? "bg-ok/15 text-ok"
+                    : "bg-paper-3 text-ink-3"
                 }`}
               >
                 {vault.rootPath
@@ -128,13 +164,13 @@ export function VaultSection() {
           </p>
 
           {!inTauri ? (
-            <div className="mt-4 rounded-md border border-rule bg-paper-2 px-3 py-2 text-[13px] text-ink-soft">
+            <div className="mt-4 rounded-md border border-rule bg-paper-2 px-3 py-2 text-[13px] text-ink-3">
               {t("settings_web_disabled_notice")}
             </div>
           ) : (
             <>
               <div className="mt-4">
-                <div className="text-[12.5px] font-medium text-ink-soft">
+                <div className="text-[12.5px] font-medium text-ink-3">
                   {t("settings_path_label")}
                 </div>
                 <code
@@ -191,7 +227,7 @@ export function VaultSection() {
                     <div className="text-[13.5px] font-medium text-ink">
                       {t("settings_autosync_label")}
                     </div>
-                    <div className="mt-0.5 text-[12px] leading-snug text-ink-soft">
+                    <div className="mt-0.5 text-[12px] leading-snug text-ink-3">
                       {t("settings_autosync_description")}
                     </div>
                   </div>
@@ -211,7 +247,7 @@ export function VaultSection() {
                   <legend className="px-1 text-[13.5px] font-medium text-ink">
                     {t("settings_policy_label")}
                   </legend>
-                  <p className="mb-2 mt-0.5 text-[12px] leading-snug text-ink-soft">
+                  <p className="mb-2 mt-0.5 text-[12px] leading-snug text-ink-3">
                     {t("settings_policy_description")}
                   </p>
                   <div className="flex flex-col gap-2">
@@ -244,7 +280,7 @@ export function VaultSection() {
                             <div className="text-[13px] font-medium text-ink">
                               {t(labelKey)}
                             </div>
-                            <div className="mt-0.5 text-[12px] leading-snug text-ink-soft">
+                            <div className="mt-0.5 text-[12px] leading-snug text-ink-3">
                               {t(descKey)}
                             </div>
                           </div>

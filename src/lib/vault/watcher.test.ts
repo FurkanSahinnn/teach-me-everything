@@ -10,16 +10,9 @@ import {
   type VaultWatchEvent,
   type VaultWatcherImpl,
 } from "./watcher";
-import {
-  _clearRecentWritesForTests,
-  _setNowForTests,
-  markRecentWrite,
-} from "./watcher-suppression";
 
 afterEach(() => {
   _setWatcherImplForTests(null);
-  _clearRecentWritesForTests();
-  _setNowForTests(null);
 });
 
 describe("vault/watcher path predicates", () => {
@@ -56,13 +49,12 @@ describe("vault/watcher filterEvents", () => {
     expect(filterEvents(events)).toEqual(events);
   });
 
-  it("drops non-`.md` create/modify events", () => {
-    expect(
-      filterEvents([
-        { kind: "modify", path: "/v/a.txt" },
-        { kind: "create", path: "/v/a.md" },
-      ]),
-    ).toEqual([{ kind: "create", path: "/v/a.md" }]);
+  it("passes folder create/modify events through: a renamed folder arrives this way", () => {
+    const events: VaultWatchEvent[] = [
+      { kind: "modify", path: "/v/Sub" },
+      { kind: "create", path: "/v/a.md" },
+    ];
+    expect(filterEvents(events)).toEqual(events);
   });
 
   it("passes non-`.md` REMOVE events through for folder-cascade expansion (Phase 7.4.E)", () => {
@@ -95,21 +87,10 @@ describe("vault/watcher filterEvents", () => {
     ).toEqual([{ kind: "modify", path: "/v/a.md" }]);
   });
 
-  it("drops events for recently-suppressed paths", () => {
-    _setNowForTests(() => 1000);
-    markRecentWrite("/v/a.md", 2000);
-    expect(
-      filterEvents([
-        { kind: "modify", path: "/v/a.md" },
-        { kind: "modify", path: "/v/b.md" },
-      ]),
-    ).toEqual([{ kind: "modify", path: "/v/b.md" }]);
-  });
-
   it("returns [] when every event is filtered", () => {
     expect(
       filterEvents([
-        { kind: "modify", path: "/v/a.txt" },
+        { kind: "modify", path: "/v/a.md.tmp.x" },
         { kind: "create", path: "/v/.tme-lock" },
       ]),
     ).toEqual([]);
@@ -146,8 +127,14 @@ describe("vault/watcher normaliseTauriEvents", () => {
 
   it("maps unknown kinds to `other`", () => {
     expect(
-      normaliseTauriEvents({ type: { access: {} }, paths: ["/v/a.md"] }),
+      normaliseTauriEvents({ type: { other: {} }, paths: ["/v/a.md"] }),
     ).toEqual([{ kind: "other", path: "/v/a.md" }]);
+  });
+
+  it("drops access events so that reading a file cannot start a loop", () => {
+    expect(
+      normaliseTauriEvents({ type: { access: {} }, paths: ["/v/a.md"] }),
+    ).toEqual([]);
   });
 
   it("ignores malformed shapes", () => {
@@ -210,7 +197,7 @@ describe("vault/watcher startVaultWatcher", () => {
       onChange: (events) => received.push(events),
     });
     triggerEvents!([
-      { kind: "modify", path: "/v/a.txt" },
+      { kind: "modify", path: "/v/.tme-lock" },
       { kind: "create", path: "/v/a.md.tmp.abc" },
       { kind: "modify", path: "/v/note.md" },
     ]);
@@ -224,7 +211,7 @@ describe("vault/watcher startVaultWatcher", () => {
       onChange: (events) => received.push(events),
     });
     triggerEvents!([
-      { kind: "modify", path: "/v/a.txt" },
+      { kind: "modify", path: "/v/.tme-lock" },
       { kind: "create", path: "/v/a.md.tmp.abc" },
     ]);
     expect(received).toEqual([]);

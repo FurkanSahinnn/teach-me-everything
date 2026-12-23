@@ -5,10 +5,6 @@ import {
   VaultFsError,
   type VaultFsImpl,
 } from "./fs-adapter";
-import {
-  _clearRecentWritesForTests,
-  wasRecentlyWritten,
-} from "./watcher-suppression";
 
 type Stub = {
   writes: Array<{ path: string; content: string }>;
@@ -53,7 +49,6 @@ describe("vault/atomic-write", () => {
 
   afterEach(() => {
     _setVaultFsForTests(null);
-    _clearRecentWritesForTests();
   });
 
   it("writes to tmp path then renames over the destination", async () => {
@@ -110,11 +105,4 @@ describe("vault/atomic-write", () => {
     expect(stub.renames.map((r) => r.to).sort()).toEqual(["/v/a.md", "/v/b.md"]);
   });
 
-  it("marks the destination path for watcher suppression on success", async () => {
-    await atomicWriteTextFile("/vault/note.md", "hi");
-    expect(wasRecentlyWritten("/vault/note.md")).toBe(true);
-    // The tmp path is filtered by the watcher's tempfile predicate, not
-    // by suppression, so it should NOT be flagged as suppressed.
-    expect(wasRecentlyWritten(stub.writes[0]!.path)).toBe(false);
-  });
 });
