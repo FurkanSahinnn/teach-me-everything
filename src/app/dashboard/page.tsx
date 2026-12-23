@@ -15,6 +15,8 @@ import {
 } from "@/components/icons";
 import type { LucideIcon } from "@/components/icons";
 import { AppShell } from "@/components/shell/AppShell";
+import { AllArchived } from "@/components/today/AllArchived";
+import { TodayStartBanner } from "@/components/today/TodayStartBanner";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
@@ -24,10 +26,12 @@ import {
 } from "@/components/workspaces/WorkspaceCard";
 import { WorkspaceFormModal } from "@/components/workspaces/WorkspaceFormModal";
 import {
+  useArchivedWorkspaces,
   useDashboardActivity,
   useDashboardStats,
   useWorkspaces,
 } from "@/lib/db/hooks";
+import { useTodayReview } from "@/lib/review/use-today-review";
 import type { WorkspaceRecord } from "@/lib/db/types";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
@@ -75,7 +79,12 @@ export default function DashboardPage() {
   const { toast } = useToast();
   const dexieWorkspaces = useWorkspaces() ?? [];
   const stats = useDashboardStats();
+  const archived = useArchivedWorkspaces();
   const activity = useDashboardActivity();
+  const review = useTodayReview();
+  // What a session would really offer (daily limits, no archived workspaces), not the raw due count.
+  const waiting = review.status === "ready" ? review.queue.order.length : 0;
+  const summary = activity.today.filter((item) => item.kind !== "due");
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<WorkspaceRecord | null>(null);
@@ -105,7 +114,20 @@ export default function DashboardPage() {
           )}
         </header>
 
-        {stats.loading && !dexieWorkspaces.length ? <Skeleton variant="rect" height={260} /> : !dexieWorkspaces.length ? (
+        {review.status === "ready" && dexieWorkspaces.length > 0 ? <TodayStartBanner count={waiting} limited={review.queue.limited} /> : null}
+        {review.status === "error" ? (
+          <p role="alert" className="mb-7 text-sm text-err">
+            {pick("Bekleyen kartlar yüklenemedi.", "Couldn’t load the cards waiting for you.")} {review.message}
+          </p>
+        ) : null}
+
+        {(stats.loading || !archived) && !dexieWorkspaces.length ? <Skeleton variant="rect" height={260} /> : !dexieWorkspaces.length && archived?.length ? (
+          <AllArchived>
+            <Button variant="default" onClick={() => setCreateOpen(true)}>
+              <Plus className="size-4" aria-hidden />{t("yeni_workspace")}
+            </Button>
+          </AllArchived>
+        ) : !dexieWorkspaces.length ? (
           <section className="relative flex flex-col-reverse items-center justify-between gap-6 overflow-hidden rounded-xl border border-accent-soft bg-accent-wash/50 p-7 @2xl/home:flex-row @2xl/home:p-12">
             <div className="max-w-md">
               <h2 className="font-serif text-3xl leading-tight tracking-tight">{pick("Bugün ne öğrenmek istiyorsun?", "What would you like to learn today?")}</h2>
@@ -185,7 +207,15 @@ export default function DashboardPage() {
               <section>
                 <h2 className="mb-3 text-base font-semibold">{pick("Günün özeti", "Today’s summary")}</h2>
                 <div className="divide-y divide-rule rounded-lg border border-rule bg-paper-2 px-4">
-                  {activity.today.length ? activity.today.map((item) => {
+                  {waiting > 0 ? (
+                    <div className="flex items-center gap-3 py-3 text-sm">
+                      <Layers className="size-4 shrink-0 text-ink-3" aria-hidden />
+                      <Link href="/today" className="font-medium text-accent-ink hover:underline">
+                        {pick(`${waiting} kart sırada`, `${waiting} ${waiting === 1 ? "card" : "cards"} due`)}
+                      </Link>
+                    </div>
+                  ) : null}
+                  {summary.map((item) => {
                     const Icon = TODAY_ICONS[item.kind];
                     return (
                       <div key={item.id} className="flex items-center gap-3 py-3 text-sm">
@@ -193,12 +223,13 @@ export default function DashboardPage() {
                         <span>{pick(item.title, item.titleEn)}</span>
                       </div>
                     );
-                  }) : (
+                  })}
+                  {waiting === 0 && summary.length === 0 ? (
                     <p className="py-4 text-[13px] leading-relaxed text-ink-3">
                       {pick("Kaynak eklediğinde, kart çalıştığında veya quiz çözdüğünde günün özeti burada görünür.",
                         "Add sources, review cards or take a quiz to see your day here.")}
                     </p>
-                  )}
+                  ) : null}
                 </div>
               </section>
               {recent.length > 0 && (
