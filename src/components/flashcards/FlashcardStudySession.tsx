@@ -1,17 +1,19 @@
 ﻿"use client";
 
 import { ArrowLeft, Check, Layers, Pencil, RotateCcw, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PassageLink } from "@/components/obsidian/PassageLink";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
+import { buildClozeCards, clozeParts } from "@/lib/cloze/cloze";
 import { applyReview, revertReview, type ApplyReviewResult } from "@/lib/db/flashcards";
 import type { FlashcardRecord, Rating } from "@/lib/db/types";
 import { computeSm2, formatNextDue, isLeech } from "@/lib/srs/sm2";
 import { usePrefs } from "@/stores/prefs";
+import { CardText } from "./CardText";
 import { FlashcardEditModal } from "./FlashcardEditModal";
 import { LeechBadge } from "./LeechBadge";
 
@@ -29,11 +31,19 @@ export function FlashcardStudySession({
   cards,
   title,
   onExit,
+  exitLabel,
+  cardContext,
+  doneActions,
 }: {
   queue: string[];
   cards: FlashcardRecord[];
   title: string;
   onExit: () => void;
+  exitLabel?: string;
+  /** Says where the current card comes from, for queues that mix workspaces. */
+  cardContext?: (card: FlashcardRecord) => ReactNode;
+  /** Shown under the result once no card is left. */
+  doneActions?: ReactNode;
 }) {
   const pick = useLocalePick();
   const { toast } = useToast();
@@ -50,6 +60,13 @@ export function FlashcardStudySession({
   const remaining = queue.filter((id) => !reviewed.has(id) && byId.has(id));
   const card = remaining[0] ? byId.get(remaining[0]) : undefined;
   const revealed = card !== undefined && card.id === revealedId;
+  // The marked text has one language; an English side is shown as a plain card.
+  const blanks = card?.cloze && !(view === "en" && card.questionEn)
+    ? clozeParts(card.cloze.text, card.cloze.index)
+    : null;
+  const hidden = blanks && card?.cloze
+    ? buildClozeCards(card.cloze.text).find((entry) => entry.index === card.cloze!.index)?.answer
+    : card?.answer;
   const total = remaining.length + history.length;
   const lastReview = history.at(-1);
   const hasBilingual = queue.some((id) => Boolean(byId.get(id)?.questionEn));
@@ -130,7 +147,7 @@ export function FlashcardStudySession({
     <section className="mx-auto w-full max-w-3xl">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <Button size="sm" variant="ghost" className="shadow-none" onClick={onExit} disabled={busy}>
-          <ArrowLeft className="size-4" aria-hidden /> {pick("Kartlara dön", "Back to cards")}
+          <ArrowLeft className="size-4" aria-hidden /> {exitLabel ?? pick("Kartlara dön", "Back to cards")}
         </Button>
         <div className="flex flex-wrap items-center gap-2">
           {hasBilingual ? (
@@ -156,6 +173,7 @@ export function FlashcardStudySession({
             <progress className="study-progress" max={total} value={history.length} aria-label={pick("Tekrar ilerlemesi", "Review progress")} />
           </div>
           <div className="overflow-hidden rounded-3xl border border-rule bg-paper-2 shadow-[var(--shadow-soft)]">
+            {cardContext ? <div className="border-b border-rule-soft px-5 py-2.5 sm:px-7">{cardContext(card)}</div> : null}
             <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-3 sm:px-7">
               <span className="flex items-center gap-2 text-sm font-semibold text-ink-3">
                 <Layers className="size-4 text-accent" aria-hidden />
@@ -167,15 +185,27 @@ export function FlashcardStudySession({
               </Button>
             </div>
             <div className="px-5 py-7 sm:px-8 sm:py-9">
-              <h2 className="m-0 text-pretty font-serif text-[clamp(1.5rem,4vw,2.15rem)] leading-tight break-words whitespace-pre-wrap text-ink">
-                {view === "en" ? card.questionEn ?? card.question : card.question}
-              </h2>
-              {revealed ? (
+              <div role="heading" aria-level={2} className="m-0 text-pretty font-serif text-[clamp(1.5rem,4vw,2.15rem)] leading-tight break-words text-ink">
+                {blanks && card.cloze ? (
+                  <CardText className="text-ink" text={card.cloze.text} cloze={{ index: card.cloze.index, revealed }} />
+                ) : (
+                  <CardText className="text-ink" text={view === "en" ? card.questionEn ?? card.question : card.question} />
+                )}
+              </div>
+              {card.cloze ? (
+                <p role="status" className="sr-only">{revealed ? `${pick("Cevap", "Answer")}: ${hidden}` : ""}</p>
+              ) : null}
+              {revealed && blanks && card.cloze?.extra ? (
+                <CardText className="mt-6 border-t border-accent-soft pt-5 text-base leading-7 break-words" text={card.cloze.extra} />
+              ) : null}
+              {revealed && blanks ? (
+                card.notePassages?.map((passage) => (
+                  <PassageLink key={`${passage.id}:${passage.line}`} workspaceId={card.workspaceId} passage={passage} className="mt-3" />
+                ))
+              ) : revealed ? (
                 <div className="mt-6 border-t border-accent-soft pt-5">
                   <p className="mb-2 text-sm font-semibold text-accent-ink">{pick("Cevap", "Answer")}</p>
-                  <p className="text-base leading-7 break-words whitespace-pre-wrap text-ink-2">
-                    {view === "en" ? card.answerEn ?? card.answer : card.answer}
-                  </p>
+                  <CardText className="text-base leading-7 break-words" text={view === "en" ? card.answerEn ?? card.answer : card.answer} />
                   {card.notePassages?.map((passage) => (
                     <PassageLink key={`${passage.id}:${passage.line}`} workspaceId={card.workspaceId} passage={passage} className="mt-3" />
                   ))}
@@ -223,6 +253,7 @@ export function FlashcardStudySession({
               {pick(`${needsReview} kart yaklaşık 10 dakika sonra tekrar hazır olacak.`, `${needsReview} cards will be ready again in about 10 minutes.`)}
             </p>
           ) : null}
+          {doneActions ? <div className="mt-6 flex flex-wrap justify-center gap-2">{doneActions}</div> : null}
         </div>
       )}
       {editCard ? <FlashcardEditModal open card={editCard} onClose={() => setEditCard(null)} /> : null}

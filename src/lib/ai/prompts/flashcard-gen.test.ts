@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   buildFlashcardGenSystem,
@@ -168,5 +169,64 @@ describe("clampCount + buildFlashcardGenSystem (smoke)", () => {
       expect(required).not.toMatch(/"sourceChunkId"[^\n]*(opsiyonel|optional)/);
       expect(optional).toMatch(/"sourceChunkId"[^\n]*(opsiyonel|optional)/);
     }
+  });
+});
+
+describe("card types", () => {
+  const input = {
+    source: { title: "T", type: "pdf" as const, author: "A" },
+    chunks: [{ index: 0, section: "S", text: "x", page: 1 }],
+    count: 5,
+    chatContext: "c",
+  };
+  const everyQaPrompt = (cardType?: "qa") => {
+    const all: unknown[] = [];
+    for (const locale of ["tr", "en"] as const)
+      for (const mode of ["batch", "single"] as const)
+        for (const requireCitations of [false, true])
+          all.push(buildFlashcardGenSystem({ ...input, locale, mode, requireCitations, keepEnglishTerms: locale === "tr", ...(cardType ? { cardType } : {}) }));
+    return createHash("sha256").update(JSON.stringify(all)).digest("hex");
+  };
+
+  it("leaves the question-answer prompt exactly as it was", () => {
+    // Hash of the prompts before card types existed.
+    const before = "a5fcace58c1a790bdb18bc3480afab63eb68c2bee9aa5fceaba7c13414202e53";
+    expect(everyQaPrompt()).toBe(before);
+    expect(everyQaPrompt("qa")).toBe(before);
+  });
+
+  it.each(["tr", "en"] as const)("asks for marked sentences (%s)", (locale) => {
+    const rules = (cardType: "cloze" | "mixed") =>
+      buildFlashcardGenSystem({ ...input, locale, mode: "batch", requireCitations: true, cardType })[0]!.text;
+    expect(rules("cloze")).toContain("{{c1::");
+    expect(rules("cloze")).toMatch(/"text"/);
+    expect(rules("cloze")).not.toMatch(/"question"/);
+    expect(rules("cloze")).toMatch(/sourceChunkId[^\n]*(zorunlu|required)/i);
+    expect(rules("mixed")).toContain("{{c1::");
+    expect(rules("mixed")).toMatch(/"question"/);
+  });
+
+  const CLOZE = "Işık bir {{c1::dalga}} olarak yayılır.";
+  const answer = JSON.stringify({
+    cards: [
+      { text: CLOZE, tags: ["fizik"], sourceChunkId: "#1" },
+      { text: "Boşluğu olmayan cümle." },
+      { text: "Kapanmamış {{c1::boşluk" },
+      { question: "Q", answer: "A" },
+    ],
+  });
+
+  it("keeps the valid sentences and counts what it dropped", () => {
+    expect(parseFlashcardGenOutput(answer, "cloze")).toEqual({
+      cards: [{ cloze: CLOZE, question: "Işık bir [...] olarak yayılır.", answer: "dalga", tags: ["fizik"], sourceChunkId: "#1" }],
+      dropped: 3,
+    });
+    const mixed = parseFlashcardGenOutput(answer, "mixed");
+    expect(mixed.cards.map((card) => card.answer)).toEqual(["dalga", "A"]);
+    expect(mixed.dropped).toBe(2);
+  });
+
+  it("returns no cards instead of failing when every sentence is invalid", () => {
+    expect(parseFlashcardGenOutput('{"cards":[{"text":"yok"}]}', "cloze")).toEqual({ cards: [], dropped: 1 });
   });
 });

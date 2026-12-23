@@ -1,4 +1,5 @@
 import type { FlashcardRecord } from "@/lib/db/types";
+import { spreadClozeSiblings } from "./siblings";
 
 export type BuildSessionInput = {
   cards: FlashcardRecord[];
@@ -77,7 +78,7 @@ export function buildSession(input: BuildSessionInput): SessionPlan {
   }
 
   return {
-    order,
+    order: spreadClozeSiblings(order, input.cards),
     dueCount: due.length,
     newCount: fresh.length,
     skipped: {

@@ -36,3 +36,25 @@ describe("runFlashcardGen with a cut-off answer", () => {
     await expect(run()).rejects.toMatchObject({ code: "truncated" });
   });
 });
+
+describe("runFlashcardGen with fill-in-the-blank cards", () => {
+  const runCloze = () =>
+    runFlashcardGen({
+      modelId: "anthropic::claude-sonnet-4-6", apiKey: "k", source: { title: "S", type: "pdf" },
+      chunks: [], locale: "en", count: 3, mode: "batch", cardType: "cloze",
+    } as unknown as Parameters<typeof runFlashcardGen>[0]);
+
+  it("returns the marked sentences and how many were dropped", async () => {
+    provider = scriptedProvider([
+      reply('{"cards":[{"text":"A {{c1::b}} c"},{"text":"A {{c1::d}} c"},{"text":"nothing hidden"}]}', "end_turn"),
+    ]);
+    const result = await runCloze();
+    expect(result.cards.map((c) => c.cloze)).toEqual(["A {{c1::b}} c", "A {{c1::d}} c"]);
+    expect(result.dropped).toBe(1);
+  });
+
+  it("says so when no sentence was usable", async () => {
+    provider = scriptedProvider([reply('{"cards":[{"text":"nothing hidden"}]}', "end_turn")]);
+    await expect(runCloze()).rejects.toMatchObject({ code: "invalid_cards" });
+  });
+});

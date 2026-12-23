@@ -63,8 +63,14 @@ export function MarkdownPreview({
   onCitationClick,
   labels,
   vault = false,
+  render,
 }: {
   vault?: boolean;
+  /**
+   * Replaces the default renderer (the citation, label and vault props then do
+   * nothing). It is mounted as HTML, so it must escape all source text itself.
+   */
+  render?: ((text: string) => string) | undefined;
   text: string;
   className?: string;
   citationChunks?: ChunkRecord[] | undefined;
@@ -74,8 +80,8 @@ export function MarkdownPreview({
 }) {
   const pick = useLocalePick();
   const html = useMemo(
-    () => renderMarkdownToHtml(text, citationChunks, labels ? { labels, vault } : { vault }),
-    [text, citationChunks, labels, vault],
+    () => render ? render(text) : renderMarkdownToHtml(text, citationChunks, labels ? { labels, vault } : { vault }),
+    [text, citationChunks, labels, vault, render],
   );
   // React 19 compares this prop by identity and rewrites innerHTML whenever
   // the object changes. Keyed on the string, an unrelated re-render leaves the

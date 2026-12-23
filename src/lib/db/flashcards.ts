@@ -1,9 +1,11 @@
 import type { ContentLangMode } from "@/lib/ai/content-language";
+import { buildClozeCards } from "@/lib/cloze/cloze";
 import type { NotesOrigin } from "@/lib/folder-study/types";
 import type { Passage } from "@/lib/obsidian/types";
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
 import type {
+  ClozeInfo,
   DeckRecord,
   FlashcardRecord,
   Rating,
@@ -34,15 +36,18 @@ export type FlashcardInput = {
   tags?: string[];
   citations?: { sourceId?: string; section?: string; quote?: string }[];
   generatedFrom?: {
-    kind: "chat" | "batch" | "notes";
+    kind: "chat" | "batch" | "notes" | "quiz" | "import";
     chunkIds?: string[];
     threadId?: string;
+    quizSessionId?: string;
+    quizItemIndex?: number;
     model?: string;
     notes?: NotesOrigin;
     generatedAt: number;
   };
   notePassages?: Passage[];
   langMode?: ContentLangMode;
+  cloze?: ClozeInfo;
 };
 
 export type FlashcardPatch = Partial<
@@ -55,6 +60,7 @@ export type FlashcardPatch = Partial<
     | "tags"
     | "deckId"
     | "citations"
+    | "cloze"
   >
 >;
 
@@ -124,6 +130,7 @@ export async function createFlashcard(
     generatedFrom: input.generatedFrom,
     ...(input.notePassages ? { notePassages: input.notePassages } : {}),
     langMode: input.langMode,
+    ...(input.cloze ? { cloze: input.cloze } : {}),
     ease: SM2_DEFAULTS.ease,
     interval: SM2_DEFAULTS.interval,
     repetitions: SM2_DEFAULTS.repetitions,
@@ -159,6 +166,127 @@ export async function saveGeneratedFlashcards(
     if (!deck || deck.workspaceId !== workspaceId) throw new Error("The selected deck is unavailable.");
     await Promise.all(cards.map((card) => createFlashcard({ ...card, workspaceId, deckId: deck.id })));
     return cards.length;
+  });
+}
+
+export type ClozeCardsInput = Omit<FlashcardInput, "id" | "question" | "answer" | "cloze"> & {
+  /** Text with `{{cN::…}}` markup; see `@/lib/cloze/cloze`. */
+  text: string;
+  /** Note shown under the revealed sentence. */
+  extra?: string;
+};
+
+/** One card input per number in the text, all with the same new group id. */
+export function clozeCardInputs({ text, extra, ...shared }: ClozeCardsInput): FlashcardInput[] {
+  const groupId = newId("cloze");
+  return buildClozeCards(text, extra).map(({ index, question, answer }) => ({
+    ...shared,
+    question,
+    answer,
+    cloze: clozeInfo(text, index, groupId, extra),
+  }));
+}
+
+function clozeInfo(text: string, index: number, groupId: string, extra: string | undefined): ClozeInfo {
+  const note = extra?.trim();
+  return { text, index, groupId, ...(note ? { extra: note } : {}) };
+}
+
+export async function createClozeCards(input: ClozeCardsInput): Promise<FlashcardRecord[]> {
+  const inputs = clozeCardInputs(input);
+  if (!inputs.length) throw new Error("This text has no valid blank.");
+  return db.transaction("rw", [db.flashcards], () => Promise.all(inputs.map((card) => createFlashcard(card))));
+}
+
+/** The cards of one fill-in-the-blank text, in number order. */
+export async function listClozeGroup(workspaceId: string, groupId: string): Promise<FlashcardRecord[]> {
+  // The workspace is part of the key: restoring a backup as a copy repeats group ids.
+  const items = await db.flashcards
+    .where("workspaceId")
+    .equals(workspaceId)
+    .filter((card) => card.cloze?.groupId === groupId)
+    .toArray();
+  return items.sort((a, b) => a.cloze!.index - b.cloze!.index);
+}
+
+export type ClozeGroupUpdate = {
+  workspaceId: string;
+  groupId: string;
+  text: string;
+  /** Replaces the extra note of every card; `""` removes it. Unchanged when absent. */
+  extra?: string;
+  /** The card being edited; new cards take their deck, source and tags from it. */
+  cardId?: string;
+  /** Applied to every card of the group. A present `deckId: undefined` removes the deck. */
+  patch?: { tags?: string[]; deckId?: string | undefined };
+};
+
+/**
+ * Rewrites the shared text in one transaction. Numbers that stay keep their card
+ * and review history, new numbers become new cards, and cards whose number is no
+ * longer in the text are deleted together with their history.
+ */
+export async function updateClozeGroup({
+  workspaceId,
+  groupId,
+  text,
+  extra,
+  cardId,
+  patch = {},
+}: ClozeGroupUpdate): Promise<{ updated: number; created: number; deleted: number }> {
+  const wanted = new Map(buildClozeCards(text).map((card) => [card.index, card]));
+  const withNote = (answer: string, note: string | undefined) => [answer, note?.trim()].filter(Boolean).join("\n\n");
+  if (!wanted.size) throw new Error("This text has no valid blank.");
+  return db.transaction("rw", [db.flashcards, db.reviewLogs], async () => {
+    const group = await listClozeGroup(workspaceId, groupId);
+    const template = group.find((card) => card.id === cardId) ?? group[0];
+    if (!template) throw new Error("These cards no longer exist.");
+    const present = new Set<number>();
+    const result = { updated: 0, created: 0, deleted: 0 };
+
+    for (const card of group) {
+      const index = card.cloze!.index;
+      const next = wanted.get(index);
+      if (!next) {
+        await deleteFlashcard(card.id);
+        result.deleted += 1;
+        continue;
+      }
+      present.add(index);
+      const note = extra ?? card.cloze!.extra;
+      await db.flashcards.update(card.id, {
+        ...patch,
+        question: next.question,
+        answer: withNote(next.answer, note),
+        cloze: clozeInfo(text, index, groupId, note),
+        // A translation of the old sentence would now be wrong.
+        ...(card.cloze!.text === text ? {} : { questionEn: undefined, answerEn: undefined }),
+        updatedAt: Date.now(),
+      });
+      result.updated += 1;
+    }
+
+    for (const [index, next] of wanted) {
+      if (present.has(index)) continue;
+      const note = extra ?? template.cloze!.extra;
+      const deckId = "deckId" in patch ? patch.deckId : template.deckId;
+      await createFlashcard({
+        workspaceId,
+        question: next.question,
+        answer: withNote(next.answer, note),
+        cloze: clozeInfo(text, index, groupId, note),
+        tags: patch.tags ?? template.tags,
+        ...(deckId ? { deckId } : {}),
+        ...(template.sourceId ? { sourceId: template.sourceId } : {}),
+        ...(template.chunkId ? { chunkId: template.chunkId } : {}),
+        ...(template.citations ? { citations: template.citations } : {}),
+        ...(template.generatedFrom ? { generatedFrom: template.generatedFrom } : {}),
+        ...(template.notePassages ? { notePassages: template.notePassages } : {}),
+        ...(template.langMode ? { langMode: template.langMode } : {}),
+      });
+      result.created += 1;
+    }
+    return result;
   });
 }
 

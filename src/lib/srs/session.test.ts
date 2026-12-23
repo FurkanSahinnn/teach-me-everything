@@ -18,6 +18,7 @@ function mkCard(
     answer: partial.answer ?? "a",
     tags: partial.tags ?? [],
     citations: partial.citations,
+    cloze: partial.cloze,
     ease: partial.ease ?? 2.5,
     interval: partial.interval ?? 0,
     repetitions: partial.repetitions ?? 0,
@@ -126,5 +127,18 @@ describe("buildSession", () => {
     expect(plan.order).toEqual(["d1", "d2", "n1", "d3", "d4", "n2", "d5"]);
     expect(plan.dueCount).toBe(5);
     expect(plan.newCount).toBe(2);
+  });
+});
+
+describe("buildSession with fill-in-the-blank cards", () => {
+  it("does not show two cards of one text directly after each other", () => {
+    const cloze = (index: number) => ({ text: "{{c1::a}} {{c2::b}}", index, groupId: "g" });
+    const cards = [
+      mkCard({ id: "c1", createdAt: 1, cloze: cloze(1) }),
+      mkCard({ id: "c2", createdAt: 2, cloze: cloze(2) }),
+      mkCard({ id: "other", createdAt: 3 }),
+    ];
+    const session = buildSession({ cards, now: NOW, dueLimit: 10, newLimit: 10 });
+    expect(session.order).toEqual(["c1", "other", "c2"]);
   });
 });
