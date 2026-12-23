@@ -50,3 +50,30 @@ it("says how many answers were left ungraded and can grade them afterwards", asy
   await waitFor(async () => expect((await getQuizSession(session.id))?.score).toBe(0.5));
   expect(screen.queryByText(/not graded/i)).not.toBeInTheDocument();
 });
+
+it("turns missed questions into cards and shows that they are already there", async () => {
+  const session = await createQuizSession({
+    workspaceId: "ws",
+    items: [
+      { kind: "mcq", q: "First", choices: ["a", "b", "c", "d"], correctIndex: 0 },
+      { kind: "mcq", q: "Second", choices: ["a", "b", "c", "d"], correctIndex: 0 },
+      { kind: "open", q: "Ungraded", rubric: "r" },
+    ],
+  });
+  await saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 1 });
+  await saveQuizAnswer(session.id, 1, { kind: "mcq", selectedIndex: 1 });
+  await saveQuizAnswer(session.id, 2, { kind: "open", text: "text" });
+  await finishQuizSession(session.id, 1, { allowUngraded: true });
+  const user = userEvent.setup();
+  render(<QuizSummary sessionId={session.id} onClose={() => {}} onRetry={() => {}} />);
+
+  const single = await screen.findAllByRole("button", { name: "Make a card" });
+  expect(single).toHaveLength(2);
+  await user.click(single[0]!);
+  expect(await screen.findByRole("link", { name: "In your cards" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Make cards from missed questions" }));
+  await waitFor(() => expect(screen.getAllByRole("link", { name: "In your cards" })).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: /make (a )?card/i })).not.toBeInTheDocument();
+  expect(await db.flashcards.count()).toBe(2);
+});

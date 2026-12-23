@@ -7,10 +7,13 @@ import {
   finishQuizSession,
   getLatestQuizResult,
   getQuizSession,
+  makeQuizCards,
   saveQuizAnswer,
   saveQuizOpenVerdict,
 } from "./quiz-sessions";
+import { createDeck, createFlashcard, listDecksByWorkspace, listFlashcardsByWorkspace } from "./flashcards";
 import { db } from "./schema";
+import { createSource } from "./sources";
 
 function mcq(q: string): QuizItem {
   return { kind: "mcq", q, choices: ["a", "b", "c", "d"], correctIndex: 0 };
@@ -162,5 +165,85 @@ describe("notes quizzes", () => {
     expect(stored?.notesOrigin).toEqual(notesOrigin);
     expect(stored?.items[0]?.notePassage).toEqual(notePassage);
     expect(stored?.sourceId).toBeUndefined();
+  });
+});
+
+describe("makeQuizCards", () => {
+  const fallback = { name: "Quiz kartları", nameEn: "Quiz cards" };
+  afterEach(async () => {
+    await Promise.all([db.quizSessions.clear(), db.decks.clear(), db.flashcards.clear(), db.sources.clear()]);
+  });
+
+  async function missedQuiz(input: Partial<Parameters<typeof createQuizSession>[0]> = {}) {
+    const session = await createQuizSession({ workspaceId: "ws", items: [mcq("q0"), mcq("q1")], ...input });
+    await saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 1 });
+    await saveQuizAnswer(session.id, 1, { kind: "mcq", selectedIndex: 0 });
+    return session;
+  }
+
+  it("saves a missed question with everything the quiz knows, once", async () => {
+    const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Optik" });
+    const session = await missedQuiz({
+      sourceId: source.id,
+      langMode: "tr",
+      items: [{ ...mcq("q0"), sourceChunkId: "c1", sourceSection: "Giriş" }, mcq("q1")],
+    });
+
+    expect(await makeQuizCards(session.id, [0, 1], fallback)).toEqual({ added: 1, decks: [{ name: "Optik" }] });
+    expect(await makeQuizCards(session.id, [0], fallback)).toEqual({ added: 0, decks: [] });
+
+    const cards = await listFlashcardsByWorkspace("ws");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      question: "q0", answer: "a", sourceId: source.id, chunkId: "c1", langMode: "tr",
+      citations: [{ sourceId: source.id, section: "Giriş" }],
+      generatedFrom: { kind: "quiz", quizSessionId: session.id, chunkIds: ["c1"] },
+    });
+  });
+
+  it("does not duplicate when clicked twice at once", async () => {
+    const session = await missedQuiz();
+    await Promise.all([makeQuizCards(session.id, [0], fallback), makeQuizCards(session.id, [0], fallback)]);
+    expect(await listFlashcardsByWorkspace("ws")).toHaveLength(1);
+    expect((await listDecksByWorkspace("ws")).map((d) => d.name)).toEqual(["Quiz kartları"]);
+  });
+
+  it("makes a card for each of two questions that start with the same sentence", async () => {
+    const stem = "Aşağıdakilerden hangisi doğrudur?";
+    const session = await createQuizSession({
+      workspaceId: "ws",
+      items: [["a", "b"], ["c", "d"]].map((choices) => ({ kind: "mcq", q: stem, choices, correctIndex: 0 })),
+    });
+    await saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 1 });
+    await saveQuizAnswer(session.id, 1, { kind: "mcq", selectedIndex: 1 });
+    expect((await makeQuizCards(session.id, [0, 1], fallback)).added).toBe(2);
+  });
+
+  it("does not add the same question again after a retry of the quiz", async () => {
+    const first = await missedQuiz();
+    await makeQuizCards(first.id, [0], fallback);
+    const retry = await missedQuiz();
+    expect((await makeQuizCards(retry.id, [0], fallback)).added).toBe(0);
+    expect(await listFlashcardsByWorkspace("ws")).toHaveLength(1);
+  });
+
+  it("reuses the deck the source's cards are already in", async () => {
+    const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Optik" });
+    const deck = await createDeck({ workspaceId: "ws", name: "Sınav", color: "x" });
+    await createFlashcard({ workspaceId: "ws", deckId: deck.id, sourceId: source.id, question: "eski", answer: "e" });
+    const session = await missedQuiz({ sourceId: source.id });
+
+    expect(await makeQuizCards(session.id, [0], fallback)).toEqual({ added: 1, decks: [{ name: "Sınav" }] });
+  });
+
+  it("names the deck after the notes folder and keeps the passage", async () => {
+    const notePassage = { id: "n1", path: "Fizik/Giriş.md", line: 2, text: "Foton" };
+    const notesOrigin = { folderId: "f", folderPath: "Kasa/Fizik", noteIds: ["n1"], presetId: "anthropic" };
+    const session = await missedQuiz({ items: [{ ...mcq("q0"), notePassage }, mcq("q1")], notesOrigin });
+
+    expect((await makeQuizCards(session.id, [0], fallback)).decks).toEqual([{ name: "Fizik" }]);
+    expect((await listFlashcardsByWorkspace("ws"))[0]).toMatchObject({
+      notePassages: [notePassage], generatedFrom: { notes: notesOrigin },
+    });
   });
 });

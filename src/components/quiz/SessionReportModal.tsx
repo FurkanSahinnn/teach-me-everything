@@ -146,8 +146,8 @@ export function SessionReportModal({
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden />
               {pick(
-                "Zayıflıklar için kart üret",
-                "Generate cards for weak spots",
+                "Yapay zekâyla zayıf konulardan yeni kartlar üret",
+                "Generate more cards with AI for weak spots",
               )}
             </Button>
           ) : null}

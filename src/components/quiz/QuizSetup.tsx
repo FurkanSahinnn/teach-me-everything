@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { defaultContentLangMode, deriveGenLocale, resolveBilingualPair, type ContentLangMode } from "@/lib/ai/content-language";
 import { findChatOption } from "@/lib/ai/model-options";
-import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset, resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
 import type { QuizMode } from "@/lib/ai/prompts/quiz-gen";
 import { runQuizGen, QuizGenError } from "@/lib/ai/quiz-gen";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
@@ -50,6 +50,11 @@ export function QuizSetup({
   const [langMode, setLangMode] = useState<ContentLangMode>(() => defaultContentLangMode(aiResponseLocale, globalLocale));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const chatOption = findChatOption(usePrefs((state) => state.modelBindings.chat));
+  const model = chatOption?.label ?? pick("seçili model", "your selected model");
+  const costNote = chatOption && resolvePresetEndpoint(chatOption.presetId).keyless
+    ? pick(`Sorular AI ile hazırlanır (${model}).`, `Questions are made with AI (${model}).`)
+    : pick(`Sorular AI ile hazırlanır (${model}); sağlayıcın kullanım ücreti alabilir.`, `Questions are made with AI (${model}); your provider may charge for it.`);
   const selectedSource = readySources.find((source) => source.id === sourceId) ?? readySources[0];
   const modeNames = {
     mcq: [pick("Çoktan seçmeli", "Multiple choice"), pick("Bir seçenek seç ve yanıtını kontrol et.", "Select an option and check your answer.")],
@@ -309,6 +314,7 @@ export function QuizSetup({
                   </select>
                 </label>
               </div>
+              <p className="text-xs text-ink-3">{costNote}</p>
               {err ? <p role="alert" className="rounded-xl border border-err/30 bg-err/10 p-3 text-sm text-ink">{err}</p> : null}
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-4">
                 {busy ? <Button variant="ghost" size="sm" onClick={() => controller.current?.abort()}>{pick("İptal", "Cancel")}</Button> : null}
