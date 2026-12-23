@@ -169,9 +169,5 @@ export function parseLessonNoteOutput(raw: string): ParsedLessonNote {
   if (!contentMarkdown) {
     throw new Error("lesson-note: contentMarkdown is required");
   }
-  const sourceRefs = parseSourceRefs(parsed.sourceRefs);
-  if (sourceRefs.length === 0) {
-    throw new Error("lesson-note: at least one valid sourceRefs item is required");
-  }
-  return { title, contentMarkdown, sourceRefs };
+  return { title, contentMarkdown, sourceRefs: parseSourceRefs(parsed.sourceRefs) };
 }

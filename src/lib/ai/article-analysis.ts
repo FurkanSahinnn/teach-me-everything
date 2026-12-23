@@ -11,6 +11,7 @@ import {
   buildSynthesizeSystem,
   buildBriefSystem,
 } from "@/lib/ai/prompts/article-analysis";
+import { isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatRequest,
@@ -86,7 +87,8 @@ export class ArticleAnalysisError extends Error {
       | "no_credential"
       | "unknown_model"
       | "all_stages_failed"
-      | "aborted",
+      | "aborted"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -96,11 +98,13 @@ export class ArticleAnalysisError extends Error {
 
 // Internal marker for a stage whose stream/parse failed (non-fatal). Caught at
 // the stage boundary and converted into a draft fallback. Never escapes.
-class StageError extends Error {}
+class StageError extends Error {
+  truncated = false;
+}
 
 // Default per-stage output cap. Lean stages (Map section summaries, Synthesize
 // orientation, Reflection) fit comfortably here.
-const STAGE_MAX_TOKENS = 4096;
+const STAGE_MAX_TOKENS = 8192;
 // Larger cap for the JSON-heavy stages whose output realistically exceeds 4k
 // tokens on a dense paper: Reduce (six claim arrays with verbatim citations),
 // Critique (five prose axes + assumptions + reproducibility), and Glossary
@@ -232,6 +236,13 @@ export async function runArticleBrief(
   const coverage = { includedChunks: window.includedChunks, omittedChunks: window.omittedChunks };
   let revealedSections = -1;
   let lastPreview = "";
+  // The writer call has nothing to degrade to, so a cut-off brief is an error.
+  const asRunError = (err: unknown): never => {
+    if (err instanceof StageError && err.truncated) {
+      throw new ArticleAnalysisError("truncated", truncatedOutputMessage(targetLang === "tr" ? "tr" : "en"));
+    }
+    throw err;
+  };
   const out = await callStage(
     writer,
     buildBriefSystem({ articleText: window.text, targetLang, sectionSummaries: summaries, minimumWords }),
@@ -255,7 +266,7 @@ export async function runArticleBrief(
         args.onStreamText?.(preview);
       }
     } : undefined,
-  );
+  ).catch(asRunError);
   args.onStreamText?.("");
   accrue(out);
   let brief = materializeBrief(out.value, quoteIndex, coverage);
@@ -480,12 +491,14 @@ async function callStage<T>(
     // A buffer cut off at the output cap yields unbalanced braces → "no_json".
     // Surface that as a distinct, diagnosable reason instead of looking like
     // malformed model output, so the draft cause is clear in fallbackReason.
-    const truncated = drained.stopReason === "max_tokens";
-    throw new StageError(
+    const truncated = isOutputTruncated(drained.stopReason);
+    const error = new StageError(
       truncated
         ? "output truncated (max_tokens)"
         : `${parsed.reason}${parsed.detail ? `: ${parsed.detail}` : ""}`,
     );
+    error.truncated = truncated;
+    throw error;
   }
   return { value: parsed.value, usage: drained.usage, model: drained.model };
 }

@@ -1,3 +1,4 @@
+import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import type { SystemBlock } from "@/lib/ai/providers/types";
 import type { ChunkRecord, SourceRecord, WorkspaceRecord } from "@/lib/db/types";
 import type { CurriculumItemRecord, StudySourceRef } from "@/lib/study/types";
@@ -30,6 +31,8 @@ export type ParsedCurriculumItem = Pick<
   | "estimatedMinutes"
 > & {
   parentTitle?: string | undefined;
+  /** Ties a refined item back to the draft item whose sources it keeps. */
+  draftId?: string | undefined;
 };
 
 export type ParsedCurriculum = {
@@ -55,6 +58,7 @@ const RULES_EN = (maxItems: number): string =>
     "- Keep the draft grounded: rename, reorder, clarify objectives, prerequisites, and minutes; do not invent unsupported topics.",
     "- Each item must include `title`, `objective`, `sourceRefs`, and `estimatedMinutes`.",
     "- `sourceRefs` must reference the provided source ids. The app will preserve the original draft chunk ids.",
+    "- Copy each item's `draftId` unchanged from <draft_curriculum>. Items without a matching `draftId` are discarded.",
     "- `prerequisites` should list earlier topic titles, not vague concepts.",
     "- Output ONLY the JSON object below. No markdown fences, no commentary.",
   ].join("\n");
@@ -69,6 +73,7 @@ const RULES_TR = (maxItems: number): string =>
     "- Taslağı kaynaklara bağlı tut: yeniden adlandır, sırala, objective/prerequisite/dakika alanlarını netleştir; desteksiz konu uydurma.",
     "- Her item `title`, `objective`, `sourceRefs` ve `estimatedMinutes` içermeli.",
     "- `sourceRefs` verilen source id'lerine referans vermeli. Uygulama orijinal taslak chunk id'lerini koruyacak.",
+    "- Her item'ın `draftId` değerini <draft_curriculum> içinden aynen kopyala. Eşleşen `draftId` taşımayan item atılır.",
     "- `prerequisites` önceki konu başlıklarını listelemeli, belirsiz kavramları değil.",
     "- SADECE aşağıdaki JSON objesini üret. Markdown fence veya açıklama ekleme.",
   ].join("\n");
@@ -80,6 +85,7 @@ const SCHEMA = [
   '  "level": "beginner | intermediate | advanced | string",',
   '  "items": [',
   "    {",
+  '      "draftId": "d1",',
   '      "title": "string",',
   '      "objective": "string",',
   '      "parentTitle": "string",',
@@ -167,7 +173,7 @@ export function buildCurriculumSystem(input: CurriculumPromptInput): SystemBlock
           JSON.stringify(
             {
               items: input.draftItems.map((item, index) => ({
-                draftIndex: index,
+                draftId: item.draftId ?? `d${index + 1}`,
                 title: item.title,
                 objective: item.objective,
                 sourceRefs: item.sourceRefs,
@@ -258,11 +264,16 @@ export function parseCurriculumOutput(raw: string): ParsedCurriculum {
   try {
     parsed = JSON.parse(jsonText);
   } catch {
-    const lastBrace = jsonText.lastIndexOf("}");
-    if (lastBrace === -1) {
-      throw new Error("curriculum: response is not valid JSON");
+    try {
+      parsed = JSON.parse(jsonText.slice(0, jsonText.lastIndexOf("}") + 1));
+    } catch {
+      const salvaged = salvageArrayItems(jsonText, "items");
+      if (salvaged.length === 0) {
+        throw new Error("curriculum: response is not valid JSON");
+      }
+      const title = /"title"\s*:\s*("(?:\\.|[^"\\])*")/.exec(jsonText)?.[1];
+      parsed = { ...(title ? { title: JSON.parse(title) as string } : {}), items: salvaged };
     }
-    parsed = JSON.parse(jsonText.slice(0, lastBrace + 1));
   }
   if (!isPlainObject(parsed)) {
     throw new Error("curriculum: response is not an object");
@@ -290,6 +301,8 @@ export function parseCurriculumOutput(raw: string): ParsedCurriculum {
     };
     const parentTitle = asString(rawItem.parentTitle);
     if (parentTitle) item.parentTitle = parentTitle;
+    const draftId = asString(rawItem.draftId);
+    if (draftId) item.draftId = draftId;
     items.push(item);
   }
 

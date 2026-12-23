@@ -68,7 +68,7 @@ export class CrossAnalysisError extends Error {
 // Contradiction output is a compact ref list; synthesis is prose-heavy across
 // up to four papers and needs the headroom (a truncated buffer becomes an
 // unparseable draft).
-const CONTRADICTION_MAX_TOKENS = 4096;
+const CONTRADICTION_MAX_TOKENS = 8192;
 const SYNTHESIS_MAX_TOKENS = 8192;
 
 export type CrossAnalysisStageEvent =

@@ -79,3 +79,15 @@ describe("PRICING list prices", () => {
     expect(PRICING[model]).toEqual(expected);
   });
 });
+
+describe("dated model ids", () => {
+  const usage = { input_tokens: 1_000_000 };
+
+  it.each([
+    ["claude-sonnet-4-6-20260115", "claude-sonnet-4-6"],
+    ["gpt-5-mini-2026-01-01", "gpt-5-mini"],
+  ])("prices %s like %s", (dated, base) => {
+    expect(computeCostUsd(dated, usage)).toBe(computeCostUsd(base, usage));
+    expect(computeCostUsd(dated, usage)).toBeGreaterThan(0);
+  });
+});

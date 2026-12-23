@@ -8,7 +8,7 @@
 
 import { resolveBilingualPair } from "@/lib/ai/content-language";
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import {
   buildConceptExtractSystem,
@@ -17,6 +17,7 @@ import {
   type RawConcept,
   type RawEdge,
 } from "@/lib/ai/prompts/concept-extract";
+import { LONG_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
@@ -163,6 +164,8 @@ export type ExtractConceptsArgs = {
   // Caller-supplied source records (the runner only needs title/type for the
   // prompt header). Keeps the runner Dexie-free for tests if needed.
   sources: Pick<SourceRecord, "id" | "title" | "titleEn" | "author" | "type">[];
+  /** Waits before each retry of a rate-limited or failed call. */
+  retryDelaysMs?: readonly number[];
   // Optional progress callback (chunkBatchIndex / totalBatches).
   onProgress?: (done: number, total: number) => void;
 };
@@ -176,6 +179,11 @@ export type ExtractConceptsResult = {
   // "both" mode: true when the translation pass left some concepts untranslated
   // (kept in the source language). The modal surfaces an info toast.
   translatePartial: boolean;
+  // True when some batches failed: the graph covers only the finished ones and
+  // was merged into the existing graph instead of replacing it.
+  partial: boolean;
+  completedBatches: number;
+  totalBatches: number;
 };
 
 class ConceptExtractError extends Error {
@@ -186,8 +194,11 @@ class ConceptExtractError extends Error {
       | "parse_error"
       | "no_concepts"
       | "no_chunks"
-      | "aborted",
+      | "aborted"
+      | "truncated",
     message: string,
+    /** HTTP status of a provider failure, used to decide on retries. */
+    public readonly status?: number,
   ) {
     super(message);
     this.name = "ConceptExtractError";
@@ -197,12 +208,41 @@ class ConceptExtractError extends Error {
 export { ConceptExtractError };
 
 const BATCH_SIZE = 32;
+const RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000];
+const MAX_RETRY_AFTER_MS = 60_000;
+
+// Stream errors carry no headers, so a Retry-After can only come in the text.
+function retryAfterMs(message: string): number | undefined {
+  const match = /(?:retry[- ]after|try again in)\D{0,10}?(\d+(?:\.\d+)?)\s*(ms)?/i.exec(message);
+  if (!match) return undefined;
+  const value = Number(match[1]) * (match[2] ? 1 : 1000);
+  return Math.min(value, MAX_RETRY_AFTER_MS);
+}
+
+function isTransient(status: number | undefined): boolean {
+  return status === 429 || status === 0 || (status !== undefined && status >= 500);
+}
+
+async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal?.aborted) {
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal?.addEventListener("abort", done, { once: true });
+    });
+  }
+  if (signal?.aborted) throw new ConceptExtractError("aborted", "Extraction aborted");
+}
 
 export function estimateConceptExtractCost(
   model: string,
   usage: Usage,
 ): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -277,9 +317,7 @@ async function streamOneBatch(
             : "Please produce the concept graph for the source above, conforming to the schema.",
       },
     ],
-    // Concepts (~30) × ~30 tokens each + edges (~40) × ~25 tokens each ≈
-    // ~2000 output tokens; floor of 1500 protects single-chunk runs.
-    maxTokens: 4000,
+    maxTokens: LONG_OUTPUT_TOKENS,
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -287,6 +325,7 @@ async function streamOneBatch(
   let buffer = "";
   let model = upstreamModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -296,10 +335,12 @@ async function streamOneBatch(
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new ConceptExtractError(
           "stream_error",
           `Provider error ${event.status}: ${event.message}`,
+          event.status,
         );
       } else if (event.kind === "abort") {
         throw new ConceptExtractError("aborted", "Extraction aborted");
@@ -317,6 +358,9 @@ async function streamOneBatch(
   try {
     parsed = parseConceptExtractOutput(buffer);
   } catch (err) {
+    if (isOutputTruncated(stopReason)) {
+      throw new ConceptExtractError("truncated", truncatedOutputMessage(args.locale));
+    }
     throw new ConceptExtractError(
       "parse_error",
       err instanceof Error ? err.message : String(err),
@@ -369,13 +413,16 @@ export async function extractConcepts(
   const aggUsage: Usage = {};
   let modelId = args.modelId;
   const chunkSourceById = new Map<string, string>();
+  const retryDelays = args.retryDelaysMs ?? RETRY_DELAYS_MS;
+  let completedBatches = 0;
+  let failure: unknown;
   for (let i = 0; i < batches.length; i += 1) {
     const b = batches[i];
     if (!b) continue;
     if (args.signal?.aborted) {
       throw new ConceptExtractError("aborted", "Extraction aborted");
     }
-    const out = await streamOneBatch({
+    const batchArgs = {
       apiKey: args.apiKey,
       ...(args.authKind ? { authKind: args.authKind } : {}),
       modelId: args.modelId,
@@ -387,7 +434,29 @@ export async function extractConcepts(
       chunks: b.chunks,
       ...(args.maxConcepts !== undefined ? { maxConcepts: args.maxConcepts } : {}),
       ...(args.signal ? { signal: args.signal } : {}),
-    });
+    };
+    let out: Awaited<ReturnType<typeof streamOneBatch>> | undefined;
+    for (let attempt = 0; !out; attempt += 1) {
+      try {
+        out = await streamOneBatch(batchArgs);
+      } catch (err) {
+        if (!(err instanceof ConceptExtractError)) throw err;
+        if (err.code === "aborted" || err.code === "unknown_model") throw err;
+        const delay = retryDelays[attempt];
+        if (!isTransient(err.status) || delay === undefined) {
+          failure = err;
+          break;
+        }
+        await sleep(retryAfterMs(err.message) ?? delay, args.signal);
+      }
+    }
+    if (!out) {
+      // Rate, quota and credential failures would repeat on every later batch.
+      const { status } = failure as ConceptExtractError;
+      if (status === 401 || status === 402 || status === 403 || status === 429) break;
+      continue;
+    }
+    completedBatches += 1;
     // Ranges such as #0 recur in every source. Resolve them while the source
     // and exact set of prompt chunks are still known, before deduping.
     const refs = new Map<string, string>();
@@ -422,6 +491,9 @@ export async function extractConcepts(
     modelId = out.model;
     args.onProgress?.(i + 1, batches.length);
   }
+
+  if (completedBatches === 0 && failure) throw failure;
+  const partial = completedBatches < batches.length;
 
   const deduped = dedupeRawConcepts(concepts);
   if (deduped.length === 0) {
@@ -540,10 +612,12 @@ export async function extractConcepts(
   if (args.signal?.aborted) {
     throw new ConceptExtractError("aborted", "Extraction aborted");
   }
-  const persisted = args.sourceId
+  // A partial run must not replace a fuller graph built earlier.
+  const merge = args.sourceId !== undefined || partial;
+  const persisted = merge
     ? await mergeWorkspaceGraph(args.workspaceId, conceptRecords, edgeRecords)
     : { concepts: conceptRecords, edges: edgeRecords };
-  if (!args.sourceId) await replaceWorkspaceGraph(args.workspaceId, conceptRecords, edgeRecords);
+  if (!merge) await replaceWorkspaceGraph(args.workspaceId, conceptRecords, edgeRecords);
 
   return {
     ...persisted,
@@ -551,5 +625,8 @@ export async function extractConcepts(
     estimatedCostUsd: estimateConceptExtractCost(modelId, aggUsage),
     model: modelId,
     translatePartial,
+    partial,
+    completedBatches,
+    totalBatches: batches.length,
   };
 }

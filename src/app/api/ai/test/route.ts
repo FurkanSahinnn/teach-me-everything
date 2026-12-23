@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getPreset } from "@/lib/ai/providers/presets";
 import type { CloudProviderId, ProviderPreset } from "@/lib/ai/providers/types";
 
+import { redact, rejectCrossOrigin } from "../_lib/guard";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -24,6 +26,9 @@ function bad(status: number, message: string): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   let body: TestRequest;
   try {
     body = (await req.json()) as TestRequest;
@@ -111,7 +116,7 @@ async function testAnthropic(
       `HTTP ${upstream.status}`;
     return NextResponse.json({
       ok: false,
-      error: errMsg,
+      error: redact(errMsg, key),
       status: upstream.status,
       latencyMs,
     } satisfies TestResult);
@@ -174,7 +179,7 @@ async function testOpenAICompat(preset: ProviderPreset, key: string): Promise<Re
       `HTTP ${upstream.status}`;
     return NextResponse.json({
       ok: false,
-      error: errMsg,
+      error: redact(errMsg, key),
       status: upstream.status,
       latencyMs,
     } satisfies TestResult);
@@ -243,7 +248,7 @@ async function testGemini(preset: ProviderPreset, key: string): Promise<Response
       `HTTP ${upstream.status}`;
     return NextResponse.json({
       ok: false,
-      error: errMsg,
+      error: redact(errMsg, key),
       status: upstream.status,
       latencyMs,
     } satisfies TestResult);
@@ -294,7 +299,7 @@ async function testOpenRouter(preset: ProviderPreset, key: string): Promise<Resp
       `HTTP ${upstream.status}`;
     return NextResponse.json({
       ok: false,
-      error: errMsg,
+      error: redact(errMsg, key),
       status: upstream.status,
       latencyMs,
     } satisfies TestResult);
@@ -346,7 +351,7 @@ async function testFirecrawl(key: string): Promise<Response> {
       `HTTP ${upstream.status}`;
     return NextResponse.json({
       ok: false,
-      error: errMsg,
+      error: redact(errMsg, key),
       status: upstream.status,
       latencyMs,
     } satisfies TestResult);

@@ -11,6 +11,7 @@ import {
   type ChatProxyBody,
 } from "@/lib/ai/upstream/chat-request";
 import type { AnthropicTool, AnthropicToolChoice } from "../tools";
+import { INCOMPLETE_STREAM_MESSAGE, parseSSE } from "./sse";
 import { toProviderTools } from "./tool-translator";
 import {
   ProviderError,
@@ -31,7 +32,10 @@ const SSE_MIME = "text/event-stream";
 
 type GeminiPart =
   | { text: string }
-  | { functionCall: { name: string; args: Record<string, unknown> } }
+  | {
+      functionCall: { name: string; args: Record<string, unknown> };
+      thoughtSignature?: string;
+    }
   | {
       functionResponse: {
         name: string;
@@ -52,6 +56,7 @@ type GeminiStreamPayload = {
   usageMetadata?: {
     promptTokenCount?: number;
     candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
   };
   promptFeedback?: {
     blockReason?: string;
@@ -65,6 +70,20 @@ type GeminiErrorBody = {
     status?: string;
   };
 };
+
+// Thinking models reject a follow-up whose function call lost its signature.
+// The shared message type has no slot for it, so it is kept here by call id
+// for as long as the tool loop can need it.
+const thoughtSignatures = new Map<string, string>();
+const MAX_THOUGHT_SIGNATURES = 500;
+
+function rememberThoughtSignature(id: string, signature: string): void {
+  thoughtSignatures.set(id, signature);
+  if (thoughtSignatures.size > MAX_THOUGHT_SIGNATURES) {
+    const oldest = thoughtSignatures.keys().next().value;
+    if (oldest !== undefined) thoughtSignatures.delete(oldest);
+  }
+}
 
 export class GeminiChatProvider implements ChatProvider {
   readonly id: ProviderId;
@@ -87,8 +106,9 @@ export class GeminiChatProvider implements ChatProvider {
     const providerId = this.id;
 
     async function* run(): AsyncGenerator<StreamEvent> {
+      const isCustom = providerId.startsWith("custom:");
+      // A custom endpoint is dialled directly: the web proxy does not know it.
       const isTauri = isTauriEnvWithOverride();
-      void preset;
 
       // Body shape posted into the proxy; the shared builder reuses the
       // same shape for the direct-upstream Tauri path.
@@ -97,7 +117,7 @@ export class GeminiChatProvider implements ChatProvider {
         proxyBody = {
           provider: providerId,
           model: req.model,
-          ...buildGeminiBody(req, providerId),
+          ...buildGeminiBody(req),
         };
       } catch (err) {
         yield {
@@ -112,8 +132,8 @@ export class GeminiChatProvider implements ChatProvider {
       let headers: Record<string, string>;
       let body: string;
 
-      if (isTauri) {
-        const built = buildChatUpstream(proxyBody, req.apiKey);
+      if (isTauri || isCustom) {
+        const built = buildChatUpstream(proxyBody, req.apiKey, isCustom ? preset : undefined);
         if (!built.ok) {
           yield {
             kind: "error",
@@ -269,8 +289,14 @@ export async function* consumeGeminiStream(
         if (typeof payload.usageMetadata.promptTokenCount === "number") {
           usage.input_tokens = payload.usageMetadata.promptTokenCount;
         }
-        if (typeof payload.usageMetadata.candidatesTokenCount === "number") {
-          usage.output_tokens = payload.usageMetadata.candidatesTokenCount;
+        const { candidatesTokenCount, thoughtsTokenCount } = payload.usageMetadata;
+        if (
+          typeof candidatesTokenCount === "number" ||
+          typeof thoughtsTokenCount === "number"
+        ) {
+          // Thinking tokens are billed as output but reported separately.
+          usage.output_tokens =
+            (candidatesTokenCount ?? 0) + (thoughtsTokenCount ?? 0);
         }
       }
 
@@ -283,12 +309,11 @@ export async function* consumeGeminiStream(
             const idx = toolIndex++;
             const name = part.functionCall.name;
             const args = part.functionCall.args ?? {};
-            yield {
-              kind: "tool_start",
-              index: idx,
-              id: `gemini-${synthId()}`,
-              name,
-            };
+            const id = `gemini-${synthId()}`;
+            if (part.thoughtSignature) {
+              rememberThoughtSignature(id, part.thoughtSignature);
+            }
+            yield { kind: "tool_start", index: idx, id, name };
             yield {
               kind: "tool_input_delta",
               index: idx,
@@ -304,6 +329,10 @@ export async function* consumeGeminiStream(
       }
     }
 
+    if (signal.aborted) {
+      yield { kind: "abort" };
+      return;
+    }
     if (!started) {
       yield { kind: "start", model, usage: { ...usage } };
     }
@@ -317,6 +346,11 @@ export async function* consumeGeminiStream(
         toolIndex > 0 ? "tool_use" : normalizeStopReason(lastFinishReason),
       usage: { ...usage },
     };
+    // The last chunk of a complete answer always carries a finishReason.
+    if (!lastFinishReason) {
+      yield { kind: "error", status: 0, message: INCOMPLETE_STREAM_MESSAGE };
+      return;
+    }
     yield { kind: "stop" };
   } catch (err) {
     if (signal.aborted) {
@@ -333,7 +367,6 @@ export async function* consumeGeminiStream(
 
 function buildGeminiBody(
   req: ChatRequest,
-  providerId: ProviderId,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     contents: convertMessages(req.messages),
@@ -347,7 +380,7 @@ function buildGeminiBody(
 
   if (req.tools && req.tools.length > 0) {
     body.tools = [
-      { functionDeclarations: toProviderTools(providerId, req.tools) as AnthropicTool[] },
+      { functionDeclarations: toProviderTools("google-gemini", req.tools) as AnthropicTool[] },
     ];
   }
 
@@ -386,8 +419,10 @@ function convertMessages(messages: ChatMessage[]): GeminiContent[] {
       if (block.type === "text") {
         modelParts.push({ text: block.text });
       } else if (block.type === "tool_use") {
+        const signature = thoughtSignatures.get(block.id);
         modelParts.push({
           functionCall: { name: block.name, args: block.input },
+          ...(signature ? { thoughtSignature: signature } : {}),
         });
       } else if (block.type === "tool_result") {
         const name = toolNameById.get(block.tool_use_id) ?? "";
@@ -451,34 +486,6 @@ function synthId(): string {
     return crypto.randomUUID();
   }
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
-}
-
-type SSEFrame = { event: string; data: string };
-
-async function* parseSSE(
-  body: ReadableStream<Uint8Array>,
-): AsyncGenerator<SSEFrame> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf("\n\n")) !== -1) {
-      const raw = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      yield { event, data: dataLines.join("\n") };
-    }
-  }
 }
 
 function mergeSignals(a: AbortSignal, b: AbortSignal): AbortSignal {

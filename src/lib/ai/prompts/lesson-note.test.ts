@@ -77,11 +77,12 @@ describe("parseLessonNoteOutput", () => {
 
   it("throws when note body or valid source refs are missing", () => {
     expect(() => parseLessonNoteOutput("not json")).toThrow(/no JSON/);
-    expect(() =>
-      parseLessonNoteOutput(
-        JSON.stringify({ title: "T", contentMarkdown: "Body", sourceRefs: [] }),
-      ),
-    ).toThrow(/sourceRefs/);
+    // The lesson itself is kept; the caller knows which sources it was made from.
+    for (const sourceRefs of [[], undefined, "src_1"]) {
+      expect(
+        parseLessonNoteOutput(JSON.stringify({ title: "T", contentMarkdown: "Body", sourceRefs })),
+      ).toEqual({ title: "T", contentMarkdown: "Body", sourceRefs: [] });
+    }
     expect(() =>
       parseLessonNoteOutput(
         JSON.stringify({ title: "T", contentMarkdown: "", sourceRefs: [{ sourceId: "s" }] }),

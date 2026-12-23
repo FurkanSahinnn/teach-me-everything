@@ -10,9 +10,11 @@ import type {
   ResearchPreset,
   ResearchProviderId,
 } from "@/lib/research/providers/types";
-import { getWebSearchAdapter } from "./web-search/adapter";
+import { usePrefs } from "@/stores/prefs";
+import { chatSupportsWebSearch, getWebSearchAdapter } from "./web-search/adapter";
 import type { WebSearchCapability } from "./web-search/types";
-import { PRICING } from "./pricing";
+import { findModelPricing } from "./pricing";
+import { customPreset } from "./providers/custom-preset";
 import {
   listEmbedPresets,
   type EmbedPreset,
@@ -116,6 +118,11 @@ export function badgesForResearch(preset: ResearchPreset): CapabilityBadge[] {
   return badges;
 }
 
+function customPresets(): ProviderPreset[] {
+  // Optional chaining: several callers' tests mock the store partially.
+  return (usePrefs.getState?.().customEndpoints ?? []).map(customPreset);
+}
+
 function chatOrderRank(preset: ProviderPreset): number {
   // native-tool first, json-tool second, custom: last (handled before this
   // ranks). toolUse "none" sits between json and custom so degraded-but-valid
@@ -149,9 +156,8 @@ export function listChatOptions(opts?: {
   requireToolUse?: boolean;
 }): ChatOption[] {
   const requireToolUse = opts?.requireToolUse === true;
-  const presets = listPresets()
+  const presets = [...listPresets(), ...customPresets()]
     .filter((p) => p.kind === "chat" || p.kind === "both")
-    .filter((p) => !String(p.id).startsWith("custom:"))
     .filter((p) => (requireToolUse ? p.capabilities.toolUse !== "none" : true))
     .slice()
     .sort((a, b) => {
@@ -163,7 +169,7 @@ export function listChatOptions(opts?: {
 
   return presets.map((p) => {
     const modelId = p.defaultModels.chat ?? String(p.id);
-    const adapter = getWebSearchAdapter(p.id);
+    const adapter = chatSupportsWebSearch(p.id) ? getWebSearchAdapter(p.id) : null;
     return {
       id: encodeChatModelBinding(p.id, modelId),
       modelId,
@@ -285,7 +291,8 @@ export function findChatOption(modelId: string): ChatOption | undefined {
 export function getProviderChatModels(
   presetId: ProviderId,
 ): ModelDescriptor[] {
-  const preset = getPreset(presetId);
+  const preset =
+    getPreset(presetId) ?? customPresets().find((p) => p.id === presetId);
   if (!preset) return [];
   if (preset.availableModels && preset.availableModels.length > 0) {
     return preset.availableModels;
@@ -317,7 +324,7 @@ export const MODEL_TIER_LABEL: Record<ModelTier, { tr: string; en: string }> = {
  * local) and `null` when pricing is unknown so callers can hide the chip.
  */
 export function formatModelPriceLabel(modelId: string): string | null {
-  const price = PRICING[modelId];
+  const price = findModelPricing(modelId);
   if (!price) return null;
   if (price.input === 0 && price.output === 0) return "Free";
   // Always show cents — rounding $3.50 → "$4/M" mislabels several models.

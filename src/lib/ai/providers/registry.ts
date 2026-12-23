@@ -4,6 +4,7 @@ import { getAnthropicOAuthChatProvider } from "./anthropic-oauth";
 import { ClaudeCliChatProvider } from "./claude-cli";
 import { CodexCliChatProvider } from "./codex-cli";
 import { OpencodeCliChatProvider } from "./opencode-cli";
+import { customPreset } from "./custom-preset";
 import { CohereEmbedProvider } from "./embed-cohere";
 import { GeminiEmbedProvider } from "./embed-gemini";
 import { HuggingFaceEmbedProvider } from "./embed-hf";
@@ -38,28 +39,7 @@ function synthesizeCustomPreset(id: ProviderId): ProviderPreset | undefined {
   const epId = id.slice("custom:".length);
   const ep = findCustomEndpoint(epId);
   if (!ep) return undefined;
-  return {
-    id,
-    label: ep.label,
-    family: ep.family,
-    kind: "chat",
-    baseUrl: ep.baseUrl,
-    // Bearer is the lowest-common-denominator that openai-compat and most
-    // self-hosted gateways accept; an empty key is omitted by the adapter.
-    auth: { kind: "bearer" },
-    capabilities: {
-      cacheControl: false,
-      // toolUse defaults to "json" because we cannot probe the model's true
-      // capability — JSON-via-prompt is the safe fallback. The flashcard tool
-      // path will degrade gracefully (3.2.E) instead of erroring out.
-      toolUse: "json",
-      streaming: true,
-      vision: false,
-    },
-    defaultModels: { chat: "local-model" },
-    freeTier: isLocalUrl(ep.baseUrl),
-    docsUrl: "",
-  };
+  return customPreset(ep);
 }
 
 function constructChatProvider(id: ProviderId): ChatProvider {
@@ -118,12 +98,12 @@ function constructEmbedProvider(id: ProviderId): EmbedProvider {
 
   // Custom endpoints (custom:xxx) — synthesize from prefs and route through
   // the openai-compat adapter; isLocal bypasses the proxy at adapter layer.
-  const customPreset = synthesizeCustomPreset(id);
-  if (customPreset) {
+  const endpointPreset = synthesizeCustomPreset(id);
+  if (endpointPreset) {
     return new OpenAICompatEmbedProvider({
       providerId: id,
-      baseUrl: customPreset.baseUrl,
-      isLocal: isLocalUrl(customPreset.baseUrl),
+      baseUrl: endpointPreset.baseUrl,
+      isLocal: isLocalUrl(endpointPreset.baseUrl),
     });
   }
 

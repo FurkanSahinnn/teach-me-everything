@@ -182,3 +182,33 @@ describe("topKChunks", () => {
     expect(result.skippedCount).toBe(1);
   });
 });
+
+describe("topKChunks across embedding models", () => {
+  const query = vec([1, 0, 0]);
+  const tagged = (index: number, provider: string, model: string): ChunkRecord => ({
+    ...chunk(index, vec([1, 0, 0]), 100, 3),
+    embeddingProvider: provider,
+    embeddingModel: model,
+  });
+
+  it("skips same-dimension vectors from a model other than the stated query model", () => {
+    const result = topKChunks({
+      queryEmbedding: query,
+      chunks: [tagged(0, "openai", "a"), tagged(1, "voyage", "b"), tagged(2, "openai", "c")],
+      queryProvider: "openai",
+      queryModel: "a",
+    });
+    expect(result.chunks.map((r) => r.chunk.id)).toEqual(["c0"]);
+    expect(result.skippedCount).toBe(2);
+  });
+
+  it("infers the query model from the first tagged chunk, as the callers do", () => {
+    const result = topKChunks({
+      queryEmbedding: query,
+      chunks: [chunk(0, vec([1, 0, 0])), tagged(1, "voyage", "b"), tagged(2, "openai", "a")],
+    });
+    // Untagged legacy rows stay eligible.
+    expect(result.chunks.map((r) => r.chunk.id)).toEqual(["c0", "c1"]);
+    expect(result.skippedCount).toBe(1);
+  });
+});

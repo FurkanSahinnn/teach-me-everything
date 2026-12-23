@@ -7,7 +7,7 @@
 // `authKind`); this builder does the same so the wire shape is identical.
 
 import { getPreset } from "@/lib/ai/providers/presets";
-import type { CloudProviderId } from "@/lib/ai/providers/types";
+import type { CloudProviderId, ProviderPreset } from "@/lib/ai/providers/types";
 
 const ANTHROPIC_VERSION = "2023-06-01";
 
@@ -54,15 +54,17 @@ function strip<T extends Record<string, unknown>>(body: T, keys: string[]): Reco
 export function buildChatUpstream(
   body: ChatProxyBody,
   apiKey: string,
+  // Custom endpoints are not in the preset table and may accept no key.
+  customPreset?: ProviderPreset,
 ): ChatUpstreamResult {
-  if (!apiKey || apiKey.length === 0) {
+  if (!customPreset && (!apiKey || apiKey.length === 0)) {
     return { ok: false, error: { code: "missing_key", message: "API anahtarı gerekli." } };
   }
   if (typeof body.model !== "string" || body.model.length === 0) {
     return { ok: false, error: { code: "invalid_shape", message: "model alanı eksik." } };
   }
   const providerId = (typeof body.provider === "string" ? body.provider : "anthropic") as CloudProviderId;
-  const preset = getPreset(providerId);
+  const preset = customPreset ?? getPreset(providerId);
   if (!preset && providerId !== "anthropic") {
     return {
       ok: false,
@@ -111,10 +113,10 @@ export function buildChatUpstream(
 
   if (family === "openai-compat" && preset) {
     const headers: Record<string, string> = { "content-type": "application/json" };
-    if (preset.auth.kind === "bearer") {
-      headers["authorization"] = `Bearer ${apiKey}`;
-    } else {
+    if (preset.auth.kind === "header") {
       headers[preset.auth.headerName] = apiKey;
+    } else if (apiKey) {
+      headers["authorization"] = `Bearer ${apiKey}`;
     }
     return {
       ok: true,
@@ -128,9 +130,9 @@ export function buildChatUpstream(
 
   if (family === "gemini" && preset) {
     const headers: Record<string, string> = { "content-type": "application/json" };
-    if (preset.auth.kind === "header") {
+    if (apiKey && preset.auth.kind === "header") {
       headers[preset.auth.headerName] = apiKey;
-    } else {
+    } else if (apiKey) {
       headers["authorization"] = `Bearer ${apiKey}`;
     }
     const geminiBody = { ...forwardBody };

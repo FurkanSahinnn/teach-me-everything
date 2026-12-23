@@ -5,6 +5,8 @@
 
 import { NextResponse } from "next/server";
 
+import { rejectCrossOrigin } from "../../_lib/guard";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -33,6 +35,9 @@ function isValidVideoId(s: string): boolean {
 }
 
 export async function GET(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   const { searchParams } = new URL(req.url);
   const videoId = searchParams.get("v");
   if (!videoId) return badRequest("Missing `v` query param");

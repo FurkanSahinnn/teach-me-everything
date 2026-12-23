@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
+import { MIN_OUTPUT_TOKENS } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, SystemBlock, Usage } from "@/lib/ai/providers/types";
 
@@ -36,7 +37,7 @@ const ResponseSchema = z.object({
 });
 
 function estimateCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   return (
     ((usage.input_tokens ?? 0) * p.input +
@@ -171,7 +172,7 @@ export async function runTranslate(
         system,
         messages: [{ role: "user", content: JSON.stringify({ items: batch }) }],
         // Translations stay close to source size; allow generous headroom.
-        maxTokens: Math.max(1024, batch.length * 320),
+        maxTokens: Math.max(MIN_OUTPUT_TOKENS, batch.length * 320),
         ...(args.signal ? { signal: args.signal } : {}),
       };
       const handle = provider.streamChat(request);

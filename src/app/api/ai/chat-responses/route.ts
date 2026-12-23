@@ -11,6 +11,8 @@
 // the client. Body translation lives in `OpenAIResponsesChatProvider` on
 // the client side so this endpoint never has to know about prefs/models.
 
+import { redact, rejectCrossOrigin } from "../_lib/guard";
+
 export const dynamic = "force-dynamic";
 
 type ProxyBody = {
@@ -31,6 +33,9 @@ function jsonError(status: number, code: string, message: string): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   const auth = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(auth);
   const key = match?.[1]?.trim();
@@ -87,7 +92,7 @@ export async function POST(req: Request): Promise<Response> {
     } catch {
       /* ignore */
     }
-    return jsonError(upstream.status || 502, code, message);
+    return jsonError(upstream.status || 502, code, redact(message, key));
   }
 
   return new Response(upstream.body, {

@@ -7,12 +7,13 @@
 // without `vi.mock`-ing the registry.
 
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import {
   buildLessonNoteSystem,
   parseLessonNoteOutput,
   type ParsedLessonNote,
 } from "@/lib/ai/prompts/lesson-note";
+import { LONG_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatProvider,
@@ -87,8 +88,8 @@ export class LessonNoteGenError extends Error {
       | "no_chunks"
       | "stream_error"
       | "parse_error"
-      | "no_refs"
       | "aborted"
+      | "truncated"
       | "not_found",
     message: string,
   ) {
@@ -98,7 +99,7 @@ export class LessonNoteGenError extends Error {
 }
 
 export function estimateLessonNoteCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -147,7 +148,7 @@ async function streamLessonNoteOnce(args: {
   sources: LessonNoteGenSource[];
   signal?: AbortSignal;
   chatProvider?: ChatProvider;
-}): Promise<{ buffer: string; usage: Usage; model: string }> {
+}): Promise<{ buffer: string; usage: Usage; model: string; stopReason: string | null }> {
   const option = findChatOption(args.modelId);
   if (!option) {
     throw new LessonNoteGenError(
@@ -182,9 +183,7 @@ async function streamLessonNoteOnce(args: {
             : "Please produce the lesson note for the selected topic, conforming to the schema.",
       },
     ],
-    // Lesson notes target ~1500-2500 token Markdown bodies; 4000 floor
-    // covers the JSON envelope + sourceRefs without truncation.
-    maxTokens: 4000,
+    maxTokens: LONG_OUTPUT_TOKENS,
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -192,6 +191,7 @@ async function streamLessonNoteOnce(args: {
   let buffer = "";
   let model = upstreamModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -201,6 +201,7 @@ async function streamLessonNoteOnce(args: {
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new LessonNoteGenError(
           "stream_error",
@@ -217,13 +218,14 @@ async function streamLessonNoteOnce(args: {
       err instanceof Error ? err.message : String(err),
     );
   }
-  return { buffer, usage, model };
+  return { buffer, usage, model, stopReason };
 }
 
 /**
  * Generate a lesson note for one curriculum item. Calls the model once,
  * parses the JSON output, filters refs by known ids, and persists via
- * `createLessonNote`. Throws when no usable refs survive filtering.
+ * `createLessonNote`. A lesson whose refs all miss is still saved (it was
+ * paid for), with the refs that are already known.
  */
 export async function generateLessonNote(
   args: GenerateLessonNoteArgs,
@@ -253,12 +255,15 @@ export async function generateLessonNote(
   if (args.authKind) streamArgs.authKind = args.authKind;
   if (args.signal) streamArgs.signal = args.signal;
   if (args.chatProvider) streamArgs.chatProvider = args.chatProvider;
-  const { buffer, usage, model } = await streamLessonNoteOnce(streamArgs);
+  const { buffer, usage, model, stopReason } = await streamLessonNoteOnce(streamArgs);
 
   let parsed: ParsedLessonNote;
   try {
     parsed = parseLessonNoteOutput(buffer);
   } catch (err) {
+    if (isOutputTruncated(stopReason)) {
+      throw new LessonNoteGenError("truncated", truncatedOutputMessage(args.locale));
+    }
     throw new LessonNoteGenError(
       "parse_error",
       err instanceof Error ? err.message : String(err),
@@ -270,11 +275,12 @@ export async function generateLessonNote(
     args.sources.flatMap((s) => s.chunks.map((c) => c.id)),
   );
   const validRefs = filterValidRefs(parsed.sourceRefs, knownSourceIds, knownChunkIds);
-  if (validRefs.length === 0) {
-    throw new LessonNoteGenError(
-      "no_refs",
-      "Model returned no source refs that match supplied sources",
-    );
+  let sourceRefs = validRefs;
+  if (sourceRefs.length === 0) {
+    sourceRefs = filterValidRefs(args.item.sourceRefs, knownSourceIds, knownChunkIds);
+  }
+  if (sourceRefs.length === 0) {
+    sourceRefs = args.sources.map((s) => ({ sourceId: s.id }));
   }
 
   const noteInput: CreateLessonNoteInput = {
@@ -282,7 +288,7 @@ export async function generateLessonNote(
     curriculumItemId: args.curriculumItemId,
     title: parsed.title,
     contentMarkdown: parsed.contentMarkdown,
-    sourceRefs: validRefs,
+    sourceRefs,
     generationPromptVersion: LESSON_NOTE_PROMPT_VERSION,
     modelId: model,
     status: "ready",
@@ -306,7 +312,9 @@ export async function generateLessonNote(
     const patch: UpdateLessonNoteInput = {
       title: noteInput.title,
       contentMarkdown: noteInput.contentMarkdown,
-      sourceRefs: noteInput.sourceRefs,
+      // A regenerated note already has refs, and its next regeneration reads
+      // its chunks from them: only the model's own matching refs replace them.
+      ...(validRefs.length > 0 ? { sourceRefs: validRefs } : {}),
       generationPromptVersion: noteInput.generationPromptVersion,
       modelId: noteInput.modelId,
       status: noteInput.status ?? "ready",

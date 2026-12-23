@@ -174,3 +174,16 @@ describe("CohereEmbedProvider.embed", () => {
     });
   });
 });
+
+describe("CohereEmbedProvider input type", () => {
+  it("embeds queries as queries and documents by default", async () => {
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify({ embeddings: { float: [[1]] } })));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new CohereEmbedProvider();
+    await provider.embed({ apiKey: "k", model: "", inputs: ["a"], inputType: "query" });
+    await provider.embed({ apiKey: "k", model: "", inputs: ["a"] });
+    const sent = fetchMock.mock.calls.map((c) => (JSON.parse(String(c[1].body)) as { input_type: string }).input_type);
+    expect(sent).toEqual(["search_query", "search_document"]);
+    vi.unstubAllGlobals();
+  });
+});

@@ -2,6 +2,12 @@
 
 import { useChatSession } from "@/lib/ai/runners/chat-session";
 import { createStreamWriter } from "@/lib/ai/runners/stream-writer";
+import { embeddingOrigin } from "@/lib/ai/runners/embedding-origin";
+import { trimHistory } from "@/lib/ai/runners/history-budget";
+import { createRetryTurn } from "@/lib/ai/runners/retry-turn";
+import { planRetry, type RetryPlan } from "@/lib/ai/runners/turns";
+import { useStableCallback } from "@/lib/ai/runners/use-stable-callback";
+import { parseJsonToolUseFromText } from "@/lib/ai/providers/tool-translator";
 import {
   findVaultExcerpts,
   hasVaultAnswers,
@@ -18,13 +24,17 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import { getChatProvider, getEmbedProvider } from "@/lib/ai/providers/registry";
 import { friendlyChatError, parseEventCode } from "@/lib/ai/runners/chat-errors";
 import { getAnthropicOAuthChatProvider } from "@/lib/ai/providers/anthropic-oauth";
-import { DEFAULT_EMBED_MODEL } from "@/lib/ai/providers/embed-openai";
 import { ProviderError, type ProviderId } from "@/lib/ai/providers/types";
 import { getPreset } from "@/lib/ai/providers/presets";
 import { findChatOption } from "@/lib/ai/model-options";
-import { getWebSearchAdapter } from "@/lib/ai/web-search/adapter";
+import { chatSupportsWebSearch, getWebSearchAdapter } from "@/lib/ai/web-search/adapter";
 import type { WebCitation, WebSearchUsage } from "@/lib/ai/web-search/types";
-import { presetIsKeyless, resolveAnthropicCredential } from "@/lib/ai/anthropic-credential";
+import {
+  resolveAnthropicCredential,
+  resolveChatCredentialForPreset,
+  resolvePresetEndpoint,
+} from "@/lib/ai/anthropic-credential";
+import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
 import { CHAT_MAX_OUTPUT_TOKENS } from "@/lib/ai/prompts/chat-guidance";
 import { selectFallbackChunks } from "@/lib/ai/retrieval/fallback";
 import { buildWorkspaceChatSystem } from "@/lib/ai/prompts/workspace-chat";
@@ -47,7 +57,6 @@ import {
   addMessage,
   addToolResult,
   createWorkspaceThread,
-  deleteMessage,
   getThread,
   findOrCreateWorkspaceThread,
   forkThread,
@@ -70,7 +79,7 @@ import {
   useWorkspaceChatThreads,
 } from "@/lib/db/hooks";
 import type { ChatMessageRecord, ChunkRecord, SourceRecord } from "@/lib/db/types";
-import { usePrefs, webSearchPrefsToOptions } from "@/stores/prefs";
+import { findCustomEndpoint, usePrefs, webSearchPrefsToOptions } from "@/stores/prefs";
 import { useVault } from "@/stores/vault";
 import type { Provider } from "@/lib/db/schema";
 
@@ -92,7 +101,7 @@ const DEFAULT_CONTEXT_SCOPES: ContextScope[] = ["sources"];
 export type WorkspaceChatStatus =
   | { kind: "idle" }
   | { kind: "preparing" }
-  | { kind: "streaming"; messageId: string }
+  | { kind: "streaming"; messageId: string; replacing?: readonly string[] }
   | { kind: "error"; code: string; message: string };
 
 export type UseWorkspaceChatArgs = {
@@ -116,7 +125,9 @@ export type UseWorkspaceChatResult = {
   webSearchEnabled: boolean;
   setWebSearchEnabled: (b: boolean) => void;
   vault: WorkspaceChatVault;
-  sendMessage: (text: string) => void;
+  /** `onAccepted` runs once the question is stored; a rejected send never calls
+   *  it, so the composer can keep the draft. */
+  sendMessage: (text: string, onAccepted?: () => void) => void;
   cancelStream: () => void;
   retry: (messageId: string) => void;
   fork: (messageId: string) => void;
@@ -222,8 +233,9 @@ export function useWorkspaceChat(
     // thread). Reading the persisted scopes here keeps the chips in sync with
     // whatever the thread was last left at.
     setSyncedThreadId(activeThreadId);
+    // An empty list is a saved choice (every chip off), not a missing one.
     const persisted = activeThread?.contextScopes;
-    if (persisted && persisted.length > 0) {
+    if (persisted) {
       setContextScopesState(persisted as ContextScope[]);
     } else {
       setContextScopesState(DEFAULT_CONTEXT_SCOPES);
@@ -339,12 +351,11 @@ export function useWorkspaceChat(
       sourceSelection: string[],
       opts?: {
         webSearchEnabled?: boolean;
-        // Retry / fork path: supply a truncated message list to use as API
-        // history. Without this, runChat reads `messages` from its closure,
-        // which after an async delete still contains the failed turn —
-        // producing a duplicate "..." bubble + a duplicate user turn.
-        historyOverride?: ChatMessageRecord[];
-        deleteMessageIds?: string[];
+        // Answer the stored question again; its old answer stays until the
+        // new one has content.
+        retry?: RetryPlan;
+        /** Called once the question is stored. */
+        onAccepted?: () => void;
         // `newThread()` path: force a brand-new workspace thread instead of
         // reusing the newest existing one. Without this, findOrCreate would
         // hand back the most recent thread and "New chat" would be a no-op
@@ -352,8 +363,11 @@ export function useWorkspaceChat(
         forceNew?: boolean;
         vault?: { scope: Scope | null; consent: VaultConsent | null };
       },
-    ) => session.run(async () => {
-      const history = opts?.historyOverride ?? messages;
+    ) => {
+      const retry = opts?.retry;
+      const turn = createRetryTurn(retry?.staleIds);
+      return session.run(() => turn.guard(async () => {
+      const history = retry?.history ?? messages;
       const vaultScopeForTurn = activeScopes.includes("vault") ? opts?.vault?.scope ?? null : null;
       // Enforcement point for vault privacy, ahead of every write and provider
       // call: excerpts, and answers already grounded in them, only go to the
@@ -371,9 +385,6 @@ export function useWorkspaceChat(
           ),
         });
         return;
-      }
-      if (opts?.deleteMessageIds) {
-        await Promise.all(opts.deleteMessageIds.map((id) => deleteMessage(id)));
       }
       if (session.cancelled) return;
       const useWebSearch = opts?.webSearchEnabled === true;
@@ -406,7 +417,7 @@ export function useWorkspaceChat(
           kind: "error",
           code: "model_unknown",
           message: pick(
-            "Seçili model artık kayıtlı değil. Ayarlar → Models'tan başka bir model seç.",
+            "Seçili model artık kayıtlı değil. Ayarlar → Modeller'den başka bir model seç.",
             "Selected model is no longer registered. Pick another in Settings → Models.",
           ),
         });
@@ -414,9 +425,11 @@ export function useWorkspaceChat(
       }
       const chatPresetId: ProviderId = chosen.presetId;
       const chatModelId = chosen.modelId;
-      const chatPreset = getPreset(chatPresetId);
-      const chatPresetLabel = chatPreset?.label ?? String(chatPresetId);
-      const chatIsKeyless = presetIsKeyless(chatPresetId, chatPreset?.baseUrl ?? "");
+      const chatPresetLabel =
+        getPreset(chatPresetId)?.label ??
+        findCustomEndpoint(chatPresetId.replace(/^custom:/, ""))?.label ??
+        chatPresetId;
+      const chatEndpoint = resolvePresetEndpoint(chatPresetId);
 
       let apiKey = "";
       let authKind: "oauth" | "api-key" | undefined;
@@ -443,16 +456,17 @@ export function useWorkspaceChat(
             kind: "error",
             code: "key_missing",
             message: pick(
-              "Anthropic kimliği yok. Ayarlar → API anahtarları.",
-              "No Anthropic credential. Settings → API keys.",
+              "Anthropic kimliği yok. Ayarlar → Sağlayıcılar.",
+              "No Anthropic credential. Settings → Providers.",
             ),
           });
           return;
         }
         apiKey = credential.key;
         authKind = credential.kind;
-      } else if (chatIsKeyless) {
-        apiKey = "";
+      } else if (chatEndpoint.keyless) {
+        // No key needed, but a local gateway may have a stored one.
+        apiKey = (await resolveChatCredentialForPreset(chatPresetId))?.apiKey ?? "";
       } else {
         let key: string | null = null;
         try {
@@ -473,8 +487,8 @@ export function useWorkspaceChat(
             kind: "error",
             code: "key_missing",
             message: pick(
-              `${chatPresetLabel} için API anahtarı yok. Ayarlar → API anahtarları.`,
-              `No API key for ${chatPresetLabel}. Settings → API keys.`,
+              `${chatPresetLabel} için API anahtarı yok. Ayarlar → Sağlayıcılar.`,
+              `No API key for ${chatPresetLabel}. Settings → Providers.`,
             ),
           });
           return;
@@ -507,12 +521,15 @@ export function useWorkspaceChat(
 
       session.bindThread(thread.id);
       if (session.cancelled) return;
-      await addMessage({
-        threadId: thread.id,
-        workspaceId,
-        role: "user",
-        content: userMessage,
-      });
+      if (!retry) {
+        await addMessage({
+          threadId: thread.id,
+          workspaceId,
+          role: "user",
+          content: userMessage,
+        });
+        opts?.onAccepted?.();
+      }
 
       // === Cross-source retrieval ===
       // The "Kaynaklar" (sources) chip is a REAL switch: when it's off the
@@ -561,13 +578,10 @@ export function useWorkspaceChat(
         promptChunks = [];
       }
 
-      if (chunksWithEmbeddings.length > 0) {
-        const embeddingProvider =
-          chunksWithEmbeddings.find((c) => c.embeddingProvider)
-            ?.embeddingProvider ?? "openai";
-        const embeddingModel =
-          chunksWithEmbeddings.find((c) => c.embeddingModel)?.embeddingModel ??
-          DEFAULT_EMBED_MODEL;
+      // Unknown origin leaves the text-ranked fallback chunks in place.
+      const origin = embeddingOrigin(chunksWithEmbeddings, sources);
+      if (origin) {
+        const { provider: embeddingProvider, model: embeddingModel } = origin;
         let embedKey: string | null = null;
         try {
           embedKey =
@@ -662,7 +676,7 @@ export function useWorkspaceChat(
       // auto-persisting from a chat tool round-trip would bypass that flow.
       const tools: AnthropicTool[] = [...buildWorkspaceTools(locale)];
 
-      const webSearchAdapter = useWebSearch
+      const webSearchAdapter = useWebSearch && chatSupportsWebSearch(chatPresetId)
         ? getWebSearchAdapter(chatPresetId)
         : null;
       if (webSearchAdapter) {
@@ -673,21 +687,32 @@ export function useWorkspaceChat(
         tools.push(toolBlock as unknown as AnthropicTool);
       }
 
+      const pastMessages: AnthropicMessage[] = history
+        .filter(
+          (m) =>
+            (m.role === "user" || m.role === "assistant") &&
+            !m.toolName &&
+            m.content.trim().length > 0,
+        )
+        .map((m) => ({
+          role: m.role as "user" | "assistant",
+          // Excerpt numbers belong to their own turn; this turn's list differs.
+          content: m.role === "assistant" ? stripVaultCitations(m.content) : m.content,
+        }));
       const apiMessages: AnthropicMessage[] = [
-        ...history
-          .filter(
-            (m) =>
-              (m.role === "user" || m.role === "assistant") &&
-              !m.toolName &&
-              m.content.trim().length > 0,
-          )
-          .map((m) => ({
-            role: m.role as "user" | "assistant",
-            // Excerpt numbers belong to their own turn; this turn's list differs.
-            content: m.role === "assistant" ? stripVaultCitations(m.content) : m.content,
-          })),
+        ...trimHistory(pastMessages, {
+          modelId: chatModelId,
+          system,
+          current: userMessage,
+          maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
+          selfHosted: isLocalUrl(chatEndpoint.baseUrl),
+        }),
         { role: "user", content: userMessage },
       ];
+
+      // A retry replaces the old answer only once the new turn ends cleanly
+      // with content: any text, or a tool call.
+      let hasContent = false;
 
       let streamError: { code: string; message: string } | undefined;
       let interrupted = false;
@@ -711,7 +736,7 @@ export function useWorkspaceChat(
             "I couldn't find a passage in your sources that matches this — answering from general knowledge instead.\n\n",
           )] : []),
         ].join("");
-        const assistant = await addMessage({
+        const assistant = turn.track(await addMessage({
           threadId: thread.id,
           workspaceId,
           role: "assistant",
@@ -719,9 +744,9 @@ export function useWorkspaceChat(
           model: chatModelId,
           // Every answer of the turn may cite the same numbered excerpts.
           ...(vaultExcerpts ? { vaultExcerpts } : {}),
-        });
+        }));
 
-        setChatStatus({ kind: "streaming", messageId: assistant.id });
+        setChatStatus({ kind: "streaming", messageId: assistant.id, ...turn.replacing });
         lastAssistantId = assistant.id;
 
         const provider = isOAuth
@@ -762,9 +787,11 @@ export function useWorkspaceChat(
               cacheCreation =
                 event.usage.cache_creation_input_tokens ?? cacheCreation;
             } else if (event.kind === "text") {
+              if (event.delta) hasContent = true;
               buffer += event.delta;
               scheduleFlush();
             } else if (event.kind === "tool_start") {
+              hasContent = true;
               toolCalls[event.index] = {
                 id: event.id,
                 name: event.name,
@@ -821,6 +848,10 @@ export function useWorkspaceChat(
           };
         }
 
+        // Models without native tools write the call into their answer.
+        if (toolCalls.some((t) => t?.id.startsWith("json-"))) {
+          buffer = parseJsonToolUseFromText(buffer).cleanText;
+        }
         await writer.finish();
         interrupted ||= session.cancelled;
         lastAssistantBuffer = buffer;
@@ -881,7 +912,7 @@ export function useWorkspaceChat(
 
         for (const tc of parsedCalls) {
           if (session.cancelled) { interrupted = true; break; }
-          const toolUseRecord = await addMessage({
+          const toolUseRecord = turn.track(await addMessage({
             threadId: thread.id,
             workspaceId,
             role: "assistant",
@@ -890,7 +921,7 @@ export function useWorkspaceChat(
             toolArgs: tc.parsed,
             toolUseId: tc.id,
             toolStatus: "pending",
-          });
+          }));
 
           if (session.cancelled) {
             await setToolStatus(toolUseRecord.id, "error");
@@ -946,25 +977,25 @@ export function useWorkspaceChat(
             const r = runSimplifyExplanation(tc.parsed, userMessage, locale);
             resultStr = summarizeToolResult(tc.name, r);
             simplifyExtraText = r.requeue;
-            await addMessage({
+            turn.track(await addMessage({
               threadId: thread.id,
               workspaceId,
               role: "user",
               content: r.requeue,
-            });
+            }));
           } else {
             resultStr = JSON.stringify({ ok: false, error: "unknown_tool" });
             status = "error";
           }
 
-          await addToolResult({
+          turn.track(await addToolResult({
             threadId: thread.id,
             workspaceId,
             toolUseId: tc.id,
             toolName: tc.name,
             content: resultStr,
             status,
-          });
+          }));
           await setToolStatus(toolUseRecord.id, status);
           resultBlocks.push({
             type: "tool_result",
@@ -987,6 +1018,29 @@ export function useWorkspaceChat(
 
       session.current = null;
       interrupted ||= session.cancelled;
+      if (retry) {
+        if (!streamError && !interrupted && !hasContent) {
+          streamError = {
+            code: "empty_response",
+            message: pick("Sağlayıcı boş yanıt döndürdü.", "The provider returned an empty response."),
+          };
+        }
+        if (streamError || interrupted) {
+          await turn.discard();
+          lastAssistantId = undefined;
+          if (!streamError) {
+            toast({
+              variant: "info",
+              title: pick(
+                "Yeniden deneme durduruldu, önceki yanıt korundu.",
+                "Retry stopped. Your previous answer was kept.",
+              ),
+            });
+          }
+        } else {
+          await turn.commit();
+        }
+      }
       if (interrupted && lastAssistantId) {
         await patchMessageUsage(lastAssistantId, { interrupted: true });
       }
@@ -1041,6 +1095,7 @@ export function useWorkspaceChat(
             modelId: chatModelId,
             ...(authKind ? { authKind } : {}),
             ...(fellBackFromOAuth ? { fellBackFromOAuth: true } : {}),
+            ...(retry ? { keptPrevious: true } : {}),
             ...(parsed.clean && parsed.clean !== streamError.message
               ? { upstreamDetail: parsed.clean }
               : { upstreamDetail: streamError.message }),
@@ -1049,7 +1104,8 @@ export function useWorkspaceChat(
         return;
       }
 
-    }, pick("Yanıt tamamlanamadı. Lütfen tekrar deneyin.", "Could not complete the response. Please try again.")),
+    }), pick("Yanıt tamamlanamadı. Lütfen tekrar deneyin.", "Could not complete the response. Please try again."));
+    },
     [
       session,
       setChatStatus,
@@ -1066,13 +1122,10 @@ export function useWorkspaceChat(
   );
 
   const sendMessage = useCallback(
-    (raw: string) => {
+    (raw: string, onAccepted?: () => void) => {
       const message = raw.trim();
-      if (!message) return;
       // Re-entry guard: never kick off a second turn while one is in flight.
-      if (chatStatus.kind === "preparing" || chatStatus.kind === "streaming") {
-        return;
-      }
+      if (!message || session.isRunning) return;
       void runChat(message, chunks, contextScopes, selectedSourceIds, {
         webSearchEnabled,
         // Only the FIRST message after `newThread()` forces a new thread;
@@ -1080,10 +1133,11 @@ export function useWorkspaceChat(
         // turns in that fresh thread reuse it.
         ...(forceNewThread ? { forceNew: true } : {}),
         vault: { scope: vaultScope, consent: vaultConsent },
+        ...(onAccepted ? { onAccepted } : {}),
       });
     },
     [
-      chatStatus.kind,
+      session,
       chunks,
       contextScopes,
       forceNewThread,
@@ -1099,55 +1153,18 @@ export function useWorkspaceChat(
     session.cancel();
   }, [session]);
 
-  const retry = useCallback(
-    (messageId: string) => {
-      void (async () => {
-        if (
-          chatStatus.kind === "preparing" ||
-          chatStatus.kind === "streaming"
-        ) {
-          return;
-        }
-        const idx = messages.findIndex((m) => m.id === messageId);
-        if (idx < 0) return;
-        let userIdx = -1;
-        for (let i = idx; i >= 0; i--) {
-          const cand = messages[i];
-          if (cand && cand.role === "user" && !cand.toolName) {
-            userIdx = i;
-            break;
-          }
-        }
-        if (userIdx < 0) return;
-        const userMsg = messages[userIdx];
-        if (!userMsg) return;
-        // Drop the failed turn + everything after it. Pass the pre-user slice
-        // as historyOverride because the closure's `messages` won't reflect the
-        // deletes synchronously (stale-closure-on-async-delete fix).
-        const historyOverride = messages.slice(0, userIdx);
-        const toDelete = messages.slice(userIdx);
-        void runChat(userMsg.content, chunks, contextScopes, selectedSourceIds, {
-          webSearchEnabled,
-          historyOverride,
-          deleteMessageIds: toDelete.map((m) => m.id),
-          vault: { scope: vaultScope, consent: vaultConsent },
-        });
-      })();
-    },
-    [
-      chatStatus.kind,
-      chunks,
-      contextScopes,
-      messages,
-      runChat,
-      selectedSourceIds,
-      vaultConsent,
-      vaultScope,
+  const retry = useStableCallback((messageId: string) => {
+    if (session.isRunning) return;
+    const plan = planRetry(messages, messageId);
+    if (!plan) return;
+    void runChat(plan.question.content, chunks, contextScopes, selectedSourceIds, {
       webSearchEnabled,
-    ],
-  );
+      retry: plan,
+      vault: { scope: vaultScope, consent: vaultConsent },
+    });
+  });
 
-  const fork = useCallback(
+  const fork = useStableCallback(
     (messageId: string) => {
       void (async () => {
         if (!activeThreadId || session.isRunning) return;
@@ -1169,7 +1186,6 @@ export function useWorkspaceChat(
         }
       })();
     },
-    [activeThreadId, pick, toast, session],
   );
 
   return {

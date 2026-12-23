@@ -10,6 +10,8 @@
 // it. Local provider ids (ollama / lm-studio / llama-cpp) are rejected here
 // — they bypass the proxy in adapter code via isLocalUrl().
 
+import { redact, rejectCrossOrigin } from "../_lib/guard";
+
 export const dynamic = "force-dynamic";
 
 type EmbedFamilyKey =
@@ -115,6 +117,9 @@ function jsonError(status: number, code: string, message: string): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   const auth = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(auth);
   const key = match?.[1]?.trim();
@@ -183,13 +188,18 @@ export async function POST(req: Request): Promise<Response> {
     try {
       const errBody = (await upstream.clone().json()) as {
         error?: { message?: string } | string;
+        message?: unknown;
+        detail?: unknown;
       };
       if (typeof errBody.error === "string") message = errBody.error;
       else if (errBody.error?.message) message = errBody.error.message;
+      // Cohere answers with `message`, Voyage and Jina with `detail`.
+      else if (typeof errBody.message === "string") message = errBody.message;
+      else if (typeof errBody.detail === "string") message = errBody.detail;
     } catch {
       /* ignore */
     }
-    return jsonError(upstream.status || 502, code, message);
+    return jsonError(upstream.status || 502, code, redact(message, key));
   }
 
   // Stream-through the JSON response. Don't read the body server-side — that

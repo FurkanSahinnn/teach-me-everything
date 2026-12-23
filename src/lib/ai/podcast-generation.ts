@@ -10,7 +10,7 @@
 // from `scripted` → `synthesizing` → `ready`.
 
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import {
   buildPodcastScriptSystem,
   parsePodcastScript,
@@ -18,6 +18,7 @@ import {
   type ParsedPodcast,
   type ParsedPodcastSegment,
 } from "@/lib/ai/prompts/podcast-script";
+import { isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatProvider,
@@ -92,7 +93,8 @@ export class PodcastGenError extends Error {
       | "stream_error"
       | "parse_error"
       | "no_segments"
-      | "aborted",
+      | "aborted"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -104,7 +106,7 @@ export function estimatePodcastScriptCost(
   model: string,
   usage: Usage,
 ): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   const inputTokens = usage.input_tokens ?? 0;
   const outputTokens = usage.output_tokens ?? 0;
@@ -117,6 +119,17 @@ export function estimatePodcastScriptCost(
       cacheCreate * p.cacheCreation) /
     1_000_000
   );
+}
+
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    input_tokens: (a.input_tokens ?? 0) + (b.input_tokens ?? 0),
+    output_tokens: (a.output_tokens ?? 0) + (b.output_tokens ?? 0),
+    cache_read_input_tokens:
+      (a.cache_read_input_tokens ?? 0) + (b.cache_read_input_tokens ?? 0),
+    cache_creation_input_tokens:
+      (a.cache_creation_input_tokens ?? 0) + (b.cache_creation_input_tokens ?? 0),
+  };
 }
 
 function usageToRecord(usage: Usage): PodcastUsage {
@@ -190,11 +203,12 @@ async function collectChatStream(
   provider: ChatProvider,
   request: ChatRequest,
   fallbackModel: string,
-): Promise<{ buffer: string; usage: Usage; model: string }> {
+): Promise<{ buffer: string; usage: Usage; model: string; stopReason: string | null }> {
   const handle = provider.streamChat(request);
   let buffer = "";
   let model = fallbackModel;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -204,6 +218,7 @@ async function collectChatStream(
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new PodcastGenError(
           "stream_error",
@@ -220,7 +235,7 @@ async function collectChatStream(
       err instanceof Error ? err.message : String(err),
     );
   }
-  return { buffer, usage, model };
+  return { buffer, usage, model, stopReason };
 }
 
 function resolvePodcastChatProvider(args: {
@@ -257,7 +272,7 @@ async function streamPodcastScriptOnce(args: {
   maxTokens: number;
   signal?: AbortSignal;
   chatProvider?: ChatProvider;
-}): Promise<{ buffer: string; usage: Usage; model: string }> {
+}): Promise<{ buffer: string; usage: Usage; model: string; stopReason: string | null }> {
   const { provider, upstreamModel } = resolvePodcastChatProvider(args);
   const systemBlocks = buildPodcastScriptSystem({
     workspace: args.workspace,
@@ -320,7 +335,7 @@ async function repairPodcastScriptOnce(args: {
   maxTokens: number;
   signal?: AbortSignal;
   chatProvider?: ChatProvider;
-}): Promise<{ buffer: string; usage: Usage; model: string }> {
+}): Promise<{ buffer: string; usage: Usage; model: string; stopReason: string | null }> {
   const { provider, upstreamModel } = resolvePodcastChatProvider(args);
   const request: ChatRequest = {
     apiKey: args.apiKey,
@@ -386,7 +401,7 @@ export async function generatePodcastScript(
   if (args.hosts !== undefined) streamArgs.hosts = args.hosts;
   if (args.signal) streamArgs.signal = args.signal;
   if (args.chatProvider) streamArgs.chatProvider = args.chatProvider;
-  const { buffer, usage, model } = await streamPodcastScriptOnce(streamArgs);
+  const { buffer, usage, model, stopReason } = await streamPodcastScriptOnce(streamArgs);
 
   let parsed: ParsedPodcast;
   let finalUsage = usage;
@@ -394,6 +409,10 @@ export async function generatePodcastScript(
   try {
     parsed = parsePodcastScript(buffer);
   } catch (err) {
+    // Repairing a cut-off draft would store a shorter script as if complete.
+    if (isOutputTruncated(stopReason)) {
+      throw new PodcastGenError("truncated", truncatedOutputMessage(args.locale));
+    }
     const parseError = err instanceof Error ? err.message : String(err);
     args.onRepairAttempt?.({
       parseError,
@@ -412,10 +431,20 @@ export async function generatePodcastScript(
     if (args.chatProvider) repairArgs.chatProvider = args.chatProvider;
     try {
       const repaired = await repairPodcastScriptOnce(repairArgs);
-      parsed = parsePodcastScript(repaired.buffer);
-      finalUsage = { ...usage, ...repaired.usage };
+      // Both calls are billed.
+      finalUsage = addUsage(usage, repaired.usage);
+      if (isOutputTruncated(repaired.stopReason)) {
+        try {
+          parsed = parsePodcastScript(repaired.buffer);
+        } catch {
+          throw new PodcastGenError("truncated", truncatedOutputMessage(args.locale));
+        }
+      } else {
+        parsed = parsePodcastScript(repaired.buffer);
+      }
       finalModel = repaired.model;
     } catch (repairErr) {
+      if (repairErr instanceof PodcastGenError && repairErr.code === "truncated") throw repairErr;
       const repairMessage =
         repairErr instanceof Error ? repairErr.message : String(repairErr);
       throw new PodcastGenError(

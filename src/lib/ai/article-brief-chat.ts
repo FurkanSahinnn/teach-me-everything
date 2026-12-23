@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { findChatOption } from "@/lib/ai/model-options";
+import { LONG_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatMessage } from "@/lib/ai/providers/types";
 import { buildArticleWindow } from "@/lib/article-analysis/token-budget";
@@ -10,7 +11,7 @@ import type { AnalysisCitation, ArticleAnalysisRecord } from "@/lib/article-anal
 import { listChunksBySource } from "@/lib/db/chunks";
 import { extractFirstJsonObject } from "@/lib/roadmap/schema";
 import { searchWithFallback } from "@/lib/research/search/dispatch";
-import { usePrefs } from "@/stores/prefs";
+import { DEFAULT_MODEL_BINDINGS, usePrefs } from "@/stores/prefs";
 
 const AnswerSchema = z.object({
   text: z.string().min(1),
@@ -37,7 +38,7 @@ export function resolveBriefChatModel(
       return candidate;
     }
   }
-  return analysis.modelSnapshot?.synthesize || "anthropic::claude-sonnet-4-6";
+  return analysis.modelSnapshot?.synthesize || DEFAULT_MODEL_BINDINGS.analysisSynthesize;
 }
 
 export async function runBriefChat(input: {
@@ -49,10 +50,13 @@ export async function runBriefChat(input: {
   modelBinding?: string;
   signal?: AbortSignal;
 }): Promise<BriefChatResult> {
-  const brief = input.analysis.brief;
-  if (!brief) throw new Error("No editable brief is available");
-
   const state = usePrefs.getState();
+  // Errors are shown as-is by the view, so they follow the UI language.
+  const uiLocale = state?.locale === "en" ? "en" : "tr";
+  const say = (tr: string, en: string): string => (uiLocale === "tr" ? tr : en);
+  const brief = input.analysis.brief;
+  if (!brief) throw new Error(say("Düzenlenebilir bir özet yok.", "No editable brief is available"));
+
   const candidateBindings = Array.from(
     new Set(
       [
@@ -78,13 +82,13 @@ export async function runBriefChat(input: {
     }
   }
 
-  if (!option) throw new Error("Selected analysis model is no longer available");
-  if (!credential) throw new Error("No credential for the analysis model");
+  if (!option) throw new Error(say("Seçili analiz modeli artık kullanılamıyor.", "Selected analysis model is no longer available"));
+  if (!credential) throw new Error(say("Analiz modeli için API anahtarı yok.", "No credential for the analysis model"));
   const chunks = await listChunksBySource(input.analysis.sourceId);
   const quoteIndex = buildQuoteIndex(chunks);
   const article = buildArticleWindow(chunks);
   const section = brief.sections.find((s) => s.id === input.sectionId);
-  if (input.mode === "rewrite" && !section) throw new Error("Select a section to revise");
+  if (input.mode === "rewrite" && !section) throw new Error(say("Düzeltilecek bölümü seçin.", "Select a section to revise"));
 
   const search = input.mode === "research"
     ? await searchWithFallback({
@@ -125,18 +129,21 @@ export async function runBriefChat(input: {
     model: option.modelId,
     system,
     messages,
-    maxTokens: input.mode === "rewrite" ? 5000 : 2500,
+    maxTokens: LONG_OUTPUT_TOKENS,
     ...(input.signal ? { signal: input.signal } : {}),
   });
   let raw = "";
+  let stopReason: string | null = null;
   for await (const event of handle.events) {
     if (event.kind === "text") raw += event.delta;
+    if (event.kind === "delta") stopReason = event.stopReason ?? stopReason;
     if (event.kind === "error") throw new Error(event.message);
-    if (event.kind === "abort") throw new Error("Request cancelled");
+    if (event.kind === "abort") throw new Error(say("İstek iptal edildi.", "Request cancelled"));
   }
+  if (isOutputTruncated(stopReason)) throw new Error(truncatedOutputMessage(uiLocale));
   if (input.mode === "rewrite") {
     const parsed = parseSectionRewrite(raw);
-    if (!parsed.ok || !section) throw new Error("The model returned an invalid section revision");
+    if (!parsed.ok || !section) throw new Error(say("Model geçersiz bir bölüm düzeltmesi döndürdü.", "The model returned an invalid section revision"));
     return { kind: "rewrite", section: materializeSectionRewrite(parsed.value, section, quoteIndex) };
   }
   const json = extractFirstJsonObject(raw);
@@ -150,7 +157,7 @@ export async function runBriefChat(input: {
   }
   if (!parsed?.success) {
     const fallbackText = raw.trim();
-    if (!fallbackText) throw new Error("The model returned an invalid answer");
+    if (!fallbackText) throw new Error(say("Model geçersiz bir yanıt döndürdü.", "The model returned an invalid answer"));
     return {
       kind: "answer",
       text: fallbackText,

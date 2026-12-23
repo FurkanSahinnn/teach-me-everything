@@ -1,10 +1,27 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   dedupeRawConcepts,
+  extractConcepts,
   mergeRawEdges,
   type DedupedConcept,
 } from "./concept-extraction";
 import type { RawConcept, RawEdge } from "./prompts/concept-extract";
+import { reply, scriptedProvider } from "./test-fake-provider";
+import type { StreamEvent } from "./providers/types";
+
+let provider = scriptedProvider([]);
+vi.mock("./providers/registry", () => ({ getChatProvider: () => provider }));
+const replaceGraph = vi.fn(async () => undefined);
+const mergeGraph = vi.fn(async (_ws: string, concepts: unknown[], edges: unknown[]) => ({ concepts, edges }));
+vi.mock("@/lib/db/concepts", () => ({
+  replaceWorkspaceGraph: (...a: unknown[]) => replaceGraph(...(a as [])),
+  mergeWorkspaceGraph: (...a: [string, unknown[], unknown[]]) => mergeGraph(...a),
+}));
+// 70 chunks make three batches.
+vi.mock("@/lib/db/chunks", () => ({
+  listChunksBySource: async () =>
+    Array.from({ length: 70 }, (_, i) => ({ id: "ck" + i, sourceId: "s", index: i, text: "t" })),
+}));
 
 describe("dedupeRawConcepts", () => {
   it("returns an empty list for empty input", () => {
@@ -124,5 +141,58 @@ describe("mergeRawEdges", () => {
     const raw: RawEdge[] = [{ from: "A", to: "a", kind: "related" }];
     const out = mergeRawEdges(raw, concepts);
     expect(out).toEqual([]);
+  });
+});
+
+describe("extractConcepts under rate limits", () => {
+  const ok = (label: string) =>
+    reply(JSON.stringify({ concepts: [{ label, kind: "concept", chunkRefs: ["#0"] }], edges: [] }));
+  const limited: StreamEvent[] = [{ kind: "error", status: 429, message: "rate_limited" }];
+  const run = (extra: Partial<Parameters<typeof extractConcepts>[0]> = {}) =>
+    extractConcepts({
+      workspaceId: "ws",
+      modelId: "anthropic::claude-sonnet-4-6",
+      apiKey: "k",
+      locale: "en",
+      sources: [{ id: "s", title: "S", type: "pdf" }],
+      retryDelaysMs: [0, 0],
+      ...extra,
+    });
+
+  beforeEach(() => {
+    replaceGraph.mockClear();
+    mergeGraph.mockClear();
+  });
+
+  it("retries a 429 and finishes", async () => {
+    provider = scriptedProvider([ok("A"), limited, ok("B"), ok("C")]);
+    const result = await run();
+    expect(result.concepts).toHaveLength(3);
+    expect(result.partial).toBe(false);
+    expect(replaceGraph).toHaveBeenCalled();
+  });
+
+  it("keeps finished batches and merges them without replacing the old graph", async () => {
+    provider = scriptedProvider([ok("A"), limited]);
+    const result = await run();
+    expect(result.concepts).toHaveLength(1);
+    expect(result).toMatchObject({ partial: true, completedBatches: 1, totalBatches: 3 });
+    expect(replaceGraph).not.toHaveBeenCalled();
+    expect(mergeGraph).toHaveBeenCalled();
+  });
+
+  it("still fails when no batch succeeded", async () => {
+    provider = scriptedProvider([limited]);
+    await expect(run()).rejects.toMatchObject({ code: "stream_error" });
+  });
+
+  it("treats an abort during the backoff as an abort", async () => {
+    const controller = new AbortController();
+    provider = scriptedProvider([ok("A"), limited]);
+    const pending = run({ retryDelaysMs: [60_000], signal: controller.signal });
+    setTimeout(() => controller.abort(), 20);
+    await expect(pending).rejects.toMatchObject({ code: "aborted" });
+    expect(mergeGraph).not.toHaveBeenCalled();
+    expect(replaceGraph).not.toHaveBeenCalled();
   });
 });

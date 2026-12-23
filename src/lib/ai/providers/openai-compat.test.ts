@@ -363,3 +363,90 @@ describe("OpenAICompatChatProvider", () => {
     expect(capturedBody.max_completion_tokens).toBeUndefined();
   });
 });
+
+describe("consumeOpenAICompatStream usage", () => {
+  // With stream_options.include_usage the usage chunk follows finish_reason.
+  it("carries the trailing usage chunk when the stream ends with [DONE]", async () => {
+    const body = makeBody(
+      JSON.stringify({ model: "m", choices: [{ delta: { content: "hi" } }] }),
+      JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] }),
+      JSON.stringify({ choices: [], usage: { prompt_tokens: 11, completion_tokens: 7 } }),
+      "[DONE]",
+    );
+    const events = await collect(consumeOpenAICompatStream(body, new AbortController().signal));
+    const last = events.filter((e) => e.kind === "delta").at(-1);
+    expect(last).toMatchObject({
+      stopReason: "end_turn",
+      usage: { input_tokens: 11, output_tokens: 7 },
+    });
+    expect(events.at(-1)?.kind).toBe("stop");
+  });
+});
+
+describe("consumeOpenAICompatStream truncation and CRLF", () => {
+  const run = (body: ReadableStream<Uint8Array>) =>
+    collect(consumeOpenAICompatStream(body, new AbortController().signal));
+
+  it("reports an incomplete stream but keeps the text", async () => {
+    const events = await run(
+      makeBody(JSON.stringify({ choices: [{ delta: { content: "half" } }] })),
+    );
+    expect(events).toContainEqual({ kind: "text", delta: "half" });
+    expect(events.at(-1)).toMatchObject({ kind: "error", message: expect.stringMatching(/^incomplete_stream:/) });
+    expect(events.some((e) => e.kind === "stop")).toBe(false);
+  });
+
+  it("treats finish_reason without [DONE] as complete", async () => {
+    const events = await run(
+      makeBody(JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })),
+    );
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.at(-1)?.kind).toBe("stop");
+  });
+
+  it("parses a CRLF stream", async () => {
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\r\n\r\ndata: [DONE]\r\n\r\n'));
+        ctrl.close();
+      },
+    });
+    expect(await run(body)).toContainEqual({ kind: "text", delta: "ok" });
+  });
+});
+
+describe("OpenAICompatChatProvider custom endpoints", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The proxy and the upstream builder only know built-in presets.
+  it("calls a non-local custom endpoint directly", async () => {
+    const fetchMock = vi.fn(async () => new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAICompatChatProvider({
+      preset: { ...PROVIDER_PRESETS["lm-studio"]!, id: "custom:x", baseUrl: "https://llm.example.com/v1" },
+    });
+    await collect(provider.streamChat({ apiKey: "k", model: "m", system: [], messages: [] }).events);
+    expect(fetchMock).toHaveBeenCalledWith("https://llm.example.com/v1/chat/completions", expect.anything());
+  });
+});
+
+describe("OpenRouter web search", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the web plugin and passes citation payloads through", async () => {
+    const annotated = { choices: [{ delta: { content: "a", annotations: [{ type: "url_citation", url_citation: { url: "https://x.test" } }] }, finish_reason: "stop" }] };
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(`data: ${JSON.stringify(annotated)}\n\n`, { headers: { "content-type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAICompatChatProvider({ preset: PROVIDER_PRESETS.openrouter! });
+    const tools = [
+      { name: "add", description: "d", input_schema: { type: "object", properties: {} } },
+      { id: "web", max_results: 3 },
+    ] as unknown as NonNullable<Parameters<typeof provider.streamChat>[0]["tools"]>;
+    const events = await collect(provider.streamChat({ apiKey: "k", model: "m", system: [], messages: [], tools }).events);
+    const sent = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body)) as { plugins?: unknown; tools?: unknown[] };
+    expect(sent.plugins).toEqual([{ id: "web", max_results: 3 }]);
+    expect(sent.tools).toHaveLength(1);
+    expect(events).toContainEqual({ kind: "raw", payload: annotated });
+  });
+});

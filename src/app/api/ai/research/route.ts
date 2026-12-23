@@ -1,9 +1,10 @@
 // Generic CORS-bypass proxy for the readability research provider.
 // Client fetches `/api/ai/research?url=...` when the upstream blocks
-// cross-origin reads with credentials omitted; the route streams back the
-// HTML with the same status + content-type.
+// cross-origin reads with credentials omitted; the route returns the body with
+// the same status. It is served as inert text: rendered as HTML, a hostile
+// page would run script on the app's origin and could read the user's keys.
 //
-// SSRF defenses:
+// SSRF defenses (see ../_lib/private-host.ts):
 //   - Only http(s) URLs accepted.
 //   - Reject private / loopback / link-local hosts.
 //   - Cookies + Authorization headers never forwarded.
@@ -11,40 +12,23 @@
 
 import { NextResponse } from "next/server";
 
+import { rejectCrossOrigin } from "../_lib/guard";
+import { isPrivateHost } from "../_lib/private-host";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB — plenty for a readable article
 
+// The reader only calls `.text()`, so the upstream content type is not needed.
+const INERT_HEADERS = {
+  "content-type": "text/plain; charset=utf-8",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "sandbox; default-src 'none'",
+};
+
 function badRequest(message: string, status = 400): Response {
   return NextResponse.json({ ok: false, error: message }, { status });
-}
-
-function isPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  if (h === "localhost" || h === "localhost.") return true;
-  if (h.endsWith(".local") || h.endsWith(".localhost")) return true;
-  // IPv4 dotted-quad fast path
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const oct1 = Number(m[1]);
-    const oct2 = Number(m[2]);
-    const oct3 = Number(m[3]);
-    if (oct1 === 10) return true;
-    if (oct1 === 127) return true;
-    if (oct1 === 169 && oct2 === 254) return true; // link-local (incl. cloud metadata 169.254.169.254)
-    if (oct1 === 172 && oct2 >= 16 && oct2 <= 31) return true;
-    if (oct1 === 192 && oct2 === 168) return true;
-    if (oct1 === 192 && oct2 === 0 && oct3 === 0) return true; // 192.0.0.0/24 IANA special-use
-    if (oct1 === 100 && oct2 >= 64 && oct2 <= 127) return true; // 100.64.0.0/10 CGNAT
-    if (oct1 === 0) return true;
-    return false;
-  }
-  // IPv6 — block ::1 and fe80::/10 link-local. Real production deployments
-  // should pin DNS to public resolvers; this is the cheap web-server gate.
-  if (h === "::1" || h.startsWith("[::1]")) return true;
-  if (h.startsWith("fe80:") || h.startsWith("[fe80:")) return true;
-  return false;
 }
 
 class BlockedRedirectError extends Error {}
@@ -83,7 +67,7 @@ async function fetchWithGuardedRedirects(startUrl: URL): Promise<Response> {
     if (next.protocol !== "http:" && next.protocol !== "https:") {
       throw new BlockedRedirectError("Redirect to non-http(s) blocked");
     }
-    if (isPrivateHost(next.hostname)) {
+    if (await isPrivateHost(next.hostname)) {
       throw new BlockedRedirectError("Redirect to private/loopback host blocked");
     }
     current = next;
@@ -91,6 +75,9 @@ async function fetchWithGuardedRedirects(startUrl: URL): Promise<Response> {
 }
 
 export async function GET(req: Request): Promise<Response> {
+  const refused = rejectCrossOrigin(req);
+  if (refused) return refused;
+
   const { searchParams } = new URL(req.url);
   const target = searchParams.get("url");
   if (!target) return badRequest("Missing `url` query param");
@@ -104,7 +91,7 @@ export async function GET(req: Request): Promise<Response> {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return badRequest("Only http(s) URLs are allowed");
   }
-  if (isPrivateHost(parsed.hostname)) {
+  if (await isPrivateHost(parsed.hostname)) {
     return badRequest("Refusing to proxy private/loopback hosts", 403);
   }
 
@@ -124,12 +111,11 @@ export async function GET(req: Request): Promise<Response> {
     );
   }
 
-  const contentType = upstream.headers.get("content-type") ?? "text/html";
   if (!upstream.body) {
     const text = await upstream.text();
     return new NextResponse(text.slice(0, MAX_BYTES), {
       status: upstream.status,
-      headers: { "content-type": contentType },
+      headers: INERT_HEADERS,
     });
   }
 
@@ -169,6 +155,6 @@ export async function GET(req: Request): Promise<Response> {
   }
   return new NextResponse(merged, {
     status: upstream.status,
-    headers: { "content-type": contentType },
+    headers: INERT_HEADERS,
   });
 }

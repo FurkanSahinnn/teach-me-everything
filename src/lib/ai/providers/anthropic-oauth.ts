@@ -2,6 +2,7 @@ import { isTauriEnvWithOverride } from "@/lib/tauri/env";
 import { tauriFetch } from "@/lib/tauri/fetch";
 import { buildOAuthChatUpstream } from "@/lib/ai/upstream/oauth-request";
 import { consumeAnthropicStream } from "./anthropic";
+import { readAnthropicHttpError } from "./anthropic-error";
 import type {
   ChatProvider,
   ChatRequest,
@@ -56,13 +57,17 @@ export class AnthropicOAuthChatProvider implements ChatProvider {
           // The SDK's only job server-side was credential injection — the
           // SSE shape is canonical Anthropic so consumeAnthropicStream
           // handles it identically.
+          const base = {
+            model: req.model,
+            system: req.system,
+            messages: req.messages,
+            max_tokens: req.maxTokens ?? 1024,
+          };
+          const hasTools = !!req.tools && req.tools.length > 0;
           const built = buildOAuthChatUpstream(
-            {
-              model: req.model,
-              system: req.system,
-              messages: req.messages,
-              max_tokens: req.maxTokens ?? 1024,
-            },
+            hasTools
+              ? { ...base, tools: req.tools, ...(req.tool_choice ? { tool_choice: req.tool_choice } : {}) }
+              : base,
             req.apiKey,
           );
           if (!built.ok) {
@@ -79,6 +84,19 @@ export class AnthropicOAuthChatProvider implements ChatProvider {
             headers: built.request.headers,
             body: built.request.body,
           });
+          // Whether a subscription token may use custom tools is Anthropic's
+          // call. An answer without tools beats no answer at all.
+          if (hasTools && (response.status === 400 || response.status === 403)) {
+            const plain = buildOAuthChatUpstream(base, req.apiKey);
+            if (plain.ok) {
+              response = await tauriFetch(plain.request.url, {
+                method: "POST",
+                signal,
+                headers: plain.request.headers,
+                body: plain.request.body,
+              });
+            }
+          }
         } else {
           response = await fetch("/api/ai/chat-oauth", {
             method: "POST",
@@ -109,53 +127,10 @@ export class AnthropicOAuthChatProvider implements ChatProvider {
       }
 
       if (!response.ok || !response.body) {
-        let message = `HTTP ${response.status}`;
-        let code: string | undefined;
-        // Two upstream shapes are possible:
-        //   • Web build (via /api/ai/chat-oauth): { ok:false, code, error }
-        //   • Tauri build (direct Anthropic): { type:"error", error:{ type, message } }
-        // Without this dual-parse the user sees a generic "HTTP 401" on
-        // Tauri, masking Anthropic's actual reason — invalid token vs.
-        // "direct browser access disabled for this org" vs. rate limit.
-        try {
-          const raw = await response.text();
-          try {
-            const parsed = JSON.parse(raw) as
-              | { code?: string; error?: string; ok?: boolean }
-              | { type?: string; error?: { type?: string; message?: string } };
-            if (
-              "error" in parsed &&
-              parsed.error &&
-              typeof parsed.error === "object"
-            ) {
-              const inner = parsed.error as { type?: string; message?: string };
-              if (typeof inner.message === "string" && inner.message.length > 0) {
-                message = inner.message;
-              }
-              if (typeof inner.type === "string" && inner.type.length > 0) {
-                code = inner.type;
-              }
-            } else {
-              const flat = parsed as { code?: string; error?: string };
-              if (typeof flat.error === "string" && flat.error.length > 0) {
-                message = flat.error;
-              }
-              if (typeof flat.code === "string" && flat.code.length > 0) {
-                code = flat.code;
-              }
-            }
-          } catch {
-            if (raw && raw.length > 0 && raw.length < 500) {
-              message = raw;
-            }
-          }
-        } catch {
-          /* response body unavailable */
-        }
         yield {
           kind: "error",
           status: response.status,
-          message: code ? `${code}: ${message}` : message,
+          message: await readAnthropicHttpError(response),
         };
         return;
       }

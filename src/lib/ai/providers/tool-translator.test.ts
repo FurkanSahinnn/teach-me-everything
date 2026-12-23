@@ -10,6 +10,7 @@ import {
   withJsonToolFallback,
 } from "./tool-translator";
 import { ProviderError } from "./types";
+import { PROVIDER_PRESETS } from "./presets";
 import type { StreamEvent, ToolUseBlock, ToolResultBlock } from "./types";
 import type { AnthropicTool } from "../tools";
 
@@ -53,7 +54,11 @@ describe("toProviderTools", () => {
     expect(out[0]).not.toHaveProperty("type");
     expect(out[0]).not.toHaveProperty("function");
     expect(out[0]?.name).toBe("add_flashcard");
-    expect(out[0]?.parameters).toEqual(sample.input_schema);
+    expect(out[0]?.parameters).toEqual({
+      type: "object",
+      properties: { q: { type: "string" } },
+      required: ["q"],
+    });
   });
 
   it("uses OpenAI-compat shape for groq and openrouter aliases", () => {
@@ -453,5 +458,64 @@ describe("withJsonToolFallback", () => {
       ),
     );
     expect(events.map((e) => e.kind)).toEqual(["text", "delta"]);
+  });
+});
+
+describe("toProviderTools across presets", () => {
+  const native = Object.values(PROVIDER_PRESETS).filter(
+    (p) => p.capabilities.toolUse === "native",
+  );
+
+  it.each(native.map((p) => p.id))("translates tools for native preset %s", (id) => {
+    expect(() => toProviderTools(id, [sample])).not.toThrow();
+  });
+
+  it("strips keywords Gemini rejects at every depth but keeps property names", () => {
+    const nested: AnthropicTool = {
+      name: "t",
+      description: "d",
+      input_schema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          // A property that is literally called like a keyword must survive.
+          additionalProperties: { type: "string", description: "a name" },
+          $schema: { type: "string" },
+          cards: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: { front: { type: "string", $comment: "x" } },
+              required: ["front"],
+            },
+          },
+        },
+      },
+    };
+    const [decl] = toProviderTools("google-gemini", [nested]) as Array<{ parameters: unknown }>;
+    expect(decl?.parameters).toEqual({
+      type: "object",
+      properties: {
+        additionalProperties: { type: "string", description: "a name" },
+        $schema: { type: "string" },
+        cards: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: { front: { type: "string" } },
+            required: ["front"],
+          },
+        },
+      },
+    });
+  });
+
+  it("drops a server search block a function-tool request cannot carry", () => {
+    const serverTool = { google_search: {} } as unknown as AnthropicTool;
+    expect(toProviderTools("google-gemini", [sample, serverTool])).toHaveLength(1);
+    expect(toProviderTools("xai", [sample, serverTool])).toHaveLength(1);
   });
 });

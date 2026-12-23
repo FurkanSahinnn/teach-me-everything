@@ -60,7 +60,9 @@ export async function resolveAnthropicCredential(): Promise<AnthropicCredential 
  * Resolve the credential to use for any chat preset. For "anthropic" this
  * delegates to resolveAnthropicCredential() so OAuth ↔ API-key preference
  * + strict mode stay honoured. For every other preset this falls through
- * to a plain getApiKey() lookup keyed by the preset id.
+ * to a plain getApiKey() lookup keyed by the preset id. Keyless presets
+ * (local runtimes, local custom endpoints, agent CLIs) resolve to an empty
+ * key when none is stored, so callers need no keyless check of their own.
  *
  * Returns null when nothing usable is on file. Throws nothing — error
  * messaging is the caller's job (each call site has its own copy).
@@ -85,8 +87,27 @@ export async function resolveChatCredentialForPreset(
   } catch {
     key = null;
   }
-  if (!key) return null;
-  return { apiKey: key };
+  if (key) return { apiKey: key };
+  return resolvePresetEndpoint(presetId).keyless ? { apiKey: "" } : null;
+}
+
+/**
+ * Base URL and keyless state for a preset or custom endpoint. Accepts both
+ * `custom:<id>` and the bare `<id>` that prefs stores. Unknown ids resolve to
+ * an empty URL that still demands a key.
+ */
+export function resolvePresetEndpoint(presetId: string): {
+  baseUrl: string;
+  keyless: boolean;
+} {
+  const preset = getPreset(presetId as ProviderId);
+  let baseUrl = preset?.baseUrl;
+  if (baseUrl === undefined) {
+    const endpointId = presetId.replace(/^custom:/, "");
+    // Read the state directly so partial store mocks in callers' tests work.
+    baseUrl = usePrefs.getState().customEndpoints?.find((e) => e.id === endpointId)?.baseUrl ?? "";
+  }
+  return { baseUrl, keyless: presetIsKeyless(presetId as ProviderId, baseUrl) };
 }
 
 /**

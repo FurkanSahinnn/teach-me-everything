@@ -1,3 +1,4 @@
+import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import { KEEP_EN_TERMS_RULE_TR } from "@/lib/ai/content-language";
 import type { SystemBlock } from "@/lib/ai/providers/types";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
@@ -269,12 +270,17 @@ export function parseQuizGenOutput(raw: string, mode: QuizMode = "mcq"): QuizGen
   try {
     parsed = JSON.parse(jsonText);
   } catch {
+    // Trailing prose first; a cut-off stream keeps its complete elements.
     const closeChar = isArray ? "]" : "}";
-    const lastClose = jsonText.lastIndexOf(closeChar);
-    if (lastClose === -1) {
-      throw new Error("quiz-gen: response is not valid JSON");
+    try {
+      parsed = JSON.parse(jsonText.slice(0, jsonText.lastIndexOf(closeChar) + 1));
+    } catch {
+      const salvaged = salvageArrayItems(jsonText, "items");
+      if (salvaged.length === 0) {
+        throw new Error("quiz-gen: response is not valid JSON");
+      }
+      parsed = salvaged;
     }
-    parsed = JSON.parse(jsonText.slice(0, lastClose + 1));
   }
 
   let itemsRaw: unknown;

@@ -1,7 +1,7 @@
 // Client-side mirror of `/api/ai/test`. In web mode forwards to the
 // proxy (same wire shape as today). In Tauri mode dispatches a direct
 // upstream probe per provider — the route's logic, ported verbatim, so
-// the Settings → Keys "test" button works identically across modes.
+// the Settings → Providers "test" button works identically across modes.
 
 import { isTauriEnvWithOverride } from "@/lib/tauri/env";
 import { tauriFetch } from "@/lib/tauri/fetch";

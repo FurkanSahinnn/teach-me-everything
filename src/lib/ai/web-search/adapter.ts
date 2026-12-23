@@ -85,6 +85,16 @@ export function getWebSearchAdapter(presetId: ProviderId): WebSearchAdapter | nu
   return adapter ?? null;
 }
 
+// Chat adapters that really put the search tool on the wire and surface its
+// citations. The rest only work for the research wrapper or not at all, so the
+// chat toggle must stay disabled for them.
+const CHAT_WEB_SEARCH = new Set<ProviderId>(["anthropic", "openrouter"]);
+
+/** True iff a chat request to this preset carries a search tool. */
+export function chatSupportsWebSearch(presetId: ProviderId): boolean {
+  return CHAT_WEB_SEARCH.has(presetId);
+}
+
 /** Enumerate every supported web-search adapter. Test + Settings UI use this. */
 export function listWebSearchAdapters(): WebSearchAdapter[] {
   return Object.values(ADAPTERS);

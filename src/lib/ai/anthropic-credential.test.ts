@@ -9,11 +9,20 @@ vi.mock("@/stores/prefs", () => ({
     getState: () => ({
       preferredAnthropicAuth: "oauth",
       strictAnthropicAuth: false,
+      customEndpoints: [
+        { id: "home", baseUrl: "http://localhost:9000/v1", family: "openai-compat" },
+        { id: "cloud", baseUrl: "https://llm.example.com/v1", family: "openai-compat" },
+      ],
     }),
   },
 }));
 
-import { presetIsKeyless } from "./anthropic-credential";
+import { getApiKey } from "@/lib/db/api-keys-repo";
+import {
+  presetIsKeyless,
+  resolveChatCredentialForPreset,
+  resolvePresetEndpoint,
+} from "./anthropic-credential";
 
 describe("presetIsKeyless", () => {
   it("clears a provider that authenticates outside the app", () => {
@@ -37,5 +46,40 @@ describe("presetIsKeyless", () => {
     // Fail closed: an empty baseUrl is only safe to wave through when the
     // preset explicitly declares external auth.
     expect(presetIsKeyless("custom:whatever", "")).toBe(false);
+  });
+});
+
+describe("resolveChatCredentialForPreset for keyless providers", () => {
+  it.each(["ollama", "lm-studio", "llama-cpp", "custom:home"] as const)(
+    "resolves %s without a stored key",
+    async (id) => {
+      vi.mocked(getApiKey).mockResolvedValue(null);
+      expect(await resolveChatCredentialForPreset(id)).toEqual({ apiKey: "" });
+    },
+  );
+
+  it("still sends a stored key to a local server that wants one", async () => {
+    vi.mocked(getApiKey).mockResolvedValue("secret");
+    expect(await resolveChatCredentialForPreset("custom:home")).toEqual({ apiKey: "secret" });
+  });
+
+  it("returns null for a cloud preset or cloud custom endpoint without a key", async () => {
+    vi.mocked(getApiKey).mockResolvedValue(null);
+    expect(await resolveChatCredentialForPreset("openai")).toBeNull();
+    expect(await resolveChatCredentialForPreset("custom:cloud")).toBeNull();
+  });
+});
+
+describe("resolvePresetEndpoint", () => {
+  it("accepts both the prefixed and the stored custom endpoint id", () => {
+    const expected = { baseUrl: "http://localhost:9000/v1", keyless: true };
+    expect(resolvePresetEndpoint("custom:home")).toEqual(expected);
+    expect(resolvePresetEndpoint("home")).toEqual(expected);
+  });
+
+  it("covers built-in presets and unknown ids", () => {
+    expect(resolvePresetEndpoint("openai")).toEqual({ baseUrl: "https://api.openai.com/v1", keyless: false });
+    expect(resolvePresetEndpoint("claude-cli")).toEqual({ baseUrl: "", keyless: true });
+    expect(resolvePresetEndpoint("custom:gone")).toEqual({ baseUrl: "", keyless: false });
   });
 });

@@ -1,3 +1,4 @@
+import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import { KEEP_EN_TERMS_RULE_TR } from "@/lib/ai/content-language";
 import type { SystemBlock } from "@/lib/ai/providers/types";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
@@ -275,14 +276,17 @@ export function parseFlashcardGenOutput(raw: string): FlashcardGenResult {
   try {
     parsed = JSON.parse(jsonText);
   } catch {
-    // Recover from trailing prose / truncated stream by scanning for the
-    // matching closing token of the same kind we opened with.
+    // Trailing prose first; a cut-off stream keeps its complete elements.
     const closeChar = isArray ? "]" : "}";
-    const lastClose = jsonText.lastIndexOf(closeChar);
-    if (lastClose === -1) {
-      throw new Error("flashcard-gen: response is not valid JSON");
+    try {
+      parsed = JSON.parse(jsonText.slice(0, jsonText.lastIndexOf(closeChar) + 1));
+    } catch {
+      const salvaged = salvageArrayItems(jsonText, "cards");
+      if (salvaged.length === 0) {
+        throw new Error("flashcard-gen: response is not valid JSON");
+      }
+      parsed = salvaged;
     }
-    parsed = JSON.parse(jsonText.slice(0, lastClose + 1));
   }
 
   // Accept both `{ cards: [...] }` and a bare `[...]` array (some models

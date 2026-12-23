@@ -37,6 +37,34 @@ describe("resolveContextWindow", () => {
     expect(resolveContextWindow("  Claude-Sonnet-4-6 ")).toBe(200_000);
   });
 
+  it.each([
+    ["gpt-4.1", 1_047_576],
+    ["gpt-4.1-mini", 1_047_576],
+    ["gpt-6-astra", 1_050_000],
+    ["openai/gpt-oss-120b", 131_072],
+    ["gemini-2.5-flash", 1_048_576],
+    ["grok-4", 256_000],
+    ["x-ai/grok-4", 256_000],
+    ["glm-4.5", 128_000],
+    ["glm-4.6", 200_000],
+    ["z-ai/glm-5", 200_000],
+    ["glm-4-long", 1_000_000],
+    ["glm-5.2", 1_000_000],
+    ["mistral-large-latest", 1_000_000],
+    ["mistral-medium-latest", 256_000],
+    ["mistral-small-latest", 256_000],
+    ["codestral-latest", 128_000],
+    ["sonar", 128_000],
+    ["sonar-pro", 200_000],
+  ])("knows the window of %s", (id, size) => {
+    expect(resolveContextWindow(id)).toBe(size);
+  });
+
+  it("does not stretch an exact entry over a different model", () => {
+    expect(resolveContextWindow("sonar-reasoning-pro")).toBeNull();
+    expect(resolveContextWindow("grok-4-fast")).toBeNull();
+  });
+
   it("returns null rather than guessing", () => {
     // A wrong percentage is worse than none: it would invite the user to keep
     // adding context right up to a limit that is not really there.
