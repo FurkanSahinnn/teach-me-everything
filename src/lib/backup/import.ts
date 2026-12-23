@@ -816,6 +816,13 @@ export async function importBackup(
       ...(generatedFrom.threadId
         ? { threadId: remapThread(generatedFrom.threadId) }
         : {}),
+      ...(generatedFrom.quizSessionId
+        ? {
+            quizSessionId:
+              quizSessionRemap.get(generatedFrom.quizSessionId) ??
+              generatedFrom.quizSessionId,
+          }
+        : {}),
       ...(generatedFrom.notes ? { notes: remapNotesOrigin(generatedFrom.notes) } : {}),
     };
   };

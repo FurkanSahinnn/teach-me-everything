@@ -8,6 +8,7 @@ import { MenuMount } from "@/components/mounts/MenuMount";
 import { EventBridgeMount } from "@/components/mounts/EventBridgeMount";
 import { StaleWorkMount } from "@/components/mounts/StaleWorkMount";
 import { UpdateCheckMount } from "@/components/mounts/UpdateCheckMount";
+import { AutoBackupMount } from "@/components/mounts/AutoBackupMount";
 import { themeInitScript } from "@/lib/utils/theme-script";
 import "./globals.css";
 
@@ -60,6 +61,7 @@ export default function RootLayout({
             <EventBridgeMount />
             <UpdateCheckMount />
             <StaleWorkMount />
+            <AutoBackupMount />
           </ToastProvider>
         </IntlProvider>
       </body>

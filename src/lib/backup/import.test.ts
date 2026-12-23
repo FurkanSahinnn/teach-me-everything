@@ -466,6 +466,28 @@ describe("backup/import round-trip", () => {
     expect((await db.flashcards.get(card.id))?.notePassages).toEqual([passage]);
   });
 
+  it("keeps the exam date, the cloze text and the quiz link of a copied workspace", async () => {
+    const ws = await createWorkspace({ name: "Anatomi", color: "blue", initials: "AN", examDate: "2027-01-15" });
+    const quiz = await createQuizSession({ workspaceId: ws.id, items: [] });
+    const cloze = { text: "Kalp {{c1::dört}} odacıklıdır.", index: 1, groupId: "g1" };
+    await createFlashcard({
+      workspaceId: ws.id,
+      question: "Kalp [...] odacıklıdır.",
+      answer: "dört",
+      cloze,
+      generatedFrom: { kind: "quiz", quizSessionId: quiz.id, generatedAt: 1 },
+    });
+
+    await importBackup(blobToFile(await exportBackup()));
+
+    const copy = (await db.workspaces.toArray()).find((row) => row.id !== ws.id)!;
+    const copiedQuiz = (await db.quizSessions.toArray()).find((row) => row.id !== quiz.id)!;
+    const card = (await db.flashcards.where("workspaceId").equals(copy.id).toArray())[0]!;
+    expect(copy.examDate).toBe("2027-01-15");
+    expect(card.cloze).toEqual(cloze);
+    expect(card.generatedFrom?.quizSessionId).toBe(copiedQuiz.id);
+  });
+
   it("restores all tables byte-for-byte (including Float32 embeddings)", async () => {
     const { wsId, src1Id, deckId } = await seedDataset();
     const file = await exportSnapshotAndWipe();

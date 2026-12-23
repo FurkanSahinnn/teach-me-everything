@@ -3,6 +3,7 @@
 import { Download, KeyRound, ShieldAlert, Upload } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslations } from "next-intl";
+import { AutoBackupSettings } from "@/components/settings/AutoBackupSettings";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
@@ -176,8 +177,8 @@ export function BackupSection() {
 
         <p className="mt-3 text-[12.5px] text-ink-2">
           {pick(
-            "Yedek, asıl PDF/DOCX dosyalarını ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
-            "A backup does not include original PDF/DOCX files or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
+            "Yedek, asıl PDF/DOCX dosyalarını, Obsidian’dan aktardığın görsel ve PDF eklerini ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
+            "A backup does not include original PDF/DOCX files, images and PDFs imported from Obsidian, or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
           )}
         </p>
 
@@ -207,6 +208,8 @@ export function BackupSection() {
           </div>
         </Card>
       </Card>
+
+      <AutoBackupSettings />
 
       <Modal
         open={stage !== "idle"}
