@@ -7,7 +7,7 @@
 # never runs, so nothing reaches the Rust side to be logged.
 #
 # Both grants execute trusted local software. The probe permits only a bounded
-# --version invocation; sessions additionally permit inference and model
+# --version invocation and the read-only OpenCode `stats` report; sessions additionally permit inference and model
 # discovery profiles plus stdin traffic, and resolve the app-owned folder that
 # OpenCode sessions run in.
 
@@ -15,8 +15,8 @@
 
 [[permission]]
 identifier = "allow-agent-cli-probe"
-description = "Allow the webview to locate the configured agent CLI and read its version string."
-commands.allow = ["agent_cli_probe"]
+description = "Allow the webview to locate the configured agent CLI, read its version string and OpenCode usage statistics."
+commands.allow = ["agent_cli_probe", "agent_cli_opencode_stats"]
 
 [[permission]]
 identifier = "allow-agent-cli-session"

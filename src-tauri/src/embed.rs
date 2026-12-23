@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::{fs, io::AsyncWriteExt};
 
+use crate::downloads;
+
 const MODELS: &[(&str, &str)] = &[
   ("local-qwen3-0.6b", "onnx-community/Qwen3-Embedding-0.6B-ONNX"),
   ("local-embeddinggemma-2", "onnx-community/embeddinggemma-2-ONNX"),
@@ -122,13 +124,15 @@ pub async fn embed_install_model<R: Runtime>(
   if let Some(installed) = read_manifest(&dir, &model_id) { return Ok(installed); }
   let base = root(&app)?;
   fs::create_dir_all(&base).await.map_err(|e| e.to_string())?;
+  remove_stale_staging(&base).await;
+  let _download = downloads::Download::start(download_key(&model_id))?;
   let nonce = SystemTime::now().duration_since(UNIX_EPOCH)
     .map(|d| d.as_nanos()).unwrap_or(0);
   let staging = base.join(format!("{model_id}.{nonce}.installing"));
   fs::create_dir_all(&staging).await.map_err(|e| e.to_string())?;
 
   let result = async {
-    let client = reqwest::Client::new();
+    let client = downloads::client()?;
     let mut downloaded = 0_u64;
     for file in &files {
       let url = format!("https://huggingface.co/{hf_repo}/resolve/main/{file}");
@@ -181,8 +185,27 @@ pub async fn embed_install_model<R: Runtime>(
 #[tauri::command]
 pub async fn embed_delete_model<R: Runtime>(app: AppHandle<R>, model_id: String) -> Result<(), String> {
   let dir = model_dir(&app, &model_id)?;
+  let _busy = downloads::Download::start(download_key(&model_id))?;
   if dir.exists() { fs::remove_dir_all(dir).await.map_err(|e| e.to_string())?; }
   Ok(())
+}
+
+fn download_key(model_id: &str) -> String {
+  format!("embed/{model_id}")
+}
+
+/// Removes `<id>.<nonce>.installing` folders left behind when the app quit in
+/// the middle of a download.
+async fn remove_stale_staging(base: &Path) {
+  let Ok(mut entries) = fs::read_dir(base).await else { return };
+  while let Ok(Some(entry)) = entries.next_entry().await {
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let Some(stem) = name.strip_suffix(".installing") else { continue };
+    let id = stem.rsplit_once('.').map_or(stem, |(id, _)| id);
+    if let Ok(_busy) = downloads::Download::start(download_key(id)) {
+      let _ = fs::remove_dir_all(entry.path()).await;
+    }
+  }
 }
 
 /// The app protocol reads only files in a validated installation manifest.
@@ -200,6 +223,26 @@ pub fn read_model_asset<R: Runtime>(app: &AppHandle<R>, path: &str) -> Option<(V
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn stale_staging_folders_are_removed_unless_downloading() {
+    let base = tempfile::tempdir().unwrap();
+    let dir = |name: &str| {
+      let path = base.path().join(name);
+      std::fs::create_dir_all(&path).unwrap();
+      path
+    };
+    // `local-qwen3-0.6b` has a dot of its own; only the nonce is cut off.
+    let stale = dir("local-qwen3-0.6b.123.installing");
+    let busy = dir("local-bge-m3.456.installing");
+    let installed = dir("local-bge-m3");
+    let _download = downloads::Download::start(download_key("local-bge-m3")).unwrap();
+
+    tauri::async_runtime::block_on(remove_stale_staging(base.path()));
+
+    assert!(!stale.exists());
+    assert!(busy.exists() && installed.exists());
+  }
 
   #[test]
   fn curated_files_reject_extra_paths() {

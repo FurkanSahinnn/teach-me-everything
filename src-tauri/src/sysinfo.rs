@@ -13,7 +13,7 @@
 //
 // RAM / CPU / disk come from the `sysinfo` crate. GPU detection is
 // intentionally *not* a Rust dependency — we spawn platform-specific
-// shell commands (wmic on Windows, system_profiler on macOS, lspci on
+// shell commands (wmic or PowerShell CIM on Windows, system_profiler on macOS, lspci on
 // Linux) so the binary doesn't pick up heavy graphics crates like
 // wgpu / ash just to learn whether a GPU is present.
 //
@@ -50,8 +50,14 @@ struct GpuProbe {
   total_vram_bytes: Option<u64>,
 }
 
+// Both probes wait on the system or on another program, so they run off the
+// async workers.
 #[tauri::command]
 pub async fn sysinfo_probe() -> Result<SysInfo, String> {
+  tauri::async_runtime::spawn_blocking(read_system).await.map_err(|e| e.to_string())
+}
+
+fn read_system() -> SysInfo {
   // `new_all()` creates a fully populated `System` and refreshes RAM /
   // CPU / process tables at construction; we still call `refresh_all()`
   // so we read the freshest values rather than the snapshot frozen at
@@ -71,7 +77,7 @@ pub async fn sysinfo_probe() -> Result<SysInfo, String> {
     .max()
     .unwrap_or(0);
 
-  Ok(SysInfo {
+  SysInfo {
     total_ram_bytes: sys.total_memory(),
     available_ram_bytes: sys.available_memory(),
     cpu_cores: sys.cpus().len(),
@@ -79,11 +85,15 @@ pub async fn sysinfo_probe() -> Result<SysInfo, String> {
     os_name: System::name().unwrap_or_else(|| "unknown".to_string()),
     os_version: System::os_version().unwrap_or_else(|| "unknown".to_string()),
     arch: std::env::consts::ARCH,
-  })
+  }
 }
 
 #[tauri::command]
 pub async fn sysinfo_gpu() -> Result<GpuInfo, String> {
+  tauri::async_runtime::spawn_blocking(read_gpu).await.map_err(|e| e.to_string())
+}
+
+fn read_gpu() -> GpuInfo {
   // Platform dispatch. Each branch parses the platform-native enumerator
   // and returns a deduplicated list of GPU names. A probe failure is
   // collapsed into `{present: false, names: []}` rather than an `Err`
@@ -91,20 +101,20 @@ pub async fn sysinfo_gpu() -> Result<GpuInfo, String> {
   // detection is the 11.D responsibility, "GPU present yes/no + name"
   // is enough for 11.B's traffic-light heuristic.
   let probe = if cfg!(target_os = "windows") {
-    probe_windows_gpu().unwrap_or_else(empty_gpu_probe)
+    probe_windows_gpu(run_probe).unwrap_or_else(empty_gpu_probe)
   } else if cfg!(target_os = "macos") {
     probe_macos_gpu().unwrap_or_else(empty_gpu_probe)
   } else if cfg!(target_os = "linux") {
-    probe_linux_gpu().unwrap_or_else(empty_gpu_probe)
+    probe_linux_gpu(run_probe).unwrap_or_else(empty_gpu_probe)
   } else {
     empty_gpu_probe()
   };
 
-  Ok(GpuInfo {
+  GpuInfo {
     present: !probe.names.is_empty(),
     names: probe.names,
     total_vram_bytes: probe.total_vram_bytes,
-  })
+  }
 }
 
 fn empty_gpu_probe() -> GpuProbe {
@@ -114,47 +124,48 @@ fn empty_gpu_probe() -> GpuProbe {
   }
 }
 
-fn probe_windows_gpu() -> Option<GpuProbe> {
-  // `wmic path win32_VideoController get name /format:list` returns one
-  // record per adapter as `Name=...`. wmic is deprecated on Windows 11
-  // but still ships through 2026; PowerShell `Get-CimInstance` is the
-  // forward path. We try wmic first and fall back to PowerShell.
-  let out = Command::new("wmic")
-    .args([
-      "path",
-      "win32_VideoController",
-      "get",
-      "name,AdapterRAM",
-      "/format:list",
-    ])
-    .output()
-    .ok()?;
-  if out.status.success() {
-    let text = String::from_utf8_lossy(&out.stdout);
-    let probe = parse_windows_video_controller_list(&text);
-    if !probe.names.is_empty() {
-      return Some(probe);
-    }
+fn probe_windows_gpu(run: Run) -> Option<GpuProbe> {
+  // `wmic` is faster where it exists, but current Windows 11 no longer ships
+  // it, so a failure to even start it has to fall through to CIM.
+  let parse = |text: String| Some(parse_windows_video_controller_list(&text))
+    .filter(|probe| !probe.names.is_empty());
+  run(
+    "wmic",
+    &["path", "win32_VideoController", "get", "name,AdapterRAM", "/format:list"],
+  )
+  .and_then(parse)
+  .or_else(|| {
+    run(
+      "powershell",
+      &[
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_VideoController | ForEach-Object { \"Name=$($_.Name)\"; \"AdapterRAM=$($_.AdapterRAM)\"; \"\" }",
+      ],
+    )
+    .and_then(parse)
+  })
+}
+
+/// Runs a probe tool and returns its output; `None` when it cannot be started
+/// or fails.
+type Run = fn(&str, &[&str]) -> Option<String>;
+
+fn run_probe(program: &str, args: &[&str]) -> Option<String> {
+  let mut command = Command::new(program);
+  command.args(args);
+  #[cfg(windows)]
+  {
+    // Without this a console window flashes up for every probe.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
   }
-  // Fallback for Win11 builds where wmic was removed.
-  let out = Command::new("powershell")
-    .args([
-      "-NoProfile",
-      "-Command",
-      "Get-CimInstance Win32_VideoController | ForEach-Object { \"Name=$($_.Name)\"; \"AdapterRAM=$($_.AdapterRAM)\"; \"\" }",
-    ])
-    .output()
-    .ok()?;
-  if !out.status.success() {
-    return None;
-  }
-  let text = String::from_utf8_lossy(&out.stdout);
-  let probe = parse_windows_video_controller_list(&text);
-  if probe.names.is_empty() {
-    None
-  } else {
-    Some(probe)
-  }
+  let out = command.output().ok()?;
+  out
+    .status
+    .success()
+    .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn probe_macos_gpu() -> Option<GpuProbe> {
@@ -206,18 +217,13 @@ fn probe_macos_gpu() -> Option<GpuProbe> {
   }
 }
 
-fn probe_linux_gpu() -> Option<GpuProbe> {
+fn probe_linux_gpu(run: Run) -> Option<GpuProbe> {
   // `lspci -mm` outputs space-separated machine-readable fields with the
   // device class as the second column. We filter the VGA / 3D / Display
   // classes which together cover discrete GPUs and integrated graphics.
-  let out = Command::new("lspci").arg("-mm").output().ok()?;
-  if !out.status.success() {
-    // lspci may not be installed on minimal containers. Treat as
-    // "no GPU detected" rather than propagating the error.
-    return probe_linux_nvidia_vram();
-  }
-  let text = String::from_utf8_lossy(&out.stdout);
-  let names: Vec<String> = text
+  // Minimal installs have no lspci; `nvidia-smi` may still answer there.
+  let names: Vec<String> = run("lspci", &["-mm"])
+    .unwrap_or_default()
     .lines()
     .filter(|line| {
       // Class column is the second quoted field; we just look for the
@@ -229,10 +235,10 @@ fn probe_linux_gpu() -> Option<GpuProbe> {
     .filter_map(parse_lspci_line)
     .collect();
   if names.is_empty() {
-    None
+    probe_linux_nvidia_vram(run)
   } else {
     let total_vram_bytes =
-      probe_linux_nvidia_vram().and_then(|probe| probe.total_vram_bytes);
+      probe_linux_nvidia_vram(run).and_then(|probe| probe.total_vram_bytes);
     Some(GpuProbe {
       names,
       total_vram_bytes,
@@ -240,18 +246,11 @@ fn probe_linux_gpu() -> Option<GpuProbe> {
   }
 }
 
-fn probe_linux_nvidia_vram() -> Option<GpuProbe> {
-  let out = Command::new("nvidia-smi")
-    .args([
-      "--query-gpu=name,memory.total",
-      "--format=csv,noheader,nounits",
-    ])
-    .output()
-    .ok()?;
-  if !out.status.success() {
-    return None;
-  }
-  let text = String::from_utf8_lossy(&out.stdout);
+fn probe_linux_nvidia_vram(run: Run) -> Option<GpuProbe> {
+  let text = run(
+    "nvidia-smi",
+    &["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+  )?;
   let mut names = Vec::new();
   let mut total_vram_bytes = None;
   for line in text.lines() {
@@ -345,6 +344,22 @@ fn parse_vram_bytes(raw: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn windows_probe_falls_back_when_wmic_cannot_start() {
+    fn run(program: &str, _args: &[&str]) -> Option<String> {
+      (program == "powershell").then(|| "Name=Intel Arc\nAdapterRAM=1024\n".to_string())
+    }
+    assert_eq!(probe_windows_gpu(run).unwrap().names, vec!["Intel Arc"]);
+  }
+
+  #[test]
+  fn linux_probe_asks_nvidia_smi_when_lspci_is_missing() {
+    fn run(program: &str, _args: &[&str]) -> Option<String> {
+      (program == "nvidia-smi").then(|| "NVIDIA RTX 4070, 12282\n".to_string())
+    }
+    assert_eq!(probe_linux_gpu(run).unwrap().names, vec!["NVIDIA RTX 4070"]);
+  }
 
   #[test]
   fn parses_lspci_intel_iris() {

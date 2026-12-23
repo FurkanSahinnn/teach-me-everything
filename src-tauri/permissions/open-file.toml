@@ -1,0 +1,9 @@
+# "Open with TME" hand-off (src-tauri/src/open_file.rs). The command takes no
+# arguments: it returns only files the operating system asked the app to open.
+
+"$schema" = "../gen/schemas/default-permissions-schema.json"
+
+[[permission]]
+identifier = "allow-open-files-take"
+description = "Allow the webview to collect the Markdown files the OS asked TME to open."
+commands.allow = ["open_files_take"]

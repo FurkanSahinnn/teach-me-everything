@@ -19,8 +19,9 @@ vi.mock("@/lib/tauri/env", () => ({
   isTauriEnvWithOverride: () => true,
 }));
 
+// A new function identity on every render, like the real providers after an update.
 vi.mock("@/components/ui/Toast", () => ({
-  useToast: () => ({ toast: toastMock }),
+  useToast: () => ({ toast: (arg: unknown) => toastMock(arg) }),
 }));
 
 vi.mock("@/i18n/IntlProvider", () => ({
@@ -67,6 +68,33 @@ describe("UpdateCheckMount", () => {
       expect(downloadAndInstall).toHaveBeenCalledTimes(1);
       expect(relaunchMock).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("does not check when the setting is off, also on the first render after a page load", async () => {
+    usePrefs.setState({ autoCheckUpdates: false });
+    const container = document.body.appendChild(document.createElement("div"));
+
+    render(<UpdateCheckMount />, { container, hydrate: true });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(checkMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the result when a re-render happens while the check is pending", async () => {
+    let resolveCheck: (value: unknown) => void = () => {};
+    checkMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+    const { rerender } = render(<UpdateCheckMount />);
+    await waitFor(() => expect(checkMock).toHaveBeenCalledTimes(1));
+
+    rerender(<UpdateCheckMount />);
+    resolveCheck({ version: "1.4.0" });
+
+    expect(await screen.findByTestId("update-welcome-modal")).toBeInTheDocument();
+    expect(checkMock).toHaveBeenCalledTimes(1);
   });
 
   it("auto-installs on launch when autoInstallUpdates is enabled", async () => {
