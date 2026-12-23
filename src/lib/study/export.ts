@@ -63,16 +63,20 @@ export function studyJournalToMarkdown(
   return compactJoin(parts);
 }
 
-export function safeMarkdownFilename(title: string): string {
-  const slug = title
+/** ASCII file-name stem. The dotless "ı" has no decomposition, so map it first. */
+export function slugifyTitle(title: string): string {
+  return title
+    .replace(/ı/g, "i")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
+}
 
-  return `${slug || "study-note"}.md`;
+export function safeMarkdownFilename(title: string): string {
+  return `${slugifyTitle(title) || "study-note"}.md`;
 }
 
 function metadataBlock(rows: Array<[string, string | undefined]>): string {

@@ -8,7 +8,7 @@ describe("experimental local TTS adapters", () => {
     async (providerId) => {
       const adapter = getAdapter(providerId);
 
-      await expect(adapter.checkReadiness()).resolves.toMatchObject({
+      await expect(adapter.checkReadiness([])).resolves.toMatchObject({
         kind: "not-supported-on-platform",
       });
       expect(adapter.listVoices().length).toBeGreaterThan(0);

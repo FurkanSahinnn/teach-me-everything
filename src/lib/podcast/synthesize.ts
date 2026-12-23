@@ -15,7 +15,8 @@
 //   6. Update the metadata row: segment timings, chapter startMs (from
 //      `segmentIndex` → `segmentTimings[i].startMs`), totalMs,
 //      ttsProvider/ttsModelId/audioMimeType, status=`ready`.
-//   7. On any failure flip status to `error` and re-throw.
+//   7. On failure flip status to `error` (or back to `ready` when earlier
+//      audio exists) and re-throw.
 //
 // DI: ttsFn / decoderFn / audioContext are injectable so tests can
 // pin behaviour without browser globals or a real adapter invocation.
@@ -31,6 +32,7 @@ import {
 } from "./audio-assembly";
 import {
   getPodcast,
+  getPodcastBlob,
   setPodcastBlob,
   setPodcastStatus,
   updatePodcast,
@@ -167,7 +169,7 @@ export async function synthesizePodcastAudio(
     ttsFn = args.ttsFn;
   } else {
     const adapter = getAdapter(providerId);
-    const readiness = await adapter.checkReadiness();
+    const readiness = await adapter.checkReadiness(podcast.voices.map((v) => v.voiceId));
     if (readiness.kind !== "ready") {
       const detail =
         readiness.kind === "not-supported-on-platform"
@@ -187,6 +189,9 @@ export async function synthesizePodcastAudio(
   let selfCreatedCtx: AudioDecoderContext | null = null;
 
   const voiceLookup = buildVoiceLookup(podcast.voices);
+  // `audioMimeType` is written only by a successful run.
+  const hasAudio =
+    podcast.audioMimeType !== undefined && (await getPodcastBlob(podcast.id)) !== null;
 
   try {
     await setPodcastStatus(podcast.id, "synthesizing");
@@ -327,7 +332,10 @@ export async function synthesizePodcastAudio(
     const message =
       err instanceof Error ? err.message : "Unknown synthesis failure";
     try {
-      await setPodcastStatus(podcast.id, "error", message);
+      // A failed re-run leaves the previous audio playable; the thrown error
+      // is what reports the failure.
+      if (hasAudio) await setPodcastStatus(podcast.id, "ready");
+      else await setPodcastStatus(podcast.id, "error", message);
     } catch {
       // Swallow status-write failure — surfacing the original error is
       // more useful than masking it with a follow-up Dexie issue.

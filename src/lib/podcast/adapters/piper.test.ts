@@ -29,6 +29,27 @@ afterEach(() => {
   _setTauriInvokeForTests(null);
 });
 
+describe("piperAdapter.checkReadiness", () => {
+  function install(...voices: string[]): void {
+    _setTauriInvokeForTests((async (_cmd: string, args?: Record<string, unknown>) => {
+      const voiceId = String(args?.voiceId);
+      return { state: voices.includes(voiceId) ? "ready" : "missing-model", voiceId, sizeBytes: 5 };
+    }) as TestInvoke);
+  }
+
+  it("asks only for the voices in use", async () => {
+    install("tr_TR-dfki-medium");
+    await expect(piperAdapter.checkReadiness(["tr_TR-dfki-medium", "tr_TR-dfki-medium"])).resolves.toEqual({ kind: "ready" });
+  });
+
+  it("names the voice in use that is missing", async () => {
+    install("en_US-ryan-medium");
+    await expect(piperAdapter.checkReadiness(["en_US-lessac-medium", "en_US-ryan-medium"])).resolves.toEqual({
+      kind: "missing-model", modelId: "en_US-lessac-medium", sizeBytes: 5,
+    });
+  });
+});
+
 describe("piperAdapter.synthesize", () => {
   it("normalizes object-shaped IPC byte payloads into playable WAV bytes", async () => {
     const bytes = wavBytes();

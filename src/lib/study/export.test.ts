@@ -100,4 +100,8 @@ describe("safeMarkdownFilename", () => {
     );
     expect(safeMarkdownFilename("   ")).toBe("study-note.md");
   });
+
+  it("transliterates Turkish letters instead of dropping them", () => {
+    expect(safeMarkdownFilename("Kısıtlı Işık İçin Özet")).toBe("kisitli-isik-icin-ozet.md");
+  });
 });

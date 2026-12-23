@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { useRouteParams } from "@/lib/utils/route-params";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -30,10 +30,7 @@ import {
   useStudyJournalEntries,
   useWorkspace,
 } from "@/lib/db/hooks";
-import {
-  createStudyJournalEntry,
-  updateLessonNote,
-} from "@/lib/db/study";
+import { createStudyJournalEntry } from "@/lib/db/study";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { downloadBlob } from "@/lib/storage/file-handle";
 import {
@@ -42,8 +39,7 @@ import {
   studyJournalToMarkdown,
 } from "@/lib/study/export";
 import type { CurriculumItemRecord, StudySourceRef } from "@/lib/study/types";
-
-type AutosaveStatus = "idle" | "saving" | "saved";
+import { useLessonAutosave } from "./use-lesson-autosave";
 
 export default function StudyLessonPage() {
   const params = useRouteParams<{ id: string; lessonId: string }>();
@@ -73,20 +69,19 @@ export default function StudyLessonPage() {
 
   const [mode, setMode] = useState<"preview" | "edit">("preview");
   const [editValue, setEditValue] = useState<string>("");
-  const [autosaveStatus, setAutosaveStatus] = useState<AutosaveStatus>("idle");
+  const [editingId, setEditingId] = useState<string>();
   const [regenerateOpen, setRegenerateOpen] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedRef = useRef<string>("");
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autosave = useLessonAutosave((error) =>
+    toast({
+      variant: "error",
+      title: pick("Not kaydedilemedi", "Could not save the note"),
+      description: error instanceof Error ? error.message : String(error),
+    }),
+  );
+  const flushDraft = autosave.flush;
 
-  // Cancel any pending autosave on unmount so a debounced timer doesn't
-  // resolve against a torn-down React tree.
-  useEffect(() => {
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    };
-  }, []);
+  // Moving to another lesson reuses this component: write the draft now.
+  useEffect(() => () => void flushDraft(), [lessonId, flushDraft]);
 
   if (note === undefined || workspace === undefined) {
     return (
@@ -109,52 +104,42 @@ export default function StudyLessonPage() {
     );
   }
 
+  if (note === null) {
+    return (
+      <AppShell workspaceId={workspaceId} breadcrumb={["Dashboard", "Study"]}>
+        <EmptyState
+          icon={<BookOpen />}
+          title={pick("Ders bulunamadı", "Lesson not found")}
+          description={pick("Silinmiş olabilir.", "It may have been deleted.")}
+          action={{ label: pick("Çalışmaya dön", "Back to study"), href: `/w/${workspaceId}/study` }}
+        />
+      </AppShell>
+    );
+  }
+
   if (workspace === null || note.workspaceId !== workspaceId) {
     notFound();
   }
 
+  // The editor text belongs to one lesson; it must not follow the route.
+  if (mode === "edit" && editingId !== note.id) setMode("preview");
+
   const handleEnterEdit = (): void => {
-    setEditValue(note.contentMarkdown);
-    lastSavedRef.current = note.contentMarkdown;
-    setAutosaveStatus("idle");
+    setEditValue(autosave.unsaved(note.id) ?? note.contentMarkdown);
+    setEditingId(note.id);
+    autosave.reset();
     setMode("edit");
   };
 
   const handleExitEdit = (): void => {
-    // Flush any pending debounce so the user doesn't lose the last keystroke
-    // when toggling back to preview.
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-      if (editValue !== lastSavedRef.current) {
-        const value = editValue;
-        void updateLessonNote(note.id, { contentMarkdown: value }).then(() => {
-          lastSavedRef.current = value;
-        });
-      }
-    }
+    // Flush so the last keystroke is not lost when toggling back to preview.
+    void autosave.flush();
     setMode("preview");
   };
 
   const handleEditChange = (next: string): void => {
     setEditValue(next);
-    setAutosaveStatus("saving");
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    debounceRef.current = setTimeout(async () => {
-      debounceRef.current = null;
-      try {
-        await updateLessonNote(note.id, { contentMarkdown: next });
-        lastSavedRef.current = next;
-        setAutosaveStatus("saved");
-        idleTimerRef.current = setTimeout(() => {
-          setAutosaveStatus("idle");
-          idleTimerRef.current = null;
-        }, 1500);
-      } catch {
-        setAutosaveStatus("idle");
-      }
-    }, 1000);
+    autosave.schedule(note.id, next);
   };
 
   const handleSaveJournal = async (): Promise<void> => {
@@ -234,8 +219,9 @@ export default function StudyLessonPage() {
   };
 
   const autosaveLabel = (() => {
-    if (autosaveStatus === "saving") return pick("Kaydediliyor…", "Saving…");
-    if (autosaveStatus === "saved") return pick("Kaydedildi", "Saved");
+    if (autosave.status === "saving") return pick("Kaydediliyor…", "Saving…");
+    if (autosave.status === "saved") return pick("Kaydedildi", "Saved");
+    if (autosave.status === "error") return pick("Kaydedilemedi", "Not saved");
     return null;
   })();
 

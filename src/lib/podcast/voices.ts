@@ -121,7 +121,7 @@ function safeGetAdapter(id: TtsProviderId): TtsAdapter | null {
 
 // === Phase 11.C — Settings Model Manager helpers ===
 //
-// These pure functions back the Settings → Modeller → TTS panel without
+// These pure functions back the Settings → Audio → TTS panel without
 // pulling React state or Tauri commands into the catalog module. Each one
 // takes the live "installed" list as an argument so the caller controls
 // freshness (the panel re-fetches after install/delete actions).

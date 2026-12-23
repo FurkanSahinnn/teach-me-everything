@@ -186,7 +186,7 @@ export function ConceptInspector({
                     <p className="mt-1 line-clamp-3 text-[12.5px] leading-[1.5] text-ink-2">
                       {c.text}
                     </p>
-                    <Link href={`/w/${concept.workspaceId}/read/${c.sourceId}`} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-accent-ink underline underline-offset-3">
+                    <Link href={`/w/${concept.workspaceId}/read/${c.sourceId}?chunk=${encodeURIComponent(c.id)}`} className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-accent-ink underline underline-offset-3">
                       {pick("Kaynağı aç", "Open source")} <ArrowUpRight className="size-3" aria-hidden />
                     </Link>
                   </div>

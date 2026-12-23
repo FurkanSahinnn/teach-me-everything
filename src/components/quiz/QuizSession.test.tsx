@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createQuizSession } from "@/lib/db/quiz-sessions";
+import { createQuizSession, getQuizSession } from "@/lib/db/quiz-sessions";
+import { usePrefs } from "@/stores/prefs";
 import { db } from "@/lib/db/schema";
 import { QuizSession } from "./QuizSession";
 
@@ -34,4 +35,147 @@ it("links a checked question back to the note passage it was made from", async (
   await user.click(screen.getByRole("button", { name: "Check answer" }));
 
   expect(await screen.findByRole("button", { name: "Open in note: Fizik/Giriş.md, line 5" })).toBeInTheDocument();
+});
+
+it("can be finished without grading when the evaluation cannot run", async () => {
+  usePrefs.setState({ modelBindings: { ...usePrefs.getState().modelBindings, summary: "anthropic::claude-sonnet-4-6" } });
+  const session = await createQuizSession({
+    workspaceId: "ws",
+    items: [
+      { kind: "open", q: "Explain waves", rubric: "r" },
+      { kind: "open", q: "Explain light", rubric: "r" },
+    ],
+  });
+  const onFinish = vi.fn();
+  const user = userEvent.setup();
+  render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={onFinish} />);
+
+  await user.type(await screen.findByRole("textbox"), "first");
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "Continue without grading" }));
+  await user.type(screen.getByRole("textbox"), "second");
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  await user.click(await screen.findByRole("button", { name: "Finish without grading" }));
+
+  await waitFor(() => expect(onFinish).toHaveBeenCalled());
+  const stored = await getQuizSession(session.id);
+  expect(stored?.answers.map((a) => a.correct)).toEqual([null, null]);
+  expect(stored?.finishedAt).toBeDefined();
+});
+
+it("keeps an unsubmitted draft across questions and after leaving the quiz", async () => {
+  const session = await createQuizSession({
+    workspaceId: "ws",
+    items: [
+      { kind: "open", q: "Explain waves", rubric: "r" },
+      { kind: "open", q: "Explain light", rubric: "r" },
+    ],
+  });
+  const onClose = vi.fn();
+  const user = userEvent.setup();
+  render(<QuizSession sessionId={session.id} onClose={onClose} onFinish={() => {}} />);
+
+  await user.type(await screen.findByRole("textbox"), "half an idea");
+  await user.click(screen.getByRole("button", { name: "Question 2" }));
+  await user.type(screen.getByRole("textbox"), "other");
+  await user.click(screen.getByRole("button", { name: "Question 1" }));
+  expect(screen.getByRole("textbox")).toHaveValue("half an idea");
+
+  await user.click(screen.getByRole("button", { name: /Back to quizzes/ }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  const stored = await getQuizSession(session.id);
+  expect(stored?.answers.map((a) => (a.kind === "open" ? a.text : ""))).toEqual(["half an idea", "other"]);
+});
+
+const openPair = () =>
+  createQuizSession({
+    workspaceId: "ws",
+    items: [
+      { kind: "open", q: "Explain waves", rubric: "r" },
+      { kind: "open", q: "Explain light", rubric: "r" },
+    ],
+  });
+const storedTexts = async (id: string) =>
+  (await getQuizSession(id))?.answers.map((a) => (a.kind === "open" ? a.text : ""));
+
+it("stores a typed draft when the page is left through another link", async () => {
+  const session = await openPair();
+  const user = userEvent.setup();
+  const view = render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={() => {}} />);
+
+  await user.type(await screen.findByRole("textbox"), "not yet sent");
+  view.unmount();
+
+  await waitFor(async () => expect(await storedTexts(session.id)).toEqual(["not yet sent"]));
+  expect((await getQuizSession(session.id))?.answers[0]?.correct).toBeNull();
+});
+
+it("stores an edited ungraded answer left through the question list before finishing", async () => {
+  usePrefs.setState({ modelBindings: { ...usePrefs.getState().modelBindings, summary: "anthropic::claude-sonnet-4-6" } });
+  const session = await openPair();
+  const onFinish = vi.fn();
+  const user = userEvent.setup();
+  render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={onFinish} />);
+
+  await user.type(await screen.findByRole("textbox"), "first");
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  await screen.findByRole("button", { name: "Retry grading" });
+  await user.type(screen.getByRole("textbox"), " and more");
+  await user.click(screen.getByRole("button", { name: "Question 2" }));
+  await waitFor(async () => expect(await storedTexts(session.id)).toEqual(["first and more"]));
+  await user.type(screen.getByRole("textbox"), "second");
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  await user.click(await screen.findByRole("button", { name: "Finish without grading" }));
+
+  await waitFor(() => expect(onFinish).toHaveBeenCalled());
+  expect(await storedTexts(session.id)).toEqual(["first and more", "second"]);
+});
+
+it("still treats a draft stored by navigation as a question to answer", async () => {
+  usePrefs.setState({ modelBindings: { ...usePrefs.getState().modelBindings, summary: "anthropic::claude-sonnet-4-6" } });
+  const session = await openPair();
+  const user = userEvent.setup();
+  render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={() => {}} />);
+
+  await user.type(await screen.findByRole("textbox"), "half");
+  await user.click(screen.getByRole("button", { name: "Question 2" }));
+  await waitFor(async () => expect(await storedTexts(session.id)).toEqual(["half"]));
+  await user.type(screen.getByRole("textbox"), "second");
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  // The draft was never submitted, so the quiz must not offer to finish over it.
+  await user.click(await screen.findByRole("button", { name: "Continue without grading" }));
+
+  expect(screen.getByRole("textbox")).toHaveValue("half");
+  expect(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "Check answer" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /without grading/ })).not.toBeInTheDocument();
+});
+
+it("shows a draft that could not be stored while moving on", async () => {
+  const session = await openPair();
+  const user = userEvent.setup();
+  render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={() => {}} />);
+
+  await user.type(await screen.findByRole("textbox"), "half");
+  const update = vi.spyOn(db.quizSessions, "update").mockRejectedValueOnce(new Error("disk full"));
+  await user.click(screen.getByRole("button", { name: "Question 2" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
+  update.mockRestore();
+});
+
+it("does not write a draft back into a deleted quiz", async () => {
+  const session = await openPair();
+  const user = userEvent.setup();
+  const view = render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={() => {}} />);
+
+  await user.type(await screen.findByRole("textbox"), "gone");
+  await db.quizSessions.delete(session.id);
+  view.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(await db.quizSessions.count()).toBe(0);
 });

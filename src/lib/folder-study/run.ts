@@ -54,6 +54,8 @@ export type FolderCardsResult = {
   origin: NotesOrigin;
   model: string;
   estimatedCostUsd: number;
+  /** The answer hit the output limit, so fewer items than asked may exist. */
+  truncated?: boolean;
 };
 
 export type FolderQuizResult = {
@@ -61,6 +63,7 @@ export type FolderQuizResult = {
   origin: NotesOrigin;
   model: string;
   estimatedCostUsd: number;
+  truncated?: boolean;
 };
 
 /** The approval for sending exactly these notes of the reviewed folder to one provider. */
@@ -173,7 +176,10 @@ export async function runFolderFlashcards(args: RunArgs): Promise<FolderCardsRes
     ...card,
     notePassages: resolvePassageRefs(sourceChunkId, auth.passages),
   }));
-  return { cards, origin: auth.origin, model: result.model, estimatedCostUsd: result.estimatedCostUsd };
+  return {
+    cards, origin: auth.origin, model: result.model, estimatedCostUsd: result.estimatedCostUsd,
+    ...(result.truncated ? { truncated: true } : {}),
+  };
 }
 
 /** A quiz from the approved notes, each question linked to its passage. */
@@ -186,5 +192,8 @@ export async function runFolderQuiz(args: RunArgs & { mode: QuizMode }): Promise
     delete next.sourceChunkId;
     return next;
   });
-  return { items, origin: auth.origin, model: result.model, estimatedCostUsd: result.estimatedCostUsd };
+  return {
+    items, origin: auth.origin, model: result.model, estimatedCostUsd: result.estimatedCostUsd,
+    ...(result.truncated ? { truncated: true } : {}),
+  };
 }

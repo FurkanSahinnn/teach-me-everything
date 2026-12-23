@@ -13,7 +13,7 @@ export function LeechBadge({ className }: { className?: string }) {
     <span
       title={t("tooltip_desc")}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border border-[color:color-mix(in_srgb,var(--warn)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--warn)_10%,transparent)] px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.06em] text-[color:var(--warn)]",
+        "inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.06em] text-warn",
         className,
       )}
     >

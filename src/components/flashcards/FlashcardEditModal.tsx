@@ -22,7 +22,8 @@ type FlashcardEditModalProps = {
   open: boolean;
   onClose: () => void;
   card: FlashcardRecord | null;
-  createIn?: { workspaceId: string; deckId: string };
+  /** New card. An empty `deckId` means no deck. */
+  createIn?: { workspaceId: string; deckId: string; sourceId?: string; answer?: string };
   decks?: DeckRecord[];
   onSaved?: () => void;
 };
@@ -43,9 +44,14 @@ export function FlashcardEditModal({
   const tagsId = useId();
   const deckIdLabel = useId();
   const initialDeck = card?.deckId ?? createIn?.deckId ?? "";
+  const initialAnswer = card?.answer ?? createIn?.answer ?? "";
 
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
+  const [questionEn, setQuestionEn] = useState("");
+  const [answerEn, setAnswerEn] = useState("");
+  // Only cards that already carry an English side get the second pair.
+  const bilingual = Boolean(card?.questionEn || card?.answerEn);
   const [tagsRaw, setTagsRaw] = useState("");
   const [deckId, setDeckId] = useState(initialDeck);
   const [submitting, setSubmitting] = useState(false);
@@ -54,16 +60,17 @@ export function FlashcardEditModal({
   useEffect(() => {
     if (!open) return;
     const nextQuestion = card?.question ?? "";
-    const nextAnswer = card?.answer ?? "";
     const nextTags = (card?.tags ?? []).join(", ");
     queueMicrotask(() => {
       setQuestion(nextQuestion);
-      setAnswer(nextAnswer);
+      setAnswer(initialAnswer);
+      setQuestionEn(card?.questionEn ?? "");
+      setAnswerEn(card?.answerEn ?? "");
       setTagsRaw(nextTags);
       setDeckId(initialDeck);
       setSubmitting(false);
     });
-  }, [open, card, initialDeck]);
+  }, [open, card, initialDeck, initialAnswer]);
 
   const trimmedQuestion = question.trim();
   const trimmedAnswer = answer.trim();
@@ -79,7 +86,9 @@ export function FlashcardEditModal({
     trimmedQuestion.length > 0 &&
     trimmedAnswer.length > 0 &&
     trimmedQuestion.length <= QUESTION_MAX &&
-    trimmedAnswer.length <= ANSWER_MAX;
+    trimmedAnswer.length <= ANSWER_MAX &&
+    questionEn.trim().length <= QUESTION_MAX &&
+    answerEn.trim().length <= ANSWER_MAX;
 
   async function handleSave(): Promise<void> {
     if ((!card && !createIn) || !valid || submitting) return;
@@ -93,6 +102,8 @@ export function FlashcardEditModal({
       if (card) {
         await updateFlashcard(card.id, {
           ...fields,
+          // An emptied English field removes it, so no stale translation stays.
+          ...(bilingual ? { questionEn: questionEn.trim() || undefined, answerEn: answerEn.trim() || undefined } : {}),
           ...(decks ? { deckId: deckId || undefined } : {}),
         });
       } else if (createIn) {
@@ -100,6 +111,7 @@ export function FlashcardEditModal({
           ...fields,
           workspaceId: createIn.workspaceId,
           ...(deckId ? { deckId } : {}),
+          ...(createIn.sourceId ? { sourceId: createIn.sourceId } : {}),
         });
       }
       toast({
@@ -257,6 +269,29 @@ export function FlashcardEditModal({
                 </span>
               </div>
             </div>
+
+            {bilingual ? (
+              <>
+                {([
+                  { key: "q", label: pick("Soru (İngilizce)", "Question (English)"), value: questionEn, set: setQuestionEn, max: QUESTION_MAX, rows: 3 },
+                  { key: "a", label: pick("Cevap (İngilizce)", "Answer (English)"), value: answerEn, set: setAnswerEn, max: ANSWER_MAX, rows: 6 },
+                ]).map((field) => (
+                  <label key={field.key} className="block">
+                    <span className="mb-1.5 block text-[12.5px] font-medium text-ink-2">{field.label}</span>
+                    <textarea
+                      value={field.value}
+                      onChange={(e) => field.set(e.target.value)}
+                      rows={field.rows}
+                      maxLength={field.max + 200}
+                      className="w-full resize-y rounded-[10px] border border-rule bg-paper px-3 py-2 text-[14px] text-ink hover:border-rule-strong focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25"
+                    />
+                    <span className={cn("mt-1 flex justify-end text-[11px] text-ink-4", field.value.trim().length > field.max && "text-err")}>
+                      {field.value.trim().length} / {field.max}
+                    </span>
+                  </label>
+                ))}
+              </>
+            ) : null}
 
             <div>
               <label

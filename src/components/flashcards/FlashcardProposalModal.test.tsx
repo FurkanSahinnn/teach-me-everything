@@ -54,3 +54,20 @@ describe("FlashcardProposalModal with cards made from notes", () => {
     expect((await db.decks.toArray()).map((deck) => deck.name)).toEqual(["Fizik"]);
   });
 });
+
+it("asks before Esc throws generated cards away", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  render(
+    <FlashcardProposalModal open onClose={onClose} workspaceId="ws" cards={[{ question: "Q", answer: "A" }]}
+      estimatedCostUsd={0.01} provenance={{ kind: "batch", model: "m" }} />,
+  );
+  await screen.findByRole("button", { name: "Save 1 card" });
+
+  await user.keyboard("{Escape}");
+  expect(onClose).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Keep editing" }));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Discard cards" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

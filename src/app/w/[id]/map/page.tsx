@@ -31,7 +31,9 @@ export default function MindMapPage() {
   const sources = useSources(workspaceId);
   const locale = usePrefs((state) => state.locale);
   const pick = useLocalePick();
-  const [viewLocale, setViewLocale] = useState(locale);
+  // Not seeded from `locale`: on a page load the first render has the default one.
+  const [chosenLocale, setViewLocale] = useState<typeof locale | null>(null);
+  const viewLocale = chosenLocale ?? locale;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string } | null>(null);
   const [search, setSearch] = useState("");

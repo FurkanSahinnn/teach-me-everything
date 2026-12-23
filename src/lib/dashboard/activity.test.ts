@@ -174,3 +174,32 @@ describe("buildDashboardActivity", () => {
     ]);
   });
 });
+
+describe("buildDashboardActivity time handling", () => {
+  const empty = {
+    flashcards: [], reviewLogs: [], sources: [], highlights: [], chatMessages: [], quizSessions: [],
+  };
+  const source = (createdAt: number) =>
+    ({ id: "s", workspaceId: "ws", type: "pdf", title: "T", ingestStatus: "ready", createdAt, updatedAt: createdAt }) as SourceRecord;
+
+  it("counts the last hour of a 25-hour day as today", () => {
+    const original = process.env.TZ;
+    process.env.TZ = "Europe/Berlin";
+    try {
+      // Clocks go back on 2026-10-25.
+      const late = new Date(2026, 9, 25, 23, 30).getTime();
+      const out = buildDashboardActivity({ ...empty, sources: [source(late)] }, late);
+      expect(out.today.map((item) => item.kind)).toEqual(["source"]);
+    } finally {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
+    }
+  });
+
+  it("writes relative times in each language", () => {
+    const fresh = buildDashboardActivity({ ...empty, sources: [source(NOW)] }, NOW);
+    expect(fresh.recent[0]).toMatchObject({ meta: "az önce", metaEn: "just now" });
+    const older = buildDashboardActivity({ ...empty, sources: [source(NOW - 5 * 60_000)] }, NOW);
+    expect(older.recent[0]).toMatchObject({ meta: "5 dk önce", metaEn: "5m ago" });
+  });
+});

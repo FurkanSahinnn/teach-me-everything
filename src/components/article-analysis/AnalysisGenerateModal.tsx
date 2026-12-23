@@ -56,6 +56,7 @@ function AnalysisGenerateSession({ workspaceId, sourceId, initialLanguage, onClo
   const [sizing, setSizing] = useState<{ sourceId: string; tokens: number } | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState("");
+  const [confirmStop, setConfirmStop] = useState(false);
   const uploadRef = useRef<IngestPdfHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const { state, generate, cancel } = useArticleAnalysisRunner();
@@ -101,6 +102,12 @@ function AnalysisGenerateSession({ workspaceId, sourceId, initialLanguage, onClo
     onClose();
   }
 
+  // Esc, the backdrop and the X must not silently end a run of several minutes.
+  function requestClose(): void {
+    if (busy) setConfirmStop(true);
+    else close();
+  }
+
   function upload(file: File): void {
     if (busy) return;
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
@@ -138,9 +145,17 @@ function AnalysisGenerateSession({ workspaceId, sourceId, initialLanguage, onClo
   const priorError = state.phase === "error" ? state.error : undefined;
 
   return (
-    <Modal open onClose={close} size="lg" title={pick("Makale analizi", "Article analysis")}
+    <Modal open onClose={requestClose} size="lg" title={pick("Makale analizi", "Article analysis")}
       description={pick("Çalışma alanından bir makale seç veya yeni bir PDF yükle.", "Choose a saved paper or upload a new PDF.")}
-      footer={<div className="flex w-full flex-wrap items-center justify-between gap-2">
+      footer={confirmStop && busy ? (
+        <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-2">
+          <span className="text-sm text-ink">{pick("Süren işlem durdurulsun mu?", "Stop the running job?")}</span>
+          <div className="flex gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setConfirmStop(false)}>{pick("Devam et", "Keep running")}</Button>
+            <Button variant="danger" size="sm" onClick={close}>{pick("Durdur ve kapat", "Stop and close")}</Button>
+          </div>
+        </div>
+      ) : <div className="flex w-full flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" size="sm" onClick={close}>{busy ? pick("İptal et", "Cancel") : pick("Kapat", "Close")}</Button>
         <Button variant="ghost" size="sm" className="border-accent-soft bg-accent-wash font-semibold text-accent-ink shadow-none" disabled={!canAnalyze}
           onClick={() => {

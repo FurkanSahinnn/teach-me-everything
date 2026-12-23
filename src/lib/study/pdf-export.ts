@@ -6,6 +6,7 @@ import { balanceCodeFences } from "@/lib/markdown/balance-code-fences";
 import { remarkNoIndentedCode } from "@/lib/markdown/remark-no-indented-code";
 import {
   lessonNoteToMarkdown,
+  slugifyTitle,
   studyJournalToMarkdown,
 } from "./export";
 import type {
@@ -323,19 +324,7 @@ export function studyJournalToHtml(
 }
 
 export function safePdfFilename(title: string): string {
-  const slug = title
-    // Turkish dotless ı / İ are NOT decomposed by NFKD; map them explicitly
-    // before normalize so filenames like "Çalışma Günlüğü" don't become
-    // "cal-sma-gunlugu". (NFKD does handle ş ğ ü ö ç İ via combining marks.)
-    .replace(/ı/g, "i")
-    .replace(/İ/g, "i")
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
-  return `${slug || "study-note"}.pdf`;
+  return `${slugifyTitle(title) || "study-note"}.pdf`;
 }
 
 async function renderHtmlToPdf(html: string, filename: string): Promise<void> {

@@ -28,6 +28,7 @@ import {
 import { listInstalledVoices } from "@/lib/podcast/install";
 import { synthesizePodcastAudio } from "@/lib/podcast/synthesize";
 import { InstallModelModal } from "@/components/podcast/InstallModelModal";
+import { describeSynthesisError } from "@/components/podcast/synthesis-error";
 import { usePrefs } from "@/stores/prefs";
 import { cn } from "@/lib/utils/cn";
 
@@ -165,15 +166,24 @@ export function GenerateScriptModal({
   }, [defaultPicks.alev, defaultPicks.deniz, installedLoaded, ttsProvider, installedSet]);
 
   // Preselect every ready source on open. Keeps the most common case
-  // (whole-workspace podcast) one click away.
+  // (whole-workspace podcast) one click away. Once per open: source rows change
+  // during a run and must not reset the form or the phase.
+  const preselected = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      preselected.current = false;
+      return;
+    }
     queueMicrotask(() => {
-      setSelectedIds(new Set(readySources.map((s) => s.id)));
       setPhase("idle");
       setProgress(null);
       setErrorMessage(null);
     });
+  }, [open]);
+  useEffect(() => {
+    if (!open || preselected.current || readySources.length === 0) return;
+    preselected.current = true;
+    queueMicrotask(() => setSelectedIds(new Set(readySources.map((s) => s.id))));
   }, [open, readySources]);
 
   const [sourceCharsBySource, setSourceCharsBySource] = useState<
@@ -213,7 +223,7 @@ export function GenerateScriptModal({
   }, [totalSelectedChars, duration, chatOption, modelId]);
 
   const canGenerate =
-    phase === "idle" &&
+    (phase === "idle" || phase === "error") &&
     selectedIds.size > 0 &&
     !!chatOption &&
     alevPresets.some((p) => p.voiceId === alevPick) &&
@@ -259,7 +269,7 @@ export function GenerateScriptModal({
     let adapterReadiness: TtsReadinessState;
     try {
       const adapter = getAdapter(ttsProvider);
-      adapterReadiness = await adapter.checkReadiness();
+      adapterReadiness = await adapter.checkReadiness([alevPick, denizPick]);
     } catch (err) {
       setPhase("error");
       setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -383,9 +393,10 @@ export function GenerateScriptModal({
       );
     }
     if (err instanceof PodcastGenError) {
-      return `${err.code}: ${err.message}`;
+      // The cut-off message is already a localised sentence.
+      return err.code === "truncated" ? err.message : `${err.code}: ${err.message}`;
     }
-    return err instanceof Error ? err.message : String(err);
+    return describeSynthesisError(err, pick);
   }
 
   return (
@@ -475,12 +486,12 @@ export function GenerateScriptModal({
                   "No installed voices for this provider. ",
                 )}
                 <a
-                  href="/settings/models"
+                  href="/settings/audio"
                   className="font-medium text-accent-ink underline"
                 >
                   {pick(
-                    "Ayarlar → Modeller'den bir ses kur.",
-                    "Install a voice from Settings → Models.",
+                    "Ayarlar → Ses bölümünden bir ses kur.",
+                    "Install a voice from Settings → Audio.",
                   )}
                 </a>
               </p>
@@ -584,7 +595,7 @@ export function GenerateScriptModal({
             </div>
           ) : null}
           {phase === "error" && errorMessage ? (
-            <div className="rounded-[8px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] text-red-600">
+            <div className="rounded-[8px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] text-err">
               {errorMessage}
             </div>
           ) : null}

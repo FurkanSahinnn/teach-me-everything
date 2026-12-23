@@ -21,6 +21,7 @@ import { PIPER_DEFAULT_VOICE_SIZE_BYTES } from "@/lib/podcast/adapters/piper";
 import { evaluateProvider } from "@/lib/podcast/compatibility";
 import { useSystemCheck } from "@/hooks/useSystemCheck";
 import { CompatibilityChip } from "@/components/podcast/CompatibilityChip";
+import { downloadErrorText } from "@/lib/tauri/download-error";
 
 type Props = {
   open: boolean;
@@ -88,8 +89,7 @@ export function InstallModelModal({
       });
       onInstalled();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
+      setError(downloadErrorText(err, pick));
     } finally {
       setInstalling(false);
     }
@@ -183,7 +183,7 @@ export function InstallModelModal({
         {isMissingBinary ? (
           <div className="flex items-start gap-2 rounded-[8px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] text-ink-2">
             <AlertTriangle
-              className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500"
+              className="mt-0.5 h-4 w-4 flex-shrink-0 text-warn"
               aria-hidden
             />
             <div>
@@ -203,7 +203,7 @@ export function InstallModelModal({
         {isNotSupported ? (
           <div className="flex items-start gap-2 rounded-[8px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] text-ink-2">
             <AlertTriangle
-              className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500"
+              className="mt-0.5 h-4 w-4 flex-shrink-0 text-warn"
               aria-hidden
             />
             <div>
@@ -246,7 +246,7 @@ export function InstallModelModal({
         ) : null}
 
         {error ? (
-          <div className="rounded-[8px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] text-red-600">
+          <div className="rounded-[8px] border border-rule bg-paper-2 px-3 py-2 text-[12.5px] text-err">
             {error}
           </div>
         ) : null}

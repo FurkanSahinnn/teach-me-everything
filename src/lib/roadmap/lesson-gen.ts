@@ -7,7 +7,8 @@
 // chat-able and embeddable like any other note.
 
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
+import { MIN_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type {
   ChatRequest,
@@ -21,7 +22,8 @@ export class RoadmapLessonError extends Error {
       | "unknown_model"
       | "stream_error"
       | "aborted"
-      | "empty_response",
+      | "empty_response"
+      | "truncated",
     message: string,
   ) {
     super(message);
@@ -54,7 +56,7 @@ export type RunRoadmapLessonResult = {
 };
 
 function estimateCost(model: string, usage: Usage): number {
-  const p = PRICING[model];
+  const p = findModelPricing(model);
   if (!p) return 0;
   return (
     ((usage.input_tokens ?? 0) * p.input +
@@ -144,7 +146,7 @@ export async function runRoadmapLesson(
     model: option.modelId,
     system: buildSystem(args.locale),
     messages: [{ role: "user", content: buildUser(args) }],
-    maxTokens: 1400,
+    maxTokens: MIN_OUTPUT_TOKENS,
     ...(args.signal ? { signal: args.signal } : {}),
   };
 
@@ -152,6 +154,7 @@ export async function runRoadmapLesson(
   let buffer = "";
   let model = option.modelId;
   let usage: Usage = {};
+  let stopReason: string | null = null;
   try {
     for await (const event of handle.events) {
       if (event.kind === "text") {
@@ -161,6 +164,7 @@ export async function runRoadmapLesson(
         usage = event.usage ?? usage;
       } else if (event.kind === "delta") {
         usage = { ...usage, ...event.usage };
+        stopReason = event.stopReason ?? stopReason;
       } else if (event.kind === "error") {
         throw new RoadmapLessonError(
           "stream_error",
@@ -178,6 +182,9 @@ export async function runRoadmapLesson(
     );
   }
 
+  if (isOutputTruncated(stopReason)) {
+    throw new RoadmapLessonError("truncated", truncatedOutputMessage(args.locale));
+  }
   if (buffer.trim().length === 0) {
     throw new RoadmapLessonError("empty_response", "Model returned no text");
   }

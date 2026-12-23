@@ -8,19 +8,15 @@ import { FlashcardProposalModal } from "@/components/flashcards/FlashcardProposa
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useToast } from "@/components/ui/Toast";
+import { truncatedNotice } from "@/components/quiz/truncated-notice";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import {
-  presetIsKeyless,
-  resolveChatCredentialForPreset,
-  type ChatCredential,
-} from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { defaultContentLangMode, deriveGenLocale, type ContentLangMode } from "@/lib/ai/content-language";
 import { estimateCost, FlashcardGenError } from "@/lib/ai/flashcard-gen";
 import { findChatOption } from "@/lib/ai/model-options";
-import { PRICING } from "@/lib/ai/pricing";
+import { findModelPricing } from "@/lib/ai/pricing";
 import type { QuizMode } from "@/lib/ai/prompts/quiz-gen";
-import { getPreset } from "@/lib/ai/providers/presets";
-import type { ProviderId } from "@/lib/ai/providers/types";
 import { estimateQuizCost, QuizGenError } from "@/lib/ai/quiz-gen";
 import { createQuizSession } from "@/lib/db/quiz-sessions";
 import { folderTokenLimit, summarizeSelection } from "@/lib/folder-study/budget";
@@ -33,7 +29,7 @@ import {
   type FolderCardsResult,
 } from "@/lib/folder-study/run";
 import type { FolderMaterialKind } from "@/lib/folder-study/types";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 import { FolderNoteChecklist } from "./FolderNoteChecklist";
 
 type SingleLangMode = Exclude<ContentLangMode, "both">;
@@ -51,12 +47,6 @@ type Props = {
   onClose: () => void;
 };
 
-async function resolveCredential(presetId: ProviderId): Promise<ChatCredential | null> {
-  const custom = presetId.startsWith("custom:") ? findCustomEndpoint(presetId.slice("custom:".length)) : undefined;
-  if (presetIsKeyless(presetId, custom?.baseUrl ?? getPreset(presetId)?.baseUrl ?? "")) return { apiKey: "" };
-  return resolveChatCredentialForPreset(presetId);
-}
-
 /**
  * Study material from a notes folder. Shows exactly what would be sent and
  * to whom; nothing leaves the device until "Approve and send", and the run
@@ -65,6 +55,7 @@ async function resolveCredential(presetId: ProviderId): Promise<ChatCredential |
  */
 export function FolderStudyModal({ workspaceId, folderId, onClose }: Props) {
   const pick = useLocalePick();
+  const { toast } = useToast();
   const router = useRouter();
   const formId = useId();
   const operation = useRef<AbortController | null>(null);
@@ -92,7 +83,7 @@ export function FolderStudyModal({ workspaceId, folderId, onClose }: Props) {
   const limit = option ? folderTokenLimit(option.modelId) : 0;
   const providerLabel = option ? `${option.label.split(" · ")[0] ?? option.presetId} · ${option.modelId}` : null;
   const summary = summarizeSelection(material?.notes ?? [], deselected, limit);
-  const costUsd = option && PRICING[option.modelId]
+  const costUsd = option && findModelPricing(option.modelId)
     ? (kind === "cards" ? estimateCost : estimateQuizCost)(option.modelId, {
         input_tokens: summary.tokens + PROMPT_OVERHEAD_TOKENS,
         output_tokens: count * OUTPUT_TOKENS_PER_ITEM,
@@ -136,7 +127,9 @@ export function FolderStudyModal({ workspaceId, folderId, onClose }: Props) {
           );
       }
     }
-    if (err instanceof FlashcardGenError || err instanceof QuizGenError) return `${err.code}: ${err.message}`;
+    if (err instanceof FlashcardGenError || err instanceof QuizGenError) {
+      return err.code === "truncated" ? err.message : `${err.code}: ${err.message}`;
+    }
     return err instanceof Error ? err.message : String(err);
   }
 
@@ -148,7 +141,7 @@ export function FolderStudyModal({ workspaceId, folderId, onClose }: Props) {
     setError(null);
     try {
       const consent = await approveSelection(material, summary.ids, option.presetId);
-      const credential = await resolveCredential(option.presetId);
+      const credential = await resolveChatCredentialForPreset(option.presetId);
       if (!credential) {
         throw new Error(pick(`${option.label} için anahtar yok.`, `No API key stored for ${option.label}.`));
       }
@@ -162,11 +155,13 @@ export function FolderStudyModal({ workspaceId, folderId, onClose }: Props) {
       if (kind === "cards") {
         const result = await runFolderFlashcards(args);
         task.signal.throwIfAborted();
+        if (result.truncated) toast(truncatedNotice(pick, result.cards.length, count));
         setProposal(result);
         return;
       }
       const result = await runFolderQuiz({ ...args, mode: quizMode });
       task.signal.throwIfAborted();
+      if (result.truncated) toast(truncatedNotice(pick, result.items.length, count));
       const session = await createQuizSession({
         workspaceId, items: result.items, model: result.model, langMode, notesOrigin: result.origin,
       });

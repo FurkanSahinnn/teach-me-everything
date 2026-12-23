@@ -20,6 +20,7 @@ import { useDecks, useFlashcardsByWorkspace, useWorkspace } from "@/lib/db/hooks
 import type { FlashcardRecord } from "@/lib/db/types";
 import { buildSession } from "@/lib/srs/session";
 import { cn } from "@/lib/utils/cn";
+import { normalizeSearch } from "@/lib/utils/normalize-search";
 import { useRouteParams } from "@/lib/utils/route-params";
 import { usePrefs } from "@/stores/prefs";
 
@@ -40,7 +41,10 @@ export default function FlashcardsPage() {
   const dueLimit = Math.max(0, limits.dailyReview - (today?.due ?? 0));
   const newLimit = Math.max(0, limits.dailyNew - (today?.fresh ?? 0));
   const [practice, setPractice] = useState<{ queue: string[]; title: string } | null>(null);
-  const requestedDeck = useSearchParams().get("deck");
+  const searchParams = useSearchParams();
+  const requestedDeck = searchParams.get("deck");
+  // `?card=` comes from search and the command palette.
+  const requestedCard = searchParams.get("card");
   const [deckSelection, setDeckFilter] = useState<string | null>(null);
   const selection = deckSelection ?? requestedDeck;
   const deckFilter = selection && decks?.some((deck) => deck.id === selection) ? selection : "";
@@ -49,6 +53,12 @@ export default function FlashcardsPage() {
   const [generating, setGenerating] = useState(false);
   const [deckOpen, setDeckOpen] = useState(false);
   const [editor, setEditor] = useState<"create" | FlashcardRecord | null>(null);
+  const [openedCard, setOpenedCard] = useState<string | null>(null);
+  const linkedCard = requestedCard && requestedCard !== openedCard ? cards.find((card) => card.id === requestedCard) : undefined;
+  if (linkedCard) {
+    setOpenedCard(linkedCard.id);
+    setEditor(linkedCard);
+  }
   const title = pick("Kartlar", "Flashcards");
   const allPlan = useMemo(() => buildSession({
     cards, now, dueLimit, newLimit,
@@ -64,9 +74,9 @@ export default function FlashcardsPage() {
     return grouped;
   }, [cards]);
   const visible = useMemo(() => {
-    const term = query.trim().toLocaleLowerCase();
+    const term = normalizeSearch(query);
     return (deckFilter ? deckCards.get(deckFilter) ?? [] : cards).filter((card) =>
-      !term || [card.question, card.questionEn, card.answer, card.answerEn, ...card.tags].some((field) => field?.toLocaleLowerCase().includes(term)),
+      !term || [card.question, card.questionEn, card.answer, card.answerEn, ...card.tags].some((field) => field && normalizeSearch(field).includes(term)),
     );
   }, [cards, deckCards, deckFilter, query]);
 
@@ -194,8 +204,8 @@ export default function FlashcardsPage() {
                           <li key={card.id}>
                             <button type="button" onClick={() => setEditor(card)} className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-paper-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-5">
                               <span className="min-w-0 flex-1">
-                                <span className="line-clamp-2 block text-sm font-medium text-ink">{card.question}</span>
-                                <span className="mt-0.5 block truncate text-xs text-ink-3">{card.answer}</span>
+                                <span className="line-clamp-2 block text-sm font-medium text-ink">{pick(card.question, card.questionEn ?? card.question)}</span>
+                                <span className="mt-0.5 block truncate text-xs text-ink-3">{pick(card.answer, card.answerEn ?? card.answer)}</span>
                               </span>
                               <span className="shrink-0 text-xs text-ink-3">
                                 {card.reviewCount === 0 ? pick("Yeni", "New") : card.dueAt <= now ? pick("Vadesi geldi", "Due") : new Intl.DateTimeFormat(pick("tr", "en"), { month: "short", day: "numeric" }).format(card.dueAt)}

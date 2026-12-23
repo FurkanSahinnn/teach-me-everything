@@ -11,7 +11,7 @@ import { countUnmatchedSourceBlocks } from "@/lib/article-analysis/brief";
 import type { BriefBlock, BriefSection } from "@/lib/article-analysis/brief";
 import type { AnalysisCitation, ArticleAnalysisRecord, BriefChatMessage } from "@/lib/article-analysis/types";
 import { appendBriefChat, appendExternalNote, applyBriefRevision, undoBriefRevision } from "@/lib/db/article-analyses";
-import { usePrefs } from "@/stores/prefs";
+import { DEFAULT_MODEL_BINDINGS, usePrefs } from "@/stores/prefs";
 
 type Mode = "answer" | "rewrite" | "research";
 type Proposal = { section: BriefSection; original: BriefSection };
@@ -109,7 +109,7 @@ export function ArticleBriefView({ analysis }: { analysis: ArticleAnalysisRecord
     chatBinding ||
     synthBinding ||
     analysis.modelSnapshot?.synthesize ||
-    "anthropic::claude-sonnet-4-6";
+    DEFAULT_MODEL_BINDINGS.analysisSynthesize;
 
   const availableModelChoices = useMemo(() => {
     const disabled = new Set(disabledProviders ?? []);

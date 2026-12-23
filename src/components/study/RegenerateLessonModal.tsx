@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
+import { resolveChatCredentialForPreset, resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
 import {
   estimateLessonNoteCost,
   generateLessonNote,
@@ -14,14 +14,12 @@ import {
   type LessonNoteGenSource,
 } from "@/lib/ai/lesson-note-generation";
 import { findChatOption } from "@/lib/ai/model-options";
-import { isLocalUrl } from "@/lib/ai/providers/local-bypass";
-import { getPreset } from "@/lib/ai/providers/presets";
 import { db } from "@/lib/db/schema";
 import type {
   CurriculumItemRecord,
   LessonNoteRecord,
 } from "@/lib/study/types";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 import { useVault } from "@/stores/vault";
 
 type Props = {
@@ -50,7 +48,6 @@ export function RegenerateLessonModal({
   const masterKey = useVault((s) => s.masterKey);
   const modelId = usePrefs((s) => s.modelBindings.summary);
   const locale = usePrefs((s) => s.locale);
-  const customEndpoint = findCustomEndpoint(modelId.split("::")[0] ?? "");
 
   const [running, setRunning] = useState(false);
   const [, setUnlockOpen] = useState(false);
@@ -115,9 +112,7 @@ export function RegenerateLessonModal({
   }, [open, note.sourceRefs]);
 
   const chatOption = findChatOption(modelId);
-  const preset = chatOption ? getPreset(chatOption.presetId) : undefined;
-  const baseUrl = customEndpoint?.baseUrl ?? preset?.baseUrl;
-  const isLocal = Boolean(baseUrl && isLocalUrl(baseUrl));
+  const isLocal = chatOption ? resolvePresetEndpoint(chatOption.presetId).keyless : false;
   const isVaultLocked = !masterKey;
 
   const estimatedCost = useMemo(() => {
@@ -148,29 +143,16 @@ export function RegenerateLessonModal({
     const ctl = new AbortController();
     cancelRef.current = ctl;
     try {
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        if (!masterKey) {
-          throw new Error(
-            pick(
-              "Vault kilitli. Önce master parolayı gir.",
-              "Vault is locked. Unlock first.",
-            ),
-          );
-        }
-        const cred = await resolveChatCredentialForPreset(chatOption.presetId);
-        if (!cred) {
-          throw new Error(
-            pick(
-              `${chatOption.label} için anahtar yok. Settings → Anahtarlar üzerinden ekle.`,
-              `No API key stored for ${chatOption.label}. Add one in Settings → Keys.`,
-            ),
-          );
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(chatOption.presetId);
+      if (!cred) {
+        throw new Error(
+          pick(
+            `${chatOption.label} için anahtar yok. Ayarlar → Sağlayıcılar üzerinden ekle.`,
+            `No API key stored for ${chatOption.label}. Add one in Settings → Providers.`,
+          ),
+        );
       }
+      const { apiKey, authKind } = cred;
       await generateLessonNote({
         workspaceId,
         curriculumItemId: item.id,
@@ -347,7 +329,7 @@ export function RegenerateLessonModal({
             {!chatOption ? (
               <div className="text-[11.5px] text-warn">
                 {pick(
-                  "Settings → Models üzerinden geçerli bir chat modeli seç.",
+                  "Ayarlar → Modeller üzerinden geçerli bir chat modeli seç.",
                   "Pick a valid chat model in Settings → Models.",
                 )}
               </div>

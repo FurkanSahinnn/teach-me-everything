@@ -57,8 +57,6 @@ export type DashboardActivity = {
   recent: ActivityItem[];
 };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function startOfLocalDay(ts: number): number {
   const d = new Date(ts);
   d.setHours(0, 0, 0, 0);
@@ -67,8 +65,8 @@ function startOfLocalDay(ts: number): number {
 
 function isWithinToday(ts: number | undefined, now: number): boolean {
   if (typeof ts !== "number") return false;
-  const start = startOfLocalDay(now);
-  return ts >= start && ts < start + DAY_MS;
+  // Compare calendar days: a day with a DST change is not 24 hours long.
+  return startOfLocalDay(ts) === startOfLocalDay(now);
 }
 
 function timeLabel(ts: number, now: number): string {
@@ -79,6 +77,13 @@ function timeLabel(ts: number, now: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h`;
   return `${Math.floor(hours / 24)}d`;
+}
+
+function agoLabel(ts: number, now: number): { meta: string; metaEn: string } {
+  const label = timeLabel(ts, now);
+  if (label === "now") return { meta: "az önce", metaEn: "just now" };
+  const unit = { m: "dk", h: "sa", d: "gün" }[label.slice(-1) as "m" | "h" | "d"];
+  return { meta: `${label.slice(0, -1)} ${unit} önce`, metaEn: `${label} ago` };
 }
 
 function countLabel(count: number, trSingular: string, trPlural: string): string {
@@ -193,8 +198,7 @@ export function buildDashboardActivity(
       kind: "source" as const,
       title: `${source.title} eklendi`,
       titleEn: `${source.titleEn ?? source.title} added`,
-      meta: `${timeLabel(source.createdAt, now)} önce`,
-      metaEn: `${timeLabel(source.createdAt, now)} ago`,
+      ...agoLabel(source.createdAt, now),
       at: source.createdAt,
     })),
     ...Array.from(reviews.values(), ({ latest: log, count }) => ({
@@ -203,8 +207,7 @@ export function buildDashboardActivity(
       kind: "review" as const,
       title: `${count} tekrar tamamlandı`,
       titleEn: countLabelEn(count, "review completed", "reviews completed"),
-      meta: `${timeLabel(log.reviewedAt, now)} önce`,
-      metaEn: `${timeLabel(log.reviewedAt, now)} ago`,
+      ...agoLabel(log.reviewedAt, now),
       at: log.reviewedAt,
     })),
     ...input.highlights.map((highlight) => ({
@@ -214,7 +217,7 @@ export function buildDashboardActivity(
       title: "Alıntı eklendi",
       titleEn: "Highlight added",
       meta: `${highlight.text.slice(0, 64)}${highlight.text.length > 64 ? "..." : ""}`,
-      metaEn: `${timeLabel(highlight.createdAt, now)} ago`,
+      metaEn: agoLabel(highlight.createdAt, now).metaEn,
       at: highlight.createdAt,
     })),
     ...input.chatMessages
@@ -226,7 +229,7 @@ export function buildDashboardActivity(
         title: "Sohbet yanıtı geldi",
         titleEn: "Chat answer received",
         meta: `${message.content.slice(0, 64)}${message.content.length > 64 ? "..." : ""}`,
-        metaEn: `${timeLabel(message.createdAt, now)} ago`,
+        metaEn: agoLabel(message.createdAt, now).metaEn,
         at: message.createdAt,
       })),
     ...input.quizSessions.map((session) => {

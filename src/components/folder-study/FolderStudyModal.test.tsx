@@ -15,7 +15,6 @@ vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ toast: vi.fn() }) }
 vi.mock("@/i18n/IntlProvider", () => ({ useLocalePick: () => (_tr: string, en: string) => en }));
 // Boundaries: the stored key and the provider that would receive the notes.
 vi.mock("@/lib/ai/anthropic-credential", () => ({
-  presetIsKeyless: () => false,
   resolveChatCredentialForPreset: async () => ({ apiKey: "test-key" }),
 }));
 vi.mock("@/lib/ai/providers/registry", () => ({
@@ -98,6 +97,8 @@ describe("FolderStudyModal", () => {
 
     expect(await screen.findByText("Proposed cards")).toBeInTheDocument();
     expect(requests).toHaveLength(1);
+    // Also for a server that needs no key: a stored one must still reach it.
+    expect(requests[0]?.apiKey).toBe("test-key");
     const sent = JSON.stringify(requests[0]);
     expect(sent).toContain(FIZIK_TEXT);
     expect(sent).not.toContain(OPTIK_TEXT);

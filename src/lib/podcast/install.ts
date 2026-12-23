@@ -83,7 +83,7 @@ export function _setTauriApisForTests(api: {
 /**
  * List voices installed under `appDataDir/tts-models/`. Empty on web
  * (no Tauri APIs available). The Rust side scans every provider folder
- * so the Settings → Modeller panel can show a cross-provider listing.
+ * so the Settings → Audio panel can show a cross-provider listing.
  */
 export async function listInstalledVoices(): Promise<InstalledVoice[]> {
   const invoke = await getInvoke();
@@ -136,7 +136,7 @@ export async function installVoice(args: {
 }
 
 /**
- * Delete an installed voice. No-op on web. The Settings → Modeller list
+ * Delete an installed voice. No-op on web. The Settings → Audio list
  * uses this to free disk when a user wants to swap voices.
  */
 export async function deleteVoice(args: {

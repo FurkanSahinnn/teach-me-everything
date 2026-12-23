@@ -2,6 +2,7 @@ import type {
   AnalysisClaim,
   ArticleAnalysisRecord,
 } from "@/lib/article-analysis/types";
+import { slugifyTitle } from "@/lib/study/export";
 
 // Self-contained PDF export for an Article Analysis. Mirrors the approach in
 // src/lib/study/pdf-export.ts (themed HTML → html2pdf.js) but builds the body
@@ -194,19 +195,6 @@ function escapeHtml(s: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-function safePdfFilename(title: string): string {
-  const slug = title
-    .replace(/ı/g, "i")
-    .replace(/İ/g, "i")
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
-  return `${slug || "analiz"}.pdf`;
 }
 
 function renderClaims(claims: AnalysisClaim[], t: Labels): string {
@@ -479,5 +467,5 @@ export async function exportAnalysisAsPdf(
     throw new Error("analysis_not_ready");
   }
   const html = analysisToHtml(record, options);
-  await renderHtmlToPdf(html, safePdfFilename(record.title));
+  await renderHtmlToPdf(html, `${slugifyTitle(record.title) || "analiz"}.pdf`);
 }

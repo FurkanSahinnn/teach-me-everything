@@ -25,8 +25,7 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import { resolveRoadmapCredential, runRoadmapSubtask, runRoadmapTranslate, RoadmapGenError } from "@/lib/ai/roadmap-gen";
 import { FlashcardGenError, runFlashcardGen } from "@/lib/ai/flashcard-gen";
 import { findChatOption } from "@/lib/ai/model-options";
-import { presetIsKeyless, resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
-import { getPreset } from "@/lib/ai/providers/presets";
+import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { createDeck, getDeck, saveGeneratedFlashcards } from "@/lib/db/flashcards";
 import { createNote, getNote, updateNote } from "@/lib/db/notes";
 import { useSources } from "@/lib/db/hooks";
@@ -43,6 +42,7 @@ import {
   type RelatedReason,
   type RelatedSource,
 } from "@/lib/roadmap/related";
+import { truncatedNotice } from "@/components/quiz/truncated-notice";
 import {
   composeLessonNote,
   RoadmapLessonError,
@@ -54,8 +54,14 @@ import {
   type RoadmapNodeRecord,
   type RoadmapRecord,
 } from "@/lib/roadmap/types";
-import { findCustomEndpoint, usePrefs } from "@/stores/prefs";
+import { usePrefs } from "@/stores/prefs";
 import { cn } from "@/lib/utils/cn";
+
+const CARD_COUNT = 8;
+
+// Paid runs outlive the inspector that started them, so the duplicate guard
+// has to outlive it too.
+const paidRuns = new Set<string>();
 
 type Props = {
   roadmap: RoadmapRecord;
@@ -79,8 +85,8 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
   const mountedRef = useRef(true);
 
   // Abort any in-flight subtask generation when the inspector unmounts (the
-  // user closed it or selected another node) so the stream doesn't keep
-  // running and setState can't fire on a dead component.
+  // user closed it or selected another node). Lesson and flashcard runs are not
+  // aborted: they are paid for and get saved to the step they were started for.
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -126,19 +132,49 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
   }, [node.deckId, roadmap.workspaceId]);
   const learnedFromCards = !!deckProgress?.total && deckProgress.learned === deckProgress.total;
 
-  async function openStudyNote(replacementContent?: string): Promise<void> {
+  /** A failure after the inspector is gone still has to reach the user. */
+  function reportError(message: string): void {
+    if (mountedRef.current) setError(message);
+    else toast({ variant: "error", title: node.title, description: message });
+  }
+
+  /** Reserve a paid run for this step; false when one is already going. */
+  function claimRun(key: string): boolean {
+    if (paidRuns.has(key)) {
+      setError(pick("Bu adım için üretim sürüyor.", "Generation is already running for this step."));
+      return false;
+    }
+    paidRuns.add(key);
+    return true;
+  }
+
+  /** Returns true when an edited note was kept and a second one created. */
+  async function openStudyNote(replacementContent?: string): Promise<boolean> {
+    let keptOld = false;
     const noteId = await db.transaction("rw", [db.notes, db.noteFolders, db.roadmapNodes], async () => {
       const current = await db.roadmapNodes.get(node.id);
       if (!current) throw new Error(pick("Adım bulunamadı.", "Step unavailable."));
       const existing = current.noteId ? await getNote(current.noteId) : undefined;
+      const seed = `# ${node.title}\n\n${node.description}\n`;
+      let title = node.title;
+      let content = replacementContent ?? seed;
       if (existing?.workspaceId === roadmap.workspaceId) {
-        if (replacementContent) await updateNote(existing.id, { content: replacementContent });
-        return existing.id;
+        if (!replacementContent) return existing.id;
+        // Only the untouched seed is known to hold nothing of the user's: no
+        // record of earlier generated text exists to compare anything else with.
+        const text = existing.content.replace(/\r\n/g, "\n").trim();
+        if (!text || text === seed.trim()) {
+          await updateNote(existing.id, { content: replacementContent });
+          return existing.id;
+        }
+        keptOld = true;
+        title = `${node.title} (${pick("yeni ders", "new lesson")})`;
+        content = replacementContent.replace(/^# .*/, () => `# ${title}`);
       }
       const note = await createNote({
         workspaceId: roadmap.workspaceId,
-        title: node.title,
-        content: replacementContent ?? `# ${node.title}\n\n${node.description}\n`,
+        title,
+        content,
       });
       await updateRoadmapNode(node.id, { noteId: note.id });
       return note.id;
@@ -146,6 +182,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
     if (mountedRef.current) {
       router.push(`/w/${roadmap.workspaceId}/notes?id=${encodeURIComponent(noteId)}`);
     }
+    return keptOld;
   }
 
   // "Study this" — turn the dead-end node into an editable, chat-able,
@@ -190,7 +227,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
   // with the user's flashcard model, persist them into a new deck, and link
   // it back via node.deckId so progress can flow from the deck's SRS state.
   async function handleMakeFlashcards(): Promise<void> {
-    if (cardsBusy) return;
+    if (cardsBusy || !claimRun(`cards:${node.id}`)) return;
     setCardsBusy(true);
     setError(null);
     try {
@@ -200,22 +237,13 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
           pick("Flashcard modeli kayıtlı değil.", "Flashcard model not registered."),
         );
       }
-      const preset = getPreset(option.presetId);
-      const custom = findCustomEndpoint(option.presetId);
-      const baseUrl = preset?.baseUrl ?? custom?.baseUrl ?? "";
-      const isLocal = presetIsKeyless(option.presetId, baseUrl);
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        const cred = await resolveChatCredentialForPreset(option.presetId);
-        if (!cred) {
-          throw new Error(
-            pick(`${option.label} için anahtar yok.`, `No API key for ${option.label}.`),
-          );
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(option.presetId);
+      if (!cred) {
+        throw new Error(
+          pick(`${option.label} için anahtar yok.`, `No API key for ${option.label}.`),
+        );
       }
+      const { apiKey, authKind } = cred;
       const related = await retrieveRelatedChunks(
         roadmap.workspaceId,
         `${node.title}. ${node.description}`,
@@ -240,10 +268,9 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
         source: { title: node.title, type: "note" },
         chunks,
         locale,
-        count: 8,
+        count: CARD_COUNT,
         mode: "batch",
       });
-      if (!mountedRef.current) return;
       if (result.cards.length === 0) {
         throw new Error(pick("Model kart üretmedi.", "Model produced no cards."));
       }
@@ -264,6 +291,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
         await updateRoadmapNode(node.id, { deckId: deck.id });
         return deck.id;
       });
+      if (result.truncated) toast(truncatedNotice(pick, result.cards.length, CARD_COUNT));
       toast({
         variant: "success",
         title: pick(
@@ -275,17 +303,17 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
             ? `~$${result.estimatedCostUsd.toFixed(3)}`
             : pick("ücretsiz", "free"),
       });
-      router.push(`/w/${roadmap.workspaceId}/cards?deck=${encodeURIComponent(deckId)}`);
+      if (mountedRef.current) router.push(`/w/${roadmap.workspaceId}/cards?deck=${encodeURIComponent(deckId)}`);
     } catch (err) {
-      if (!mountedRef.current) return;
-      setError(
-        err instanceof FlashcardGenError
+      reportError(
+        err instanceof FlashcardGenError && err.code !== "truncated"
           ? `${err.code}: ${err.message}`
           : err instanceof Error
             ? err.message
             : String(err),
       );
     } finally {
+      paidRuns.delete(`cards:${node.id}`);
       if (mountedRef.current) setCardsBusy(false);
     }
   }
@@ -294,7 +322,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
   // lesson in Markdown and save it as the node's Note (enriching the existing
   // one when present so node ↔ note stays 1:1).
   async function handleGenerateLesson(): Promise<void> {
-    if (lessonBusy) return;
+    if (lessonBusy || !claimRun(`lesson:${node.id}`)) return;
     setLessonBusy(true);
     setError(null);
     try {
@@ -304,22 +332,13 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
           pick("Ders modeli kayıtlı değil.", "Lesson model not registered."),
         );
       }
-      const preset = getPreset(option.presetId);
-      const custom = findCustomEndpoint(option.presetId);
-      const baseUrl = preset?.baseUrl ?? custom?.baseUrl ?? "";
-      const isLocal = presetIsKeyless(option.presetId, baseUrl);
-      let apiKey = "";
-      let authKind: "oauth" | "api-key" | undefined;
-      if (!isLocal) {
-        const cred = await resolveChatCredentialForPreset(option.presetId);
-        if (!cred) {
-          throw new Error(
-            pick(`${option.label} için anahtar yok.`, `No API key for ${option.label}.`),
-          );
-        }
-        apiKey = cred.apiKey;
-        if (cred.authKind) authKind = cred.authKind;
+      const cred = await resolveChatCredentialForPreset(option.presetId);
+      if (!cred) {
+        throw new Error(
+          pick(`${option.label} için anahtar yok.`, `No API key for ${option.label}.`),
+        );
       }
+      const { apiKey, authKind } = cred;
       const related = await retrieveRelatedChunks(
         roadmap.workspaceId,
         `${node.title}. ${node.description}`,
@@ -339,26 +358,27 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
         apiKey,
         ...(authKind ? { authKind } : {}),
       });
-      if (!mountedRef.current) return;
-      await openStudyNote(composeLessonNote(node.title, result.body));
+      const keptOld = await openStudyNote(composeLessonNote(node.title, result.body));
+      const cost = result.estimatedCostUsd > 0
+        ? `~$${result.estimatedCostUsd.toFixed(3)}`
+        : pick("ücretsiz", "free");
       toast({
         variant: "success",
         title: pick("Ders oluşturuldu", "Lesson created"),
-        description:
-          result.estimatedCostUsd > 0
-            ? `~$${result.estimatedCostUsd.toFixed(3)}`
-            : pick("ücretsiz", "free"),
+        description: keptOld
+          ? pick(`Ayrı bir nota yazıldı; önceki notun duruyor. ${cost}`, `Written to a separate note; your previous note is kept. ${cost}`)
+          : cost,
       });
     } catch (err) {
-      if (!mountedRef.current) return;
-      setError(
-        err instanceof RoadmapLessonError
+      reportError(
+        err instanceof RoadmapLessonError && err.code !== "truncated"
           ? `${err.code}: ${err.message}`
           : err instanceof Error
             ? err.message
             : String(err),
       );
     } finally {
+      paidRuns.delete(`lesson:${node.id}`);
       if (mountedRef.current) setLessonBusy(false);
     }
   }
@@ -452,7 +472,7 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
                     "Model geçerli JSON döndürmedi. Tekrar dene ya da daha güvenilir bir model seç (ör. Claude).",
                     "The model didn't return valid JSON. Retry or pick a more reliable model (e.g. Claude).",
                   )
-                : `${err.code}: ${err.message}`
+                : err.code === "truncated" ? err.message : `${err.code}: ${err.message}`
           : err instanceof Error
             ? err.message
             : String(err);
