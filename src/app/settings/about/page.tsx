@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { ExternalLink } from "@/components/icons";
 import { Brand } from "@/components/shell/Brand";
 import { SettingsGroup, SettingsPage, SettingsRow } from "@/components/settings/layout/SettingsPrimitives";
+import { useIsTauri } from "@/hooks/useIsTauri";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { isTauriEnv } from "@/lib/tauri/env";
 import { useEffect, useState } from "react";
@@ -31,6 +32,7 @@ function ProjectLink({ path, label }: { path: string; label: string }) {
 export default function AboutSettingsPage() {
   const t = useTranslations("settings");
   const pick = useLocalePick();
+  const isTauri = useIsTauri();
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
     if (!isTauriEnv()) return;
@@ -44,7 +46,7 @@ export default function AboutSettingsPage() {
         <p className="mt-3 text-sm text-ink-3">{pick("Yerel depolamayı kullanan açık kaynaklı öğrenme uygulaması.", "An open-source learning app with local storage.")}</p>
       </div>
       <SettingsGroup>
-        <SettingsRow title={t("surum")} control={version ? "v" + version : isTauriEnv() ? "—" : pick("Web önizlemesi", "Web preview")} />
+        <SettingsRow title={t("surum")} control={version ? "v" + version : isTauri ? "—" : pick("Web önizlemesi", "Web preview")} />
         <SettingsRow title={pick("Lisans", "License")} control="MIT" />
         <SettingsRow title={pick("Kaynak kodu", "Source code")} control={<ProjectLink path="" label="GitHub" />} />
         <SettingsRow title={pick("Destek", "Support")} control={<ProjectLink path="/issues" label={pick("Sorun bildir", "Report an issue")} />} />

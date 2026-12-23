@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 5.5.C.A — Settings → Research tab: user-tunable defaults for the chat
+// Phase 5.5.C.A — Settings → Search & research: user-tunable defaults for the chat
 // reader's native web-search feature. Writes through to `usePrefs.webSearchPrefs`
 // via the clamping setter, so a hand-edited textarea entry can't push the
 // state past the published range (slider can't break the chat handler).

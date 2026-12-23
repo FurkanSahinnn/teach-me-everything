@@ -18,7 +18,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import { cn } from "@/lib/utils/cn";
+import { redactSecrets } from "@/lib/utils/redact-secrets";
 
 export type ToastVariant = "info" | "success" | "warn" | "error";
 
@@ -103,9 +105,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         variant,
         duration,
         createdAt: Date.now(),
-        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.title !== undefined ? { title: redactSecrets(input.title) } : {}),
         ...(input.description !== undefined
-          ? { description: input.description }
+          ? { description: redactSecrets(input.description) }
           : {}),
         ...(input.action ? { action: input.action } : {}),
       };
@@ -161,10 +163,11 @@ function ToastViewport({
   toasts: ReadonlyArray<ToastRecord>;
   onDismiss: (id: string) => void;
 }) {
+  const pick = useLocalePick();
   return (
     <div
       role="region"
-      aria-label="Notifications"
+      aria-label={pick("Bildirimler", "Notifications")}
       className={cn(
         "pointer-events-none fixed z-[120] flex flex-col gap-2",
         "bottom-[calc(env(safe-area-inset-bottom)+88px)] left-1/2 w-[calc(100%-2rem)] max-w-[360px] -translate-x-1/2",
@@ -185,6 +188,7 @@ function ToastItem({
   record: ToastRecord;
   onDismiss: (id: string) => void;
 }) {
+  const pick = useLocalePick();
   const [entered, setEntered] = useState(false);
   const Icon = VARIANT_ICON[record.variant];
   const isAlert = record.variant === "error" || record.variant === "warn";
@@ -247,7 +251,7 @@ function ToastItem({
       <button
         type="button"
         onClick={() => onDismiss(record.id)}
-        aria-label="Dismiss notification"
+        aria-label={pick("Bildirimi kapat", "Dismiss notification")}
         className={cn(
           "-m-1 grid h-7 w-7 place-items-center rounded-[8px] text-ink-4",
           "transition-[background,color] duration-[120ms]",

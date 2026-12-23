@@ -144,7 +144,7 @@ export function UpdatesSection(): React.ReactElement | null {
 
   return (
     <section
-      className="rounded-2xl border border-line bg-paper-soft p-5 shadow-sm"
+      className="rounded-2xl border border-rule bg-paper-2 p-5 shadow-sm"
       data-testid="updates-section"
     >
       <header className="flex items-start gap-3">
@@ -156,21 +156,21 @@ export function UpdatesSection(): React.ReactElement | null {
         </span>
         <div className="flex-1">
           <h2 className="text-sm font-semibold text-ink">{t("title")}</h2>
-          <p className="mt-1 text-xs text-ink-soft">{t("description")}</p>
+          <p className="mt-1 text-xs text-ink-3">{t("description")}</p>
         </div>
       </header>
 
-      <div className="mt-4 flex flex-col gap-3 rounded-xl border border-line/60 bg-paper px-4 py-3">
+      <div className="mt-4 flex flex-col gap-3 rounded-xl border border-rule/60 bg-paper px-4 py-3">
         <StatusLine status={status} t={t} />
         <ActionRow status={status} t={t} onCheck={handleCheck} onInstall={handleInstall} />
       </div>
 
-      <label className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-line/60 bg-paper px-4 py-3">
+      <label className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-rule/60 bg-paper px-4 py-3">
         <span className="min-w-0">
           <span className="block text-sm font-medium text-ink">
             {pick("Açılışta güncelleme paneli ile karşıla", "Check & show update panel on launch")}
           </span>
-          <span className="mt-0.5 block text-xs text-ink-soft">
+          <span className="mt-0.5 block text-xs text-ink-3">
             {pick(
               "Uygulama açıldığında yeni sürüm var mı diye bakar; bulursa güncelleme karşılama panelini açar.",
               "On launch, checks GitHub Releases for a newer build and opens the update welcome panel if found.",
@@ -185,12 +185,12 @@ export function UpdatesSection(): React.ReactElement | null {
         />
       </label>
 
-      <label className="mt-2.5 flex items-start justify-between gap-3 rounded-xl border border-line/60 bg-paper px-4 py-3">
+      <label className="mt-2.5 flex items-start justify-between gap-3 rounded-xl border border-rule/60 bg-paper px-4 py-3">
         <span className="min-w-0">
           <span className="block text-sm font-medium text-ink">
             {pick("Yeni güncellemeyi otomatik indir ve kur", "Automatically download & install updates")}
           </span>
-          <span className="mt-0.5 block text-xs text-ink-soft">
+          <span className="mt-0.5 block text-xs text-ink-3">
             {pick(
               "Açılışta yeni sürüm bulunduğunda onay beklemeden indirip kurar ve uygulamayı yeniden başlatır.",
               "When a new version is found on launch, automatically downloads, installs, and restarts the app.",
@@ -218,15 +218,15 @@ function StatusLine({
   switch (status.kind) {
     case "idle":
       return (
-        <p className="text-xs text-ink-soft">{t("status_idle")}</p>
+        <p className="text-xs text-ink-3">{t("status_idle")}</p>
       );
     case "checking":
       return (
-        <p className="text-xs text-ink-soft">{t("status_checking")}</p>
+        <p className="text-xs text-ink-3">{t("status_checking")}</p>
       );
     case "up-to-date":
       return (
-        <p className="text-xs text-ink-soft">{t("status_up_to_date")}</p>
+        <p className="text-xs text-ink-3">{t("status_up_to_date")}</p>
       );
     case "available":
       return (
@@ -235,7 +235,7 @@ function StatusLine({
             {t("status_available", { version: status.handle.version })}
           </p>
           {status.handle.body !== undefined && status.handle.body.length > 0 ? (
-            <p className="line-clamp-3 whitespace-pre-line text-xs text-ink-soft">
+            <p className="line-clamp-3 whitespace-pre-line text-xs text-ink-3">
               {status.handle.body}
             </p>
           ) : null}
@@ -243,7 +243,7 @@ function StatusLine({
       );
     case "downloading":
       return (
-        <p className="text-xs text-ink-soft">
+        <p className="text-xs text-ink-3">
           {status.pct === null
             ? t("status_downloading_indeterminate")
             : t("status_downloading_pct", { pct: status.pct })}
@@ -251,7 +251,7 @@ function StatusLine({
       );
     case "installed":
       return (
-        <p className="text-xs text-ink-soft">{t("status_installed")}</p>
+        <p className="text-xs text-ink-3">{t("status_installed")}</p>
       );
     case "error":
       return (

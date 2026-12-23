@@ -19,13 +19,35 @@ import {
   previewImport,
   type ImportPreview,
 } from "@/lib/backup/import";
+import { useLocalePick } from "@/i18n/IntlProvider";
 import { downloadBlob, pickFile } from "@/lib/storage/file-handle";
+import { isTauriEnvWithOverride } from "@/lib/tauri/env";
 
 type Stage = "idle" | "preview" | "importing";
+
+// "cancelled": the user dismissed the save dialog. The desktop shell can tell;
+// a browser download cannot, so there we only claim that it started.
+async function saveBackup(blob: Blob): Promise<"saved" | "started" | "cancelled"> {
+  if (!isTauriEnvWithOverride()) {
+    downloadBlob(blob, defaultBackupFilename());
+    return "started";
+  }
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const path = await save({
+    defaultPath: defaultBackupFilename(),
+    filters: [{ name: "TME", extensions: ["tmebak"] }],
+  });
+  if (!path) return "cancelled";
+  const { writeTextFile } = await import("@tauri-apps/plugin-fs");
+  await writeTextFile(path, await blob.text());
+  return "saved";
+}
 
 export function BackupSection() {
   const t = useTranslations("backup");
   const { toast } = useToast();
+  const pick = useLocalePick();
+  const [restored, setRestored] = useState(false);
 
   const [exporting, setExporting] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
@@ -37,10 +59,17 @@ export function BackupSection() {
     setExporting(true);
     try {
       const blob = await exportBackup();
-      downloadBlob(blob, defaultBackupFilename());
+      const outcome = await saveBackup(blob);
+      if (outcome === "cancelled") return;
       toast({
         title: t("exported_title"),
-        description: t("exported_desc"),
+        description:
+          outcome === "saved"
+            ? pick("Seçtiğin konuma kaydedildi.", "Saved to the location you chose.")
+            : pick(
+                "İndirme başlatıldı. Dosyanın indirme klasöründe olduğunu kontrol et.",
+                "Download started. Check that the file is in your downloads folder.",
+              ),
         variant: "success",
       });
     } catch (err) {
@@ -52,7 +81,7 @@ export function BackupSection() {
     } finally {
       setExporting(false);
     }
-  }, [exporting, toast, t]);
+  }, [exporting, toast, t, pick]);
 
   const handleRestoreClick = useCallback(async (): Promise<void> => {
     const file = await pickFile(".tmebak,application/json");
@@ -101,6 +130,7 @@ export function BackupSection() {
         }),
         variant: "success",
       });
+      setRestored(true);
       setStage("idle");
       setPreview(null);
       setPendingFile(null);
@@ -143,6 +173,22 @@ export function BackupSection() {
             {t("restore_cta")}
           </Button>
         </div>
+
+        <p className="mt-3 text-[12.5px] text-ink-2">
+          {pick(
+            "Yedek, asıl PDF/DOCX dosyalarını ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
+            "A backup does not include original PDF/DOCX files or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
+          )}
+        </p>
+
+        {restored ? (
+          <p role="status" className="mt-3 text-[12.5px] font-medium text-warn">
+            {pick(
+              "Geri yükleme bitti. Asıl belgeyi görmek için PDF/DOCX dosyalarını yeniden yükle; podcast seslerini de yeniden sentezlemen gerekiyor.",
+              "Restore finished. Upload the PDF/DOCX files again to view the originals, and synthesize podcast audio again.",
+            )}
+          </p>
+        ) : null}
 
         <Card variant="ghost" padding="md" className="mt-4">
           <div className="flex items-start gap-2.5">

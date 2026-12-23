@@ -10,24 +10,23 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import { useWorkspaces } from "@/lib/db/hooks";
 import { deriveEmbedStatus, planReembed } from "@/lib/ingest/reembed";
 import { pruneEmbeddings } from "@/lib/storage/quota";
-import type { EmbedPresetId } from "@/lib/ai/providers/embed-presets";
+import { useCurrentEmbedPreset } from "./use-current-embed-preset";
 import { ReembedModal } from "./ReembedModal";
 
-const DEFAULT_PROBE_PRESET: EmbedPresetId = "openai-3-small";
-
 // Probe snapshot per workspace. `embedded` is preset-independent (any chunk
-// carrying embedding metadata), so it stays accurate even though `toReembed`
-// is computed against the default probe preset.
+// carrying embedding metadata); `toReembed` is measured against the model the
+// user currently has bound.
 type Probe = { total: number; embedded: number; toReembed: number };
 
 export function EmbedSection() {
   const pick = useLocalePick();
   const { toast } = useToast();
   const workspaces = useWorkspaces(false);
+  const probePreset = useCurrentEmbedPreset();
   const list = workspaces ?? [];
   const workspaceIds = JSON.stringify(list.map((workspace) => workspace.id).sort());
 
-  // workspaceId → probe against the default preset (1536-d). The probe only
+  // workspaceId → probe against the current embedding model. The probe only
   // tells the user "you have a mismatch / nothing embedded"; the Reembed modal
   // recomputes per chosen target.
   const [probes, setProbes] = useState<Record<string, Probe>>({});
@@ -39,7 +38,7 @@ export function EmbedSection() {
     try {
       const p = await planReembed(
         { kind: "workspace", workspaceId: id },
-        DEFAULT_PROBE_PRESET,
+        probePreset,
       );
       return {
         total: p.totalChunks,
@@ -49,7 +48,7 @@ export function EmbedSection() {
     } catch {
       return { total: 0, embedded: 0, toReembed: 0 };
     }
-  }, []);
+  }, [probePreset]);
 
   useEffect(() => {
     const ids: string[] = JSON.parse(workspaceIds);

@@ -150,7 +150,7 @@ test("generated written quiz preserves an answer and displays its evaluation", a
   await page.getByRole("button", { name: /Design Source A.*(?:devam ediyor|in progress)/i }).click();
   await expect(page.getByRole("textbox", { name: /yanıtın|your answer/i })).toHaveValue("My assessed answer");
   brokenEvaluation = false;
-  await page.getByRole("button", { name: /yanıtı kontrol et|check answer/i }).click();
+  await page.getByRole("button", { name: /değerlendirmeyi yeniden dene|retry grading/i }).click();
   await expect(page.getByText("You identified the contract.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /quiz’i bitir|finish quiz/i }).click();
   await expect(page.getByRole("heading", { name: /quiz sonucu|quiz result/i })).toBeVisible();

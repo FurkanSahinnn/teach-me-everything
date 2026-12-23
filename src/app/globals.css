@@ -565,6 +565,10 @@ body {
     color var(--duration-normal) var(--ease-out);
 }
 
+/* Text drawn on a canvas inherits these glyph variants. PDF pages use it for
+   fonts the file does not embed, and in Arial `ss01` mixes upper and lower case. */
+canvas { font-feature-settings: normal; }
+
 /* Preflight sets inherited type and color. Keep defaults below utility
    specificity so button text, link states and form typography can vary. */
 @layer base {

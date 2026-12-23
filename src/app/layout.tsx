@@ -6,6 +6,7 @@ import { TrayMount } from "@/components/mounts/TrayMount";
 import { DeepLinkMount } from "@/components/mounts/DeepLinkMount";
 import { MenuMount } from "@/components/mounts/MenuMount";
 import { EventBridgeMount } from "@/components/mounts/EventBridgeMount";
+import { StaleWorkMount } from "@/components/mounts/StaleWorkMount";
 import { UpdateCheckMount } from "@/components/mounts/UpdateCheckMount";
 import { themeInitScript } from "@/lib/utils/theme-script";
 import "./globals.css";
@@ -58,6 +59,7 @@ export default function RootLayout({
             <MenuMount />
             <EventBridgeMount />
             <UpdateCheckMount />
+            <StaleWorkMount />
           </ToastProvider>
         </IntlProvider>
       </body>

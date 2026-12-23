@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 11.C — Settings → Modeller → 🔊 TTS panel.
+// Phase 11.C — Settings → Audio → 🔊 TTS panel.
 //
 // Surfaces three things in one card:
 //   1. Active provider dropdown (writes prefs.ttsProvider) with the
@@ -28,7 +28,9 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useToast } from "@/components/ui/Toast";
+import { useIsTauri } from "@/hooks/useIsTauri";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { usePrefs } from "@/stores/prefs";
 import { CompatibilityChip } from "@/components/podcast/CompatibilityChip";
@@ -54,7 +56,7 @@ import {
 } from "@/lib/podcast/install";
 import { runTtsSmokeTest } from "@/lib/podcast/smoke-test";
 import { PIPER_DEFAULT_VOICE_SIZE_BYTES } from "@/lib/podcast/adapters/piper";
-import { isTauriEnvWithOverride } from "@/lib/tauri/env";
+import { downloadErrorText } from "@/lib/tauri/download-error";
 
 type ProviderMeta = {
   id: TtsProviderId;
@@ -130,7 +132,7 @@ export function TtsProviderSection(): React.ReactElement {
     [ttsProvider, sys.system, sys.gpu],
   );
 
-  const isTauri = isTauriEnvWithOverride();
+  const isTauri = useIsTauri();
 
   const [installed, setInstalled] = useState<InstalledVoice[]>([]);
   const [installedLoading, setInstalledLoading] = useState(true);
@@ -140,6 +142,7 @@ export function TtsProviderSection(): React.ReactElement {
   );
   const [deleting, setDeleting] = useState<Record<string, true>>({});
   const [playing, setPlaying] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<VoicePickerEntry | null>(null);
   const playerRef = useRef<{ audio: HTMLAudioElement; url: string } | null>(
     null,
   );
@@ -290,11 +293,10 @@ export function TtsProviderSection(): React.ReactElement {
       });
       await handleSmokeTest(voice);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
       toastRef.current({
         variant: "warn",
         title: pick("Kurulum başarısız", "Install failed"),
-        description: message,
+        description: downloadErrorText(err, pick),
       });
     } finally {
       setInstalling((p) => {
@@ -308,11 +310,6 @@ export function TtsProviderSection(): React.ReactElement {
   async function handleDelete(voice: VoicePickerEntry): Promise<void> {
     const key = `${ttsProvider}/${voice.voiceId}`;
     if (deleting[key]) return;
-    // No second confirmation here — clicking the trash icon IS the
-    // explicit intent. Tauri's webview blocks `window.confirm()` and the
-    // plugin-dialog `confirm()` permission has been unreliable in
-    // practice. A successful delete surfaces a toast immediately below;
-    // a mis-click is recoverable with one re-install click.
     setDeleting((p) => ({ ...p, [key]: true }));
     try {
       // Stop sample playback if we're deleting the voice that's currently
@@ -328,11 +325,10 @@ export function TtsProviderSection(): React.ReactElement {
       });
       await refreshInstalled();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
       toastRef.current({
         variant: "warn",
         title: pick("Silme başarısız", "Delete failed"),
-        description: message,
+        description: downloadErrorText(err, pick),
       });
     } finally {
       setDeleting((p) => {
@@ -364,7 +360,7 @@ export function TtsProviderSection(): React.ReactElement {
 
   return (
     <section
-      className="rounded-2xl border border-line bg-paper-soft p-5 shadow-sm"
+      className="rounded-2xl border border-rule bg-paper-2 p-5 shadow-sm"
       data-testid="tts-provider-section"
     >
       <header className="flex items-start gap-3">
@@ -378,7 +374,7 @@ export function TtsProviderSection(): React.ReactElement {
           <h2 className="text-sm font-semibold text-ink">
             {pick("Konuşma sentezi (TTS)", "Text-to-speech (TTS)")}
           </h2>
-          <p className="mt-1 text-xs text-ink-soft">
+          <p className="mt-1 text-xs text-ink-3">
             {pick(
               "Podcast üretiminin hangi yerel motoru kullanacağını seç. Modeller talep üzerine indirilir; sadece kullandıkların indirilir.",
               "Pick the local engine that drives podcast synthesis. Models download on demand; only what you use lands on disk.",
@@ -390,7 +386,7 @@ export function TtsProviderSection(): React.ReactElement {
       {/* Provider dropdown + compatibility chip */}
       <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-soft">
+          <span className="text-xs font-medium text-ink-3">
             {pick("Aktif sağlayıcı", "Active provider")}
           </span>
           <select
@@ -519,7 +515,7 @@ export function TtsProviderSection(): React.ReactElement {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => void handleDelete(v)}
+                      onClick={() => setPendingDelete(v)}
                       disabled={isDeletingNow}
                       aria-label={pick("Sesi sil", "Delete voice")}
                       title={pick("Sesi sil", "Delete voice")}
@@ -652,6 +648,21 @@ export function TtsProviderSection(): React.ReactElement {
           </Button>
         </div>
       ) : null}
+
+      <ConfirmModal
+        open={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          if (pendingDelete) await handleDelete(pendingDelete);
+        }}
+        title={pick("Ses modelini sil?", "Delete voice model?")}
+        description={pick(
+          `"${pendingDelete?.name ?? ""}" diskten silinecek. Tekrar kullanmak için yeniden indirmen gerekir.`,
+          `"${pendingDelete?.name ?? ""}" will be removed from disk. You would need to download it again.`,
+        )}
+        confirmLabel={pick("Evet, sil", "Yes, delete")}
+        cancelLabel={pick("Vazgeç", "Cancel")}
+      />
     </section>
   );
 }

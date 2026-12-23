@@ -8,6 +8,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { CompatibilityChip } from "@/components/podcast/CompatibilityChip";
 import { useSystemCheck } from "@/hooks/useSystemCheck";
+import { useIsTauri } from "@/hooks/useIsTauri";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { getEmbedProvider } from "@/lib/ai/providers/registry";
 import { LOCAL_EMBED_MODELS, type LocalEmbedModelId } from "@/lib/embed-local/catalog";
@@ -18,7 +19,7 @@ import {
   type EmbedInstallProgress,
 } from "@/lib/embed-local/install";
 import { evaluateCompatibility } from "@/lib/podcast/compatibility";
-import { isTauriEnvWithOverride } from "@/lib/tauri/env";
+import { downloadErrorText } from "@/lib/tauri/download-error";
 import { usePrefs } from "@/stores/prefs";
 
 const CORE_MODELS: LocalEmbedModelId[] = [
@@ -38,7 +39,7 @@ export function LocalEmbedModelsSection() {
   const { toast } = useToast();
   const system = useSystemCheck();
   const boundPresetId = usePrefs((state) => state.modelBindings.embedPresetId);
-  const desktop = isTauriEnvWithOverride();
+  const desktop = useIsTauri();
   const [installed, setInstalled] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<LocalEmbedModelId | null>(null);
@@ -72,7 +73,7 @@ export function LocalEmbedModelsSection() {
       toast({
         variant: "error",
         title: pick("Model indirilemedi", "Model download failed"),
-        description: error instanceof Error ? error.message : String(error),
+        description: downloadErrorText(error, pick),
       });
     } finally {
       setBusyId(null);
@@ -118,7 +119,7 @@ export function LocalEmbedModelsSection() {
       toast({
         variant: "error",
         title: pick("Model silinemedi", "Could not delete model"),
-        description: error instanceof Error ? error.message : String(error),
+        description: downloadErrorText(error, pick),
       });
     } finally {
       setBusyId(null);

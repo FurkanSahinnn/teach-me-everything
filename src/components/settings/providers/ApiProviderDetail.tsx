@@ -4,12 +4,14 @@ import { ExternalLink, Trash2 } from "@/components/icons";
 import { AnthropicPreferenceRow, ApiKeyRow, type ApiKeyManager } from "@/components/settings/ApiKeyRow";
 import { SettingsGroup, SettingsRow, SettingsSection } from "@/components/settings/layout/SettingsPrimitives";
 import { Button } from "@/components/ui/Button";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import type { ProviderEntry } from "@/lib/ai/provider-catalog";
 import { getPreset } from "@/lib/ai/providers/presets";
 import type { ProviderId } from "@/lib/ai/providers/types";
 import type { Provider } from "@/lib/db/schema";
 import { usePrefs } from "@/stores/prefs";
+import { useState } from "react";
 
 type LocalePick = (tr: string, en: string) => string;
 
@@ -132,12 +134,11 @@ function CustomEndpointDetail({ entry, keys, pick }: { entry: ProviderEntry; key
   const endpointId = entry.id.replace(/^custom:/, "");
   const endpoint = usePrefs((s) => s.customEndpoints.find((e) => e.id === endpointId));
   const removeCustomEndpoint = usePrefs((s) => s.removeCustomEndpoint);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   if (!endpoint) return null;
 
   async function handleRemove(): Promise<void> {
     if (!endpoint) return;
-    const ok = window.confirm(pick(`"${endpoint.label}" sağlayıcısını silmek istediğine emin misin?`, `Remove "${endpoint.label}"?`));
-    if (!ok) return;
     if (endpoint.hasKey) await keys.remove(`custom:${endpoint.id}`);
     removeCustomEndpoint(endpoint.id);
   }
@@ -149,7 +150,7 @@ function CustomEndpointDetail({ entry, keys, pick }: { entry: ProviderEntry; key
           <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">{endpoint.label}</h2>
           <p className="mt-0.5 text-[12.5px] text-ink-3">{pick("Kendi eklediğin uç nokta.", "An endpoint you added.")}</p>
         </div>
-        <Button size="sm" variant="danger" onClick={() => void handleRemove()}>
+        <Button size="sm" variant="danger" onClick={() => setConfirmOpen(true)}>
           <Trash2 className="h-3.5 w-3.5" aria-hidden />
           {pick("Sil", "Remove")}
         </Button>
@@ -162,6 +163,18 @@ function CustomEndpointDetail({ entry, keys, pick }: { entry: ProviderEntry; key
           control={<span className="text-[12.5px] text-ink-2">{endpoint.hasKey ? pick("Kayıtlı", "Saved") : pick("Yok", "None")}</span>}
         />
       </SettingsGroup>
+      <ConfirmModal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={handleRemove}
+        title={pick("Sağlayıcıyı sil?", "Remove provider?")}
+        description={pick(
+          `"${endpoint.label}" ve kayıtlı anahtarı silinecek.`,
+          `"${endpoint.label}" and its saved key will be removed.`,
+        )}
+        confirmLabel={pick("Evet, sil", "Yes, remove")}
+        cancelLabel={pick("Vazgeç", "Cancel")}
+      />
     </div>
   );
 }

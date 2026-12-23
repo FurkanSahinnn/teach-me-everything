@@ -46,8 +46,8 @@ export type ReaderWidth = "narrow" | "full";
 // Custom endpoints widen the chat surface to user-supplied OpenAI-compat /
 // Gemini servers (self-hosted Ollama in a homelab, a private cloud llama.cpp,
 // etc). They live in prefs because they are user-specific configuration, not
-// secrets — the API key (if any) goes through the encrypted vault under a
-// `custom:${id}` provider literal.
+// secrets — the API key (if any) is stored with the other keys (OS keychain on
+// desktop) under a `custom:${id}` provider literal.
 /**
  * Local agent-CLI configuration. Lives in prefs rather than the keychain for
  * the same reason CustomEndpoint does: a binary path and a set of environment
@@ -91,13 +91,13 @@ export type ModelBindings = {
   embedPresetId: EmbedPresetId | string;
   flashcardGen: string;
   // Model used by the Roadmap wizard's single-shot generation (and per-node
-  // "Create subtasks"). Configured in Settings → Default models so the wizard
+  // "Create subtasks"). Configured in Settings → Models so the wizard
   // itself stays a clean Level/Goal step instead of a cramped 3-model picker.
   roadmapGen: string;
   // Article Analysis pipeline — three per-stage model bindings so the cheap,
   // high-volume Map stage and the strong reviewer-lens critic can use
   // different tiers (and so the user can point any stage at an OpenRouter
-  // model). All configured in Settings → Default models.
+  // model). All configured in Settings → Models.
   //   analysisExtract    → Stage 1 Map (per-section summary + quote extraction)
   //   analysisSynthesize → Stage 2 Reduce + Stage 4 final synthesis
   //   analysisCritique   → reviewer-persona critic + threats-to-validity
@@ -488,7 +488,7 @@ export function migratePrefs(
   if (version < 13) {
     // Phase 5.5.G — additive: priority chain for the "Konu ara" modal.
     // Existing users keep the pre-5.5.G behaviour (Brave-only); new entries
-    // can be added via Settings → Models → Search providers.
+    // can be added via Settings → Search & research.
     if (isValidSearchProviders(next.searchProviders)) {
       // Already populated — leave the user's order untouched. Deduplicate
       // by id (in case a previous build emitted a duplicate entry).
@@ -650,7 +650,7 @@ export function migratePrefs(
     next.theme = "white" satisfies Theme;
   }
   if (version < 21) {
-    // Roadmap gets its own default-model binding (Settings → Default models).
+    // Roadmap gets its own default-model binding (Settings → Models).
     // Backfill from `summary` (a balanced model) so existing users keep a
     // sensible default and a valid bindings object — without this, the newly
     // required `roadmapGen` key would fail isValidModelBindings and reset all
@@ -685,7 +685,7 @@ export function migratePrefs(
   }
   if (version < 24) {
     // Article Analysis gets three per-stage default-model bindings
-    // (Settings → Default models). Backfill each from a sensible sibling tier
+    // (Settings → Models). Backfill each from a sensible sibling tier
     // — extract from `quick` (cheap/Haiku), synthesize + critique from
     // `summary` (balanced/Sonnet) — else the per-key default. Without this,
     // the newly required keys would fail isValidModelBindings and reset ALL
@@ -793,7 +793,7 @@ type PrefsState = {
   vault: VaultPrefs;
   /**
    * Phase 11.A — Active TTS provider for podcast synthesis. Defaults to
-   * `piper` (local sidecar). The Settings → Modeller panel will surface
+   * `piper` (local sidecar). The Settings → Audio panel will surface
    * a dropdown in Phase 11.C; until then the user can flip the value
    * via `setTtsProvider`.
    */

@@ -1,6 +1,6 @@
 "use client";
 
-// Phase 5.5.G — Settings → Research tab: ordered priority chain for the
+// Phase 5.5.G — Settings → Search & research: ordered priority chain for the
 // "Konu ara" modal's search backend.
 //
 // The user drags rows to reorder; toggle disables individual entries
