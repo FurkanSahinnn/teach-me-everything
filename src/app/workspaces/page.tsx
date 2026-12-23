@@ -1,19 +1,20 @@
 "use client";
 
 import { Plus, Search } from "@/components/icons";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { AppShell } from "@/components/shell/AppShell";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
+import { ArchivedWorkspaces } from "@/components/workspaces/ArchivedWorkspaces";
 import {
   DeleteWorkspaceDialog,
   WorkspaceCard,
 } from "@/components/workspaces/WorkspaceCard";
 import { WorkspaceFormModal } from "@/components/workspaces/WorkspaceFormModal";
-import { useLoadedWorkspaces } from "@/lib/db/hooks";
+import { useArchivedWorkspaces, useLoadedWorkspaces } from "@/lib/db/hooks";
 import type { WorkspaceRecord } from "@/lib/db/types";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { normalizeSearch } from "@/lib/utils/normalize-search";
@@ -26,21 +27,29 @@ export default function WorkspacesPage() {
   const loading = loadedWorkspaces === undefined;
   const workspaces = useMemo(() => loadedWorkspaces ?? [], [loadedWorkspaces]);
 
+  const archived = useArchivedWorkspaces();
+
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<WorkspaceRecord | null>(null);
   const [deleting, setDeleting] = useState<WorkspaceRecord | null>(null);
   const [query, setQuery] = useState("");
 
-  const filtered = useMemo(() => {
-    const q = normalizeSearch(query);
-    if (!q) return workspaces;
-    return workspaces.filter((w) =>
-      normalizeSearch([w.name, w.nameEn, w.goal, w.goalEn].join(" ")).includes(q),
-    );
-  }, [workspaces, query]);
+  const matching = useCallback(
+    (list: WorkspaceRecord[]) => {
+      const q = normalizeSearch(query);
+      if (!q) return list;
+      return list.filter((w) =>
+        normalizeSearch([w.name, w.nameEn, w.goal, w.goalEn].join(" ")).includes(q),
+      );
+    },
+    [query],
+  );
+  const filtered = useMemo(() => matching(workspaces), [matching, workspaces]);
 
   const totalCount = workspaces.length;
   const hasAny = totalCount > 0;
+  // The search box stays when everything is archived, so the archive can be searched.
+  const searchable = hasAny || Boolean(archived?.length);
   const matchedCount = filtered.length;
 
   return (
@@ -61,7 +70,7 @@ export default function WorkspacesPage() {
           </div>
         </section>
 
-        {hasAny ? (
+        {searchable ? (
           <section className="mb-5">
             <div className="relative max-w-lg">
               <Search
@@ -100,13 +109,20 @@ export default function WorkspacesPage() {
           >
             <div>
               <h3 className="text-[17px] font-semibold text-ink">
-                {pick("Henüz çalışma alanı yok", "No workspaces yet")}
+                {archived?.length
+                  ? pick("Tüm çalışma alanların arşivde", "All your workspaces are archived")
+                  : pick("Henüz çalışma alanı yok", "No workspaces yet")}
               </h3>
               <p className="mt-2 max-w-[42ch] text-[13px] text-ink-3">
-                {pick(
-                  "İlk çalışma alanını oluşturup PDF'lerini eklemeye başla.",
-                  "Create your first workspace and start adding PDFs.",
-                )}
+                {archived?.length
+                  ? pick(
+                      "Aşağıdaki arşivden birini geri al ya da yeni bir alan oluştur.",
+                      "Restore one from the archive below, or create a new one.",
+                    )
+                  : pick(
+                      "İlk çalışma alanını oluşturup PDF'lerini eklemeye başla.",
+                      "Create your first workspace and start adding PDFs.",
+                    )}
               </p>
               <Button
                 size="sm"
@@ -148,6 +164,8 @@ export default function WorkspacesPage() {
             ))}
           </div>
         )}
+
+        <ArchivedWorkspaces workspaces={matching(archived ?? [])} onDelete={setDeleting} />
       </div>
 
       <WorkspaceFormModal

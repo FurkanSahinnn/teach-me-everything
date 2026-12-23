@@ -11,12 +11,14 @@ export type WorkspaceInput = {
   initials: string;
   goal?: string;
   goalEn?: string;
+  examDate?: string;
 };
 
-// An explicit `undefined` goal removes the stored one.
-export type WorkspacePatch = Partial<Omit<WorkspaceInput, "id" | "goal" | "goalEn">> & {
+// An explicit `undefined` goal or exam date removes the stored one.
+export type WorkspacePatch = Partial<Omit<WorkspaceInput, "id" | "goal" | "goalEn" | "examDate">> & {
   goal?: string | undefined;
   goalEn?: string | undefined;
+  examDate?: string | undefined;
 };
 
 export async function createWorkspace(
@@ -31,6 +33,7 @@ export async function createWorkspace(
     initials: input.initials,
     goal: input.goal,
     goalEn: input.goalEn,
+    ...(input.examDate ? { examDate: input.examDate } : {}),
     createdAt: now,
     updatedAt: now,
     archivedAt: null,
@@ -165,4 +168,17 @@ export async function listWorkspaces(
     ? all
     : all.filter((w) => w.archivedAt === null);
   return filtered.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Archived workspaces, most recently archived first. */
+export async function listArchivedWorkspaces(): Promise<WorkspaceRecord[]> {
+  const all = await db.workspaces.toArray();
+  return all
+    .filter((w) => w.archivedAt !== null)
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
+}
+
+/** For leaving archived content out of search results and totals. */
+export async function archivedWorkspaceIds(): Promise<string[]> {
+  return (await listArchivedWorkspaces()).map((w) => w.id);
 }

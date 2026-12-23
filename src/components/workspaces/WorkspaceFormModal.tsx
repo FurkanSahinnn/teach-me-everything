@@ -34,6 +34,7 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
   const [initialsTouched, setInitialsTouched] = useState(false);
   const [color, setColor] = useState<string>(WORKSPACE_COLORS[0]!.hex);
   const [goal, setGoal] = useState("");
+  const [examDate, setExamDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; initials?: string }>(
     {},
@@ -42,6 +43,15 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
   const nameId = useId();
   const initialsId = useId();
   const goalId = useId();
+  const examDateId = useId();
+  const examHintId = useId();
+  // Both are local dates as YYYY-MM-DD, which compare as text.
+  const examPassed = examDate !== "" && examDate < new Date().toLocaleDateString("sv-SE");
+  const latest = new Date();
+  latest.setFullYear(latest.getFullYear() + 2);
+  const latestExam = latest.toLocaleDateString("sv-SE");
+  // The length check catches years with five or more digits.
+  const examTooFar = examDate.length > latestExam.length || examDate > latestExam;
 
   useEffect(() => {
     if (!open) return;
@@ -50,18 +60,21 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
     let nextColor = WORKSPACE_COLORS[0]!.hex;
     let nextGoal = "";
     let nextInitialsTouched = false;
+    let nextExamDate = "";
     if (mode === "edit" && initial) {
       nextName = initial.name;
       nextInitials = initial.initials;
       nextColor = initial.color;
       nextGoal = initial.goal ?? "";
       nextInitialsTouched = true;
+      nextExamDate = initial.examDate ?? "";
     }
     queueMicrotask(() => {
       setName(nextName);
       setInitials(nextInitials);
       setColor(nextColor);
       setGoal(nextGoal);
+      setExamDate(nextExamDate);
       setInitialsTouched(nextInitialsTouched);
       setErrors({});
     });
@@ -89,7 +102,8 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
       next.initials = pick("En fazla 3 karakter", "Max 3 characters");
     }
     setErrors(next);
-    return Object.keys(next).length === 0;
+    // The date field explains itself while it is out of range.
+    return Object.keys(next).length === 0 && !examTooFar;
   }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>): Promise<void> {
@@ -103,6 +117,7 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
         color,
         initials: initials.trim().toUpperCase(),
         ...(trimmedGoal ? { goal: trimmedGoal } : {}),
+        ...(examDate ? { examDate } : {}),
       };
       if (mode === "create") {
         await createWorkspace(payload);
@@ -115,6 +130,7 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
           ...payload,
           // The translated goal goes too, or the English view would keep it.
           ...(trimmedGoal ? {} : { goal: undefined, goalEn: undefined }),
+          ...(examDate ? {} : { examDate: undefined }),
         });
         toast({
           variant: "success",
@@ -243,6 +259,38 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
         </div>
 
         <div>
+          <label
+            htmlFor={examDateId}
+            className="mb-1.5 block text-[12.5px] font-medium text-ink-2"
+          >
+            {pick("Sınav tarihi (isteğe bağlı)", "Exam date (optional)")}
+          </label>
+          <div className="flex items-center gap-2">
+            <Input
+              id={examDateId}
+              type="date"
+              value={examDate}
+              max={latestExam}
+              invalid={examTooFar}
+              onChange={(e) => setExamDate(e.target.value)}
+              aria-describedby={examHintId}
+            />
+            {examDate ? (
+              <Button size="sm" variant="ghost" className="shrink-0 shadow-none" onClick={() => setExamDate("")} aria-label={pick("Sınav tarihini kaldır", "Remove exam date")}>
+                {pick("Kaldır", "Remove")}
+              </Button>
+            ) : null}
+          </div>
+          <p id={examHintId} className={cn("mt-1 text-[12px]", examTooFar ? "text-err" : "text-ink-3")}>
+            {examTooFar
+              ? pick("En fazla iki yıl sonrasına bir tarih seç.", "Pick a date within the next two years.")
+              : examPassed
+              ? pick("Bu tarih geçmişte; günlük plan yalnızca ileri bir tarih için hazırlanır.", "This date has passed; a daily plan needs a date ahead.")
+              : pick("Sınava kadar her gün ne yapacağını gösteririz.", "We’ll show what to do each day until then.")}
+          </p>
+        </div>
+
+        <div>
           <span className="mb-1.5 block text-[12.5px] font-medium text-ink-2">
             {pick("Renk", "Color")}
           </span>
@@ -289,7 +337,7 @@ export function WorkspaceFormModal({ open, onClose, mode, initial }: Props) {
           </span>
           <div className="min-w-0">
             <div className="truncate text-[14px] font-semibold text-ink">
-              {name || pick("Workspace adı", "Workspace name")}
+              {name || pick("Çalışma alanı adı", "Workspace name")}
             </div>
             <div className="mt-0.5 truncate text-[12px] text-ink-3">
               {goal || pick("Hedef yok", "No goal yet")}

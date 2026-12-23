@@ -7,17 +7,19 @@ import { workspaceBadgeStyle } from "@/lib/utils/workspace-colors";
 // delete-confirm flow. No behavior change vs the previous inline version.
 
 import Link from "next/link";
+import { Archive } from "lucide-react";
 import { Edit3, Trash2, SquareStack, FileText, Highlighter } from "@/components/icons";
 import { useTranslations } from "next-intl";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import {
-  useDueFlashcardCount,
   useHighlightCount,
   useSourceCount,
 } from "@/lib/db/hooks";
 import { deleteWorkspace } from "@/lib/db/workspaces";
 import type { WorkspaceRecord } from "@/lib/db/types";
+import { useTodayReview } from "@/lib/review/use-today-review";
+import { useWorkspaceArchive } from "./useWorkspaceArchive";
 
 export function WorkspaceCard({
   workspace,
@@ -30,9 +32,14 @@ export function WorkspaceCard({
 }) {
   const pick = useLocalePick();
   const t = useTranslations("dashboard");
+  const { archive } = useWorkspaceArchive();
   const sourceCount = useSourceCount(workspace.id) ?? 0;
   const highlightCount = useHighlightCount(workspace.id) ?? 0;
-  const dueCount = useDueFlashcardCount(workspace.id) ?? 0;
+  // The number a review session would offer; read once and shared by all cards.
+  const review = useTodayReview();
+  const dueCount = review.status === "ready"
+    ? review.queue.workspaces.find((entry) => entry.workspaceId === workspace.id)?.order.length ?? 0
+    : 0;
   const updated = new Date(workspace.updatedAt);
   const updatedLabel = updated.toLocaleDateString(pick("tr-TR", "en-US"), {
     day: "numeric",
@@ -53,6 +60,10 @@ export function WorkspaceCard({
         <button type="button" onClick={onEdit} aria-label={pick(`${name} alanını düzenle`, `Edit ${name}`)}
           title={pick("Düzenle", "Edit")} className="relative z-10 grid size-8 place-items-center rounded-sm text-ink-3 hover:bg-paper hover:text-ink">
           <Edit3 className="size-4" aria-hidden />
+        </button>
+        <button type="button" onClick={() => void archive(workspace.id)} aria-label={pick(`${name} alanını arşivle`, `Archive ${name}`)}
+          title={pick("Arşivle", "Archive")} className="relative z-10 grid size-8 place-items-center rounded-sm text-ink-3 hover:bg-paper hover:text-ink">
+          <Archive className="size-4" aria-hidden />
         </button>
         <button type="button" onClick={onDelete} aria-label={pick(`${name} alanını sil`, `Delete ${name}`)}
           title={pick("Sil", "Delete")} className="relative z-10 grid size-8 place-items-center rounded-sm text-ink-3 hover:bg-err/10 hover:text-err">

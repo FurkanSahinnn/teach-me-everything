@@ -5,7 +5,8 @@ import { searchAll } from "./fts";
 import { createHighlight } from "./highlights";
 import { db } from "./schema";
 import { createSource } from "./sources";
-import { createWorkspace } from "./workspaces";
+import { archiveWorkspace, createWorkspace } from "./workspaces";
+import { createNote } from "./notes";
 
 beforeEach(async () => {
   await db.delete();
@@ -218,5 +219,25 @@ describe("searchAll coverage and Turkish matching", () => {
     const results = await searchAll("zebra");
     expect(results.find((r) => r.kind === "flashcard")?.href).toBe(`/w/${wsA}/cards?card=${card.id}`);
     expect(results.find((r) => r.kind === "highlight")?.href).toBe(`/w/${wsA}/read/${srcId}?chunk=ck1`);
+  });
+});
+
+describe("archived workspaces", () => {
+  it("hides everything in them and still fills each group up to its limit", async () => {
+    const old = await createWorkspace({ name: "Eski", color: "#000", initials: "E" });
+    const live = await createWorkspace({ name: "Yeni", color: "#000", initials: "Y" });
+    for (const ws of [old, old, old, live]) {
+      const src = await createSource({ workspaceId: ws.id, type: "pdf", title: "zebra kaynak" });
+      await createFlashcard({ workspaceId: ws.id, question: "zebra?", answer: "a" });
+      await createHighlight({ workspaceId: ws.id, sourceId: src.id, text: "zebra alıntı", color: "yellow", spanStart: 0, spanEnd: 1 });
+      await createNote({ workspaceId: ws.id, title: "zebra not", content: "zebra" });
+      await bulkAddChunks([{ workspaceId: ws.id, sourceId: src.id, index: 0, text: "zebra pasaj", tokenCount: 2 }]);
+    }
+    await archiveWorkspace(old.id);
+
+    const results = await searchAll("zebra", { perGroupLimit: 1 });
+
+    expect(results.map((r) => r.kind).sort()).toEqual(["chunk", "flashcard", "highlight", "note", "source"]);
+    expect(results.every((r) => r.workspaceId === live.id)).toBe(true);
   });
 });
