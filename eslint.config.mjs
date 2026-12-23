@@ -15,9 +15,12 @@ const eslintConfig = defineConfig([
     // Native build output contains generated JS and compressed asset blobs.
     "src-tauri/target/**",
     "src-tauri/gen/**",
-    // Generated Playwright reports and isolated browser profiles.
+    // Generated test, coverage and Playwright reports and browser profiles.
     "test-results/**",
     "playwright-report/**",
+    "html-report/**",
+    "blob-report/**",
+    "coverage/**",
   ]),
 ]);
 
