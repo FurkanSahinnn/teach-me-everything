@@ -39,8 +39,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --offline
 
 On Windows PowerShell use `npm.cmd` if `npm` is blocked by the execution policy.
 
-There is no PR CI workflow: the `verify` job in `.github/workflows/release.yml` runs these gates only after a push
-to `main` or a tag. Run typecheck, lint and `test:run` yourself, plus the Rust tests for native changes. Never pipe a gate command through `tail`/`head`: the pipeline reports the
+There is no PR CI workflow: the `verify` and `e2e` jobs in `.github/workflows/release.yml` run these gates only after a
+push to `main` or a tag. Run typecheck, lint and `test:run` yourself, plus the Rust tests for native changes. Never pipe a gate command through `tail`/`head`: the pipeline reports the
 last command's exit code and hides failures.
 
 ## Read before changing
@@ -91,7 +91,7 @@ Schema versions are append-only. A table that must survive backup also needs `sr
 `BACKUP_SCHEMA_VERSION`.
 
 **Tests.** Colocated: `foo.ts` → `foo.test.ts`, no `__tests__/` folders, one test file per module. Component tests
-must be `.tsx` (jsdom is selected by `vitest.config.ts` `environmentMatchGlobs`). Pure logic (SRS, chunker, quiz state
+must be `.tsx` (jsdom is selected by `domTests` in `vitest.config.mts`). Pure logic (SRS, chunker, quiz state
 machine, layouts, vault primitives, migrations) needs Vitest coverage. Bug fixes start with a failing test.
 
 **Components.** A component leaves its route file once it is used by more than one route, is independently

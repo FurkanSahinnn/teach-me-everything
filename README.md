@@ -51,7 +51,7 @@ On Linux, make the AppImage executable (`chmod +x "<file>.AppImage"`) before ope
 
 ### Option B: Build or Run the Desktop App from Source
 Prerequisites:
-- **Node.js 20+**
+- **Node.js 22.22+ or 24.15+**
 - **Rust stable toolchain** (`rustup`) & platform build tools (Visual Studio C++ Build Tools + WebView2 on Windows)
 
 ```bash
@@ -83,7 +83,7 @@ npm run test:e2e     # End-to-end tests (Playwright)
 
 ## 🔄 Automated Releases & In-App Auto-Updater
 
-- **CI/CD Release Pipeline (`.github/workflows/release.yml`):** A push to `main` or a `v*` tag runs typecheck, lint and the tests, then builds Windows installers and Linux AppImage, DEB, and RPM packages for one version. The final job validates the packages and the signatures referenced by the shared `latest.json` updater manifest before publishing. A manual preview run makes the packages available as GitHub Actions artifacts.
+- **CI/CD Release Pipeline (`.github/workflows/release.yml`):** A push to `main` or a `v*` tag runs typecheck, lint, the unit tests and the end-to-end tests, then builds Windows installers and Linux AppImage, DEB, and RPM packages for one version. The final job validates the packages and the signatures referenced by the shared `latest.json` updater manifest before publishing. A manual preview run makes the packages available as GitHub Actions artifacts.
 - **In-App Update Panel (`UpdateCheckMount`):** When users open the installed desktop app and a newer release is available on GitHub Releases, an **Update Welcome Panel** appears with the new version badge, release notes, a one-click **"Update & Restart Now"** progress bar, and an optional toggle to auto-install future updates on launch.
 
 ---

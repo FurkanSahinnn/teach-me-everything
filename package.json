@@ -83,14 +83,14 @@
     "@types/react-dom": "^19",
     "@types/sql.js": "^1.16.1",
     "@types/turndown": "^5.0.5",
-    "@vitest/coverage-v8": "^2.1.9",
+    "@vitest/coverage-v8": "^5.1.2",
     "cross-env": "^10.1.0",
     "eslint": "^9",
     "eslint-config-next": "^16.5.3",
     "fake-indexeddb": "^6.2.5",
-    "jsdom": "^25.0.1",
+    "jsdom": "^31.3.0",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^2.1.9"
+    "vitest": "^5.1.2"
   }
 }

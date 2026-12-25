@@ -49,7 +49,7 @@ Kaynaklarınızdaki temel kavramları, yöntemleri ve birbirleriyle olan ilişki
 
 ### Seçenek B: Masaüstü Uygulamasını Kaynak Koddan Çalıştırma / Derleme
 Gereksinimler:
-- **Node.js 20+**
+- **Node.js 22.22+ veya 24.15+**
 - **Rust stable** (`rustup`) ve platform derleme araçları (Windows için Visual Studio C++ Build Tools + WebView2)
 
 ```bash
@@ -81,7 +81,7 @@ npm run test:e2e     # Uçtan uca testler (Playwright)
 
 ## 🔄 Otomatik Güncelleme Paneli & GitHub Release Mimarisi
 
-- **Otomatik Release Pipeline (`.github/workflows/release.yml`):** `main` dalına (branch) bir push veya merge geldiğinde (ya da yeni bir `v*` etiketi gönderildiğinde), GitHub Actions tip kontrolü, lint ve testleri çalıştırır, bir sonraki sürüm numarasını belirler, imzalı Windows (`.msi`, NSIS `.exe`) ve Linux (AppImage, DEB, RPM) paketlerini ve `latest.json` güncelleme manifestosunu derler, `scripts/check-release.mjs` ile doğrular ve sürümü yayınlar (`--latest`).
+- **Otomatik Release Pipeline (`.github/workflows/release.yml`):** `main` dalına (branch) bir push veya merge geldiğinde (ya da yeni bir `v*` etiketi gönderildiğinde), GitHub Actions tip kontrolü, lint, birim testleri ve uçtan uca testleri çalıştırır, bir sonraki sürüm numarasını belirler, imzalı Windows (`.msi`, NSIS `.exe`) ve Linux (AppImage, DEB, RPM) paketlerini ve `latest.json` güncelleme manifestosunu derler, `scripts/check-release.mjs` ile doğrular ve sürümü yayınlar (`--latest`).
 - **Uygulama İçi Güncelleme Karşılama Paneli (`UpdateCheckMount`):** Masaüstü uygulamasının kurulu olduğu cihazlarda kullanıcı uygulamayı açtığında yeni bir sürüm tespit edilirse, sürüm notlarını ve **"Şimdi Güncelle ve Yeniden Başlat"** butonunu içeren **Yeni Güncelleme Hazır** paneli kullanıcıyı karşılar. İstenirse *"Sonraki güncellemeleri açılışta otomatik kur"* seçeneğiyle güncellemeler tamamen otomatikleştirilebilir.
 
 ---

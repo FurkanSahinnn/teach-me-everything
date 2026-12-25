@@ -22,14 +22,16 @@ async function openGenerator(page: Page, workspaceId: string, sourceId: string) 
 }
 
 test("analyzes a saved paper and opens the quoted source passage", async ({ page }) => {
+  test.setTimeout(60_000);
   const { workspaceId, sourceId, chunkIds } = await seedGuidedStudyWorkspace(page);
   await installAiMocks(page, { chat: { textChunks: [JSON.stringify(BRIEF)] } });
   await openGenerator(page, workspaceId, sourceId);
   await expect(page.getByRole("heading", { name: PAPER, exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: BRIEF.sections[0]!.title, exact: true })).toBeVisible();
   await page.getByRole("button", { name: /kaynak pasajını aç|open source passage/i }).first().click();
+  // The dev server compiles the reader on its first visit, which can outlast the default 5 s.
+  await expect(page).toHaveURL(new RegExp(`/read/${sourceId}(?:\\?|$)`), { timeout: 20_000 });
   await expect(page.locator(`#chunk-${chunkIds[0]}`)).toHaveClass(/\bcitation-pulse\b/);
-  await expect(page).toHaveURL(new RegExp(`/read/${sourceId}(?:\\?|$)`));
 });
 
 test("a newly uploaded PDF becomes the selected paper", async ({ page }) => {

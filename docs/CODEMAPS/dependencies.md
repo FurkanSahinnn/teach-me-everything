@@ -29,7 +29,7 @@ Versions are the ranges in `package.json` and `src-tauri/Cargo.toml`; read those
 
 ## Dev (npm)
 
-TypeScript 5, ESLint 9 with `eslint-config-next` (`eslint.config.mjs`), Tailwind v4 via `tailwindcss` + `@tailwindcss/postcss`, Vitest 2 with `@vitest/coverage-v8`, `jsdom`, `fake-indexeddb`, Testing Library (`react`, `jest-dom`, `user-event`), `@playwright/test`, `@tauri-apps/cli`, `cross-env`, type packages (`@types/node`, `react`, `react-dom`, `markdown-it`, `turndown`).
+TypeScript 5, ESLint 9 with `eslint-config-next` (`eslint.config.mjs`), Tailwind v4 via `tailwindcss` + `@tailwindcss/postcss`, Vitest 5 with `@vitest/coverage-v8`, `jsdom`, `fake-indexeddb`, Testing Library (`react`, `jest-dom`, `user-event`), `@playwright/test`, `@tauri-apps/cli`, `cross-env`, type packages (`@types/node`, `react`, `react-dom`, `markdown-it`, `turndown`).
 
 ## Rust crates (`src-tauri/Cargo.toml`)
 

@@ -18,7 +18,7 @@ Where things live at the top level and how a request travels. Details per area: 
 | `scripts/` | `fetch-piper.mjs` (postinstall / tauri scripts), `release-version.mjs`, `check-release.mjs`, `check-linux-package.sh`, routing repro scripts |
 | `.github/workflows/release.yml` | Only workflow in the repo (push to `main`, `v*` tag or manual run) |
 
-Config at root: `next.config.ts`, `vitest.config.ts`, `playwright.config.ts`, `eslint.config.mjs`.
+Config at root: `next.config.ts`, `vitest.config.mts`, `playwright.config.ts`, `eslint.config.mjs`.
 
 ## Runtime modes
 
@@ -44,4 +44,4 @@ Static export pre-renders only `/w/_/...`; pages read the real id from the URL w
 - **Podcast audio:** `src/lib/podcast/synthesize.ts` -> adapters (`piper`, `web-speech`, `experimental-local`) -> Rust `tts_*` commands for Piper; blobs in `podcastBlobs`.
 - **Vault sync:** `WorkspaceVaultMount` -> `VaultReconcilerProvider` -> `src/lib/vault/` (`session` -> `engine` -> `decide`, watcher) <-> `notes` / `noteFolders` / `vaultFiles`.
 - **Backup:** `src/lib/backup/export.ts` / `import.ts` over Dexie tables (see [data](data.md)).
-- **Release:** `release.yml`: `verify` gates -> `release-version.mjs` / `check-release.mjs` -> Windows and Linux builds -> `latest.json` -> published release.
+- **Release:** `release.yml`: `verify` and `e2e` gates -> `release-version.mjs` / `check-release.mjs` -> Windows and Linux builds -> `latest.json` -> published release.
