@@ -49,7 +49,7 @@ Kaynaklarınızdaki temel kavramları, yöntemleri ve birbirleriyle olan ilişki
 
 ### Seçenek B: Masaüstü Uygulamasını Kaynak Koddan Çalıştırma / Derleme
 Gereksinimler:
-- **Node.js 20+**
+- **Node.js 22.22+ veya 24.15+**
 - **Rust stable** (`rustup`) ve platform derleme araçları (Windows için Visual Studio C++ Build Tools + WebView2)
 
 ```bash

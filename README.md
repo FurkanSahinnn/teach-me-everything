@@ -51,7 +51,7 @@ On Linux, make the AppImage executable (`chmod +x "<file>.AppImage"`) before ope
 
 ### Option B: Build or Run the Desktop App from Source
 Prerequisites:
-- **Node.js 20+**
+- **Node.js 22.22+ or 24.15+**
 - **Rust stable toolchain** (`rustup`) & platform build tools (Visual Studio C++ Build Tools + WebView2 on Windows)
 
 ```bash

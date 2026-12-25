@@ -7,7 +7,7 @@ import {
   QUICK_START_PRESETS,
 } from "@/lib/ai/quick-start-presets";
 
-// vitest.config.ts has globals: false, so RTL's automatic afterEach cleanup
+// vitest.config.mts has globals: false, so RTL's automatic afterEach cleanup
 // hook never registers. Without explicit cleanup, multiple <PresetChooser>
 // renders accumulate in document.body and getAllByRole("radio") returns
 // tiles from every prior test, which breaks tabindex / aria-checked

@@ -18,7 +18,7 @@ Where things live at the top level and how a request travels. Details per area: 
 | `scripts/` | `fetch-piper.mjs` (postinstall / tauri scripts), `release-version.mjs`, `check-release.mjs`, `check-linux-package.sh`, routing repro scripts |
 | `.github/workflows/release.yml` | Only workflow in the repo (push to `main`, `v*` tag or manual run) |
 
-Config at root: `next.config.ts`, `vitest.config.ts`, `playwright.config.ts`, `eslint.config.mjs`.
+Config at root: `next.config.ts`, `vitest.config.mts`, `playwright.config.ts`, `eslint.config.mjs`.
 
 ## Runtime modes
 

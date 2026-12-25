@@ -257,7 +257,7 @@ locale. Every UI string goes through it. AI output language is a separate prefer
 
 ## 13. Testing and verification
 
-- Vitest (`vitest.config.ts`): tests sit next to the module; jsdom for `src/components/**/*.test.tsx`,
+- Vitest (`vitest.config.mts`): tests sit next to the module; jsdom for `src/components/**/*.test.tsx`,
   `src/lib/db/**/*.test.ts` and `*.dom.test.ts`, node elsewhere; `fake-indexeddb` for Dexie.
 - Playwright (`playwright.config.ts`): `tests/e2e/*.e2e.ts`, Chromium, starts `npm run dev` itself. Provider calls
   are stubbed at the HTTP boundary with controlled SSE, so no live quota is used.
