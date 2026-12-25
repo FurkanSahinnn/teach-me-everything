@@ -39,8 +39,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --offline
 
 On Windows PowerShell use `npm.cmd` if `npm` is blocked by the execution policy.
 
-There is no PR CI workflow: the `verify` job in `.github/workflows/release.yml` runs these gates only after a push
-to `main` or a tag. Run typecheck, lint and `test:run` yourself, plus the Rust tests for native changes. Never pipe a gate command through `tail`/`head`: the pipeline reports the
+There is no PR CI workflow: the `verify` and `e2e` jobs in `.github/workflows/release.yml` run these gates only after a
+push to `main` or a tag. Run typecheck, lint and `test:run` yourself, plus the Rust tests for native changes. Never pipe a gate command through `tail`/`head`: the pipeline reports the
 last command's exit code and hides failures.
 
 ## Read before changing

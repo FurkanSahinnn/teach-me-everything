@@ -230,7 +230,7 @@ call sites.
 - `.github/workflows/release.yml` runs on a push to `main` (Markdown and `docs/` changes excluded), a `v*` tag or a
   manual run (optional tag, or a `preview` that only uploads Actions artifacts). Third-party actions are pinned to
   commit hashes.
-- Jobs: `verify` (typecheck, lint, Vitest, Rust tests on Windows) → `prepare` (`scripts/release-version.mjs` picks the
+- Jobs: `verify` (typecheck, lint, Vitest, Rust tests on Windows) and `e2e` (Playwright on Linux, two shards) → `prepare` (`scripts/release-version.mjs` picks the
   next free version, `scripts/check-release.mjs` validates it) → `build` (Windows MSI/NSIS, Linux AppImage/DEB/RPM) →
   `assemble` (writes `latest.json`, creates a draft release, validates it, publishes it as latest).
 - The updater (`plugins.updater` in `src-tauri/tauri.conf.json`) reads `latest.json` from the latest published GitHub
@@ -263,5 +263,5 @@ locale. Every UI string goes through it. AI output language is a separate prefer
   are stubbed at the HTTP boundary with controlled SSE, so no live quota is used.
 - Rust: `cargo test --manifest-path src-tauri/Cargo.toml --offline`; installed-CLI smoke tests are `#[ignore]` and
   opt-in (see [PROVIDERS_LOCAL.md](PROVIDERS_LOCAL.md)).
-- There is no PR CI workflow (the release workflow's `verify` job runs after merge); run `npm run typecheck`,
+- There is no PR CI workflow (the release workflow's `verify` and `e2e` jobs run after merge); run `npm run typecheck`,
   `npm run lint` and `npm run test:run` (and the Rust tests for native changes) before merging. Do not pipe a gate command through `tail`: the pipeline reports tail's exit code.
