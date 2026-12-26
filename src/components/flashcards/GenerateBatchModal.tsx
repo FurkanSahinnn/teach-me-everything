@@ -21,29 +21,20 @@ import {
   type ContentLangMode,
 } from "@/lib/ai/content-language";
 import type { FlashcardGenCardType } from "@/lib/ai/prompts/flashcard-gen";
-import { estimatedCostText } from "@/lib/ai/cost-text";
+import { estimatedCostText, estimateInputTokens, OUTPUT_TOKENS_PER_ITEM } from "@/lib/ai/cost-text";
 import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import { findChatOption } from "@/lib/ai/model-options";
 import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
-import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
+import type { SourceRecord } from "@/lib/db/types";
+import { highlightMaterial, linkToHighlights, type PlacedHighlight } from "@/lib/highlights/passages";
 import { linkToChunks } from "@/lib/study/chunk-ref";
 import { truncatedNotice } from "@/components/quiz/truncated-notice";
 import { usePrefs } from "@/stores/prefs";
 
 const COUNT_CHOICES = [5, 10, 20] as const;
 type CountChoice = (typeof COUNT_CHOICES)[number];
-
-// Rough token estimate: 1 token ≈ 4 chars for the source payload, +250
-// tokens for system prompt overhead, +220 tokens of expected output per
-// requested card. Wrong by ±30% but enough to flag a $1 generation before
-// it runs.
-function estimateInputTokensForChunks(chunks: ChunkRecord[]): number {
-  let chars = 0;
-  for (const c of chunks) chars += c.text.length;
-  return Math.ceil(chars / 4) + 250;
-}
 
 export type GenerateBatchModalProps = {
   open: boolean;
@@ -65,6 +56,8 @@ export type GenerateBatchModalProps = {
   /** Optional chunk-id allowlist. When set, the gen call sees only these
    *  chunks (4.D weak-spot flow) and provenance.chunkIds is the same set. */
   chunkIds?: string[];
+  /** Makes the cards from these highlights of `initialSourceId` only. */
+  highlights?: readonly PlacedHighlight[];
 };
 
 export function GenerateBatchModal({
@@ -76,6 +69,7 @@ export function GenerateBatchModal({
   chatContext,
   threadId,
   chunkIds,
+  highlights,
 }: GenerateBatchModalProps) {
   const pick = useLocalePick();
   const { toast } = useToast();
@@ -90,7 +84,7 @@ export function GenerateBatchModal({
   const [sourceId, setSourceId] = useState<string | undefined>(initialSourceId);
   // Single-mode defaults to fewer cards (3) — the chat context is narrow
   // enough that asking for 10 cards forces the model to hallucinate breadth.
-  const [count, setCount] = useState<CountChoice>(mode === "single" ? 5 : 10);
+  const [count, setCount] = useState<CountChoice>(mode === "single" || (highlights && highlights.length <= 3) ? 5 : 10);
   // Content-language mode for the batch. Default follows the user's existing
   // output-locale settings (an explicit tr/en AI-response locale wins, else the
   // UI locale). "both" generates in one language + translates into the other.
@@ -113,7 +107,7 @@ export function GenerateBatchModal({
   }, [open, aiResponseLocale, locale]);
 
   const chatOption = useMemo(() => findChatOption(modelId), [modelId]);
-  const lockedSourceId = chunkIds?.length ? initialSourceId : undefined;
+  const lockedSourceId = chunkIds?.length || highlights ? initialSourceId : undefined;
   const readySources = sources.filter((source) => source.ingestStatus === "ready");
   const selectedSource = readySources.find((source) => source.id === (lockedSourceId ?? sourceId))
     ?? (lockedSourceId ? undefined : readySources[0]);
@@ -128,6 +122,10 @@ export function GenerateBatchModal({
       queueMicrotask(() => setEstimateTokens(0));
       return;
     }
+    if (highlights) {
+      queueMicrotask(() => setEstimateTokens(estimateInputTokens(highlightMaterial(highlights))));
+      return;
+    }
     let cancelled = false;
     void (async () => {
       const all = await listChunksBySource(selectedSourceId);
@@ -136,17 +134,17 @@ export function GenerateBatchModal({
       const filtered = allow
         ? all.filter((c) => allow.has(c.id) || allow.has(`#${c.index}`))
         : all;
-      setEstimateTokens(estimateInputTokensForChunks(filtered));
+      setEstimateTokens(estimateInputTokens(filtered));
     })();
     return () => {
       cancelled = true;
     };
-  }, [selectedSourceId, chunkIds]);
+  }, [selectedSourceId, chunkIds, highlights]);
 
   const estimatedCost = useMemo(() => {
     return estimateCost(chatOption?.modelId ?? modelId, {
       input_tokens: estimateTokens,
-      output_tokens: count * 220,
+      output_tokens: count * OUTPUT_TOKENS_PER_ITEM,
     });
   }, [chatOption?.modelId, modelId, estimateTokens, count]);
 
@@ -158,13 +156,14 @@ export function GenerateBatchModal({
     operation.current = task;
     setRunning(true);
     try {
-      const all = await listChunksBySource(selectedSource.id);
+      const all = highlights ? [] : await listChunksBySource(selectedSource.id);
       const allow =
         chunkIds && chunkIds.length > 0 ? new Set(chunkIds) : null;
       const chunks = allow
         ? all.filter((c) => allow.has(c.id) || allow.has(`#${c.index}`))
         : all;
-      if (chunks.length === 0) {
+      const material = highlights ? highlightMaterial(highlights) : chunks;
+      if (material.length === 0) {
         throw new Error(
           allow
             ? pick(
@@ -195,7 +194,8 @@ export function GenerateBatchModal({
         apiKey,
         ...(authKind ? { authKind } : {}),
         source: selectedSource,
-        chunks,
+        chunks: material,
+        ...(highlights ? { fromHighlights: true, requireCitations: true } : {}),
         locale: primary,
         keepEnglishTerms,
         count,
@@ -272,7 +272,7 @@ export function GenerateBatchModal({
           ),
         });
       }
-      result.cards = linkToChunks(result.cards, chunks);
+      result.cards = highlights ? linkToHighlights(result.cards, highlights) : linkToChunks(result.cards, chunks);
       setProposal({ result, sourceId: selectedSource.id, langMode: effectiveLang });
     } catch (err) {
       if (task.signal.aborted) return;
@@ -298,10 +298,10 @@ export function GenerateBatchModal({
     }
   }
 
-  const proposalChunkIds = useMemo(
-    () => (chunkIds && chunkIds.length > 0 ? chunkIds : undefined),
-    [chunkIds],
-  );
+  const proposalChunkIds = useMemo(() => {
+    const ids = highlights ? [...new Set(highlights.flatMap(({ chunk }) => chunk?.id ?? []))] : chunkIds;
+    return ids && ids.length > 0 ? ids : undefined;
+  }, [chunkIds, highlights]);
 
   return (
     <>
@@ -312,13 +312,20 @@ export function GenerateBatchModal({
         title={
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-accent" aria-hidden />
-            {mode === "single"
+            {highlights
+              ? pick("Vurgulardan kart üret", "Generate cards from highlights")
+              : mode === "single"
               ? pick("Sohbetten kart üret", "Generate cards from this exchange")
               : pick("AI'dan kart üret", "Generate cards with AI")}
           </div>
         }
         description={
-          mode === "single"
+          highlights
+            ? pick(
+                `Kartlar seçtiğin ${highlights.length} vurgudan üretilir; önerileri tek tek onaylarsın.`,
+                `Cards are made from the ${highlights.length} highlight${highlights.length === 1 ? "" : "s"} you picked; you approve each proposal.`,
+              )
+            : mode === "single"
             ? pick(
                 "Az önceki yanıta odaklı kartlar üretilecek; modeli yine sen seçtin.",
                 "Cards will focus on the recent exchange; the model is your default.",
