@@ -92,6 +92,15 @@ export function placeHighlights(
     .map((entry) => entry.item);
 }
 
+/** Section and page of a highlight, as far as they are known. */
+export function placeLabel(
+  { chunk, section }: PlacedHighlight,
+  pick: (tr: string, en: string) => string,
+): string {
+  const page = chunk?.page === undefined ? undefined : pick(`s. ${chunk.page}`, `p. ${chunk.page}`);
+  return [section, page].filter(Boolean).join(" · ");
+}
+
 /** What a generator is sent: one numbered block per highlight, from 1. */
 export function highlightMaterial(
   placed: readonly PlacedHighlight[],

@@ -79,21 +79,24 @@ describe("linkToHighlights", () => {
     mark("h2", "Not in the source", { chunkId: "gone" }),
   ], CHUNKS);
 
+  type Item = { q: string; sourceChunkId?: string; sourceSection?: string };
+  const link = (items: Item[], from = placed) => linkToHighlights(items, from);
+
   it("turns the number into the highlight's chunk id and section", () => {
-    expect(linkToHighlights([{ q: "x", sourceChunkId: "#1", sourceSection: "made up" }], placed))
+    expect(link([{ q: "x", sourceChunkId: "#1", sourceSection: "made up" }]))
       .toEqual([{ q: "x", sourceChunkId: "a", sourceSection: "Light" }]);
   });
 
   it("leaves no link for a lost passage, an unknown number or a missing one", () => {
-    expect(linkToHighlights([
+    expect(link([
       { q: "lost", sourceChunkId: "#2", sourceSection: "made up" },
       { q: "unknown", sourceChunkId: "#9" },
       { q: "missing", sourceSection: "made up" },
-    ], placed)).toEqual([{ q: "lost" }, { q: "unknown" }, { q: "missing" }]);
+    ])).toEqual([{ q: "lost" }, { q: "unknown" }, { q: "missing" }]);
   });
 
   it("needs no number when only one passage was sent", () => {
-    expect(linkToHighlights([{ q: "x" }], placed.slice(0, 1)))
+    expect(link([{ q: "x" }], placed.slice(0, 1)))
       .toEqual([{ q: "x", sourceChunkId: "a", sourceSection: "Light" }]);
   });
 });
