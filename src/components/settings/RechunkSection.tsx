@@ -15,6 +15,7 @@ import { Card } from "@/components/ui/Card";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { useWorkspaces } from "@/lib/db/hooks";
+import { ingestErrorText } from "@/lib/ingest/document-error";
 import { planRechunk, runRechunk, type RechunkPlanItem } from "@/lib/ingest/rechunk";
 
 type Probe = { runnable: number; needsReupload: number; other: number };
@@ -77,7 +78,7 @@ export function RechunkSection() {
       const fresh = await probeWorkspace(id);
       setProbes((prev) => ({ ...prev, [id]: fresh }));
       const failed = report.failed.length;
-      setFailures(report.failed.map(({ item, message }) => `${item.source.title}: ${message}`));
+      setFailures(report.failed.map(({ item, message }) => `${item.source.title}: ${ingestErrorText(message, pick)}`));
       toast({
         variant: failed > 0 ? "error" : "success",
         title: pick("Yeniden bölümlendi", "Sections rebuilt"),

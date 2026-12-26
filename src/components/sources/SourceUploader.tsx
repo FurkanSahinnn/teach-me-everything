@@ -35,14 +35,20 @@ import {
   type QueueItem,
 } from "./upload-queue";
 import { useLocalePick } from "@/i18n/IntlProvider";
+import { MAX_DOCUMENT_BYTES } from "@/lib/ingest/document";
+import { ingestErrorText } from "@/lib/ingest/document-error";
 import { cn } from "@/lib/utils/cn";
 
 const ACCEPT =
-  ".pdf,.docx,.md,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain";
+  ".pdf,.docx,.pptx,.epub,.md,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/epub+zip,text/markdown,text/plain";
+const FORMATS = "PDF, DOCX, PPTX, EPUB, MD, TXT";
+const SIZE_LIMITS = "PDF/MD/TXT 50 MB · DOCX 80 MB · PPTX/EPUB 100 MB";
 const MAX_BYTES_DEFAULT = 50 * 1024 * 1024; // PDF / TXT / MD
 const MAX_BYTES_DOCX = 80 * 1024 * 1024; // DOCX is page-less so larger files are common
 
 function maxBytesFor(file: File): number {
+  const type = detectSourceType(file);
+  if (type === "pptx" || type === "epub") return MAX_DOCUMENT_BYTES;
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (
     ext === "docx" ||
@@ -130,7 +136,9 @@ export function SourceUploadProvider({
       const accepted: File[] = [];
       let rejected = 0;
       let rejectReason: "size" | "type" | "mixed" | null = null;
+      let legacy = false;
       for (const f of arr) {
+        if (/\.ppt$/i.test(f.name)) legacy = true;
         if (f.size > maxBytesFor(f)) {
           rejected += 1;
           rejectReason = rejectReason === "type" ? "mixed" : "size";
@@ -152,13 +160,13 @@ export function SourceUploadProvider({
         const desc =
           rejectReason === "size"
             ? pick(
-                "Bazı dosyalar boyut sınırını aştı (PDF/TXT/MD 50 MB · DOCX 80 MB).",
-                "Some files exceeded the size limit (PDF/TXT/MD 50 MB · DOCX 80 MB).",
+                `Bazı dosyalar boyut sınırını aştı (${SIZE_LIMITS}).`,
+                `Some files exceeded the size limit (${SIZE_LIMITS}).`,
               )
             : rejectReason === "type"
               ? pick(
-                  "Yalnız PDF, DOCX, MD, TXT desteklenir.",
-                  "Only PDF, DOCX, MD, TXT are supported.",
+                  `Yalnız ${FORMATS} desteklenir.`,
+                  `Only ${FORMATS} are supported.`,
                 )
               : pick(
                   "Bazıları büyük, bazıları desteklenmeyen tip.",
@@ -170,7 +178,7 @@ export function SourceUploadProvider({
             `${rejected} dosya atlandı`,
             `${rejected} files skipped`,
           ),
-          description: desc,
+          description: legacy ? ingestErrorText("document_legacy_ppt", pick) : desc,
         });
       }
     },
@@ -270,7 +278,7 @@ export function SourceUploadProvider({
             {pick("Bırak yüklenmeye başlasın", "Drop to upload")}
           </p>
           <p className="mt-1 text-center text-[12.5px] text-ink-3">
-            PDF, DOCX, MD, TXT · PDF/MD/TXT 50 MB · DOCX 80 MB
+            {FORMATS} · {SIZE_LIMITS}
           </p>
         </div>
       </div>
@@ -383,7 +391,7 @@ function UploadRow({
           </div>
         )}
         {item.error ? (
-          <p className="mt-1 text-[12px] text-err">{item.error}</p>
+          <p className="mt-1 text-[12px] text-err">{ingestErrorText(item.error, pick)}</p>
         ) : null}
       </div>
       {item.status === "error" ? (

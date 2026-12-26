@@ -44,7 +44,9 @@ export function SourcePassage({ ask, className, ...query }: Props) {
   const { source, chunk, exact } = found;
   const title = pick(source.title, source.titleEn ?? source.title);
   const section = query.section ?? chunk?.section;
-  const page = chunk?.page === undefined ? undefined : pick(`s. ${chunk.page}`, `p. ${chunk.page}`);
+  const page = chunk?.page === undefined
+    ? undefined
+    : source.type === "pptx" ? pick(`slayt ${chunk.page}`, `slide ${chunk.page}`) : pick(`s. ${chunk.page}`, `p. ${chunk.page}`);
   const label = [title, section, page].filter(Boolean).join(" · ");
   const reader = `/w/${source.workspaceId}/read/${source.id}`;
   const href = source.noteId

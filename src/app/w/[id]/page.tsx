@@ -135,6 +135,7 @@ function compareSources(a: SourceRecord, b: SourceRecord, key: SortKey): number 
 const TYPE_LABEL: Record<SourceType, { tr: string; en: string }> = {
   pdf: { tr: "PDF", en: "PDF" },
   docx: { tr: "Word", en: "Word" },
+  pptx: { tr: "PowerPoint", en: "PowerPoint" },
   epub: { tr: "EPUB", en: "EPUB" },
   md: { tr: "Markdown", en: "Markdown" },
   txt: { tr: "Metin", en: "Text" },
@@ -322,6 +323,7 @@ function WorkspaceView({ id }: { id: string }) {
     const order: SourceType[] = [
       "pdf",
       "docx",
+      "pptx",
       "epub",
       "md",
       "txt",
@@ -334,7 +336,7 @@ function WorkspaceView({ id }: { id: string }) {
     ];
     // Always-on chips: the four canonical source kinds users routinely
     // ingest. Even an empty workspace should hint at filterable types so
-    // it's clear what can be added later. Less common formats (docx/epub/
+    // it's clear what can be added later. Less common formats (docx/pptx/epub/
     // txt/rtf/image) stay dynamic — they'd otherwise clutter the panel.
     const ALWAYS_SHOW: ReadonlySet<SourceType> = new Set([
       "pdf",
@@ -1628,7 +1630,7 @@ function SourceTitle({
 }) {
   const meta: string[] = [];
   if (source.author) meta.push(source.author);
-  if (source.pageCount) meta.push(`${source.pageCount} ${pageLabel}`);
+  if (source.pageCount) meta.push(`${source.pageCount} ${source.type === "pptx" ? pick("slayt", "slides") : pageLabel}`);
   if (source.byteSize) meta.push(formatBytes(source.byteSize, pick));
   // Phase 6.9.6 — note-sources get a NotebookPen icon prefix + "from note"
   // pill so they're spottable in a mixed-source list. The standard type
