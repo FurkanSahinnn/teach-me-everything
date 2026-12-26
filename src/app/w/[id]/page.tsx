@@ -7,7 +7,6 @@ import {
   FileText,
   GripVertical,
   Headphones,
-  Highlighter,
   NotebookPen,
   Plus,
   RefreshCw,
@@ -22,6 +21,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { moveToPosition } from "@/lib/utils/reorder";
+import { WorkspaceHighlightsStat } from "@/components/highlights/HighlightEntryPoints";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
 import { Input } from "@/components/ui/Input";
@@ -47,7 +47,6 @@ import {
   useConceptCount,
   useConceptEdgeCount,
   useFlashcardCount,
-  useHighlightCount,
   useLatestQuizResult,
   useSourceCount,
   useSources,
@@ -259,7 +258,6 @@ function WorkspaceView({ id }: { id: string }) {
   const sources = useMemo(() => loadedSources ?? [], [loadedSources]);
   const manualIds = useMemo(() => [...sources].sort(compareManualOrder).map((s) => s.id), [sources]);
   const sourceCount = useSourceCount(id) ?? 0;
-  const highlightCount = useHighlightCount(id) ?? 0;
   const flashcardCount = useFlashcardCount(id) ?? 0;
   const review = useTodayReview({ workspaceId: id });
   const dueFlashcardCount = review.status === "ready" ? review.queue.order.length : 0;
@@ -600,11 +598,7 @@ function WorkspaceView({ id }: { id: string }) {
                 value={sourceCount}
                 label={t("kaynak")}
               />
-              <WorkspaceStat
-                icon={Highlighter}
-                value={highlightCount}
-                label={pick("alıntı", "highlights")}
-              />
+              <WorkspaceHighlightsStat workspaceId={id} />
               <WorkspaceStat
                 icon={SquareStack}
                 value={flashcardCount}
