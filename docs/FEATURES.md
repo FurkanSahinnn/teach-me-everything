@@ -64,6 +64,7 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 
 Çalışma alanının ana sayfası: sayaçlar (kaynak, vurgu, kart), hızlı eylem kartları (okumaya başla, kart tekrarı, quiz, zihin haritası) ve kaynak tablosu.
 
+- Vurgu sayacına basınca çalışma alanının vurguları açılır; kaynak seçilip oradan çalışılır (Okuyucu bölümündeki **Vurgulardan çalışma**).
 - Kaynak tablosu: sıralama (başlık, tür, güncellenme, özel sıra), sayfalama, silme, yeniden gömme (`lib/ingest/reembed`). Masaüstü tabloda sürükle-bırak ile elle sıralama (`reorderSources`, `lib/utils/reorder`; sıra `sources.sortOrder`).
 - Ekleme: `SourceUploader` (PDF, DOCX, MD, TXT; dosya sürükle-bırak dahil), `AddUrlModal` (URL, DOI, arXiv, YouTube), `SearchSourcesModal` (konu araması), `GenerateScriptModal` (podcast betiği, `podcast/`).
 - Kaynak eklendikten sonra `SourceNextSteps` sıradaki adımı önerir: oku, kart üret (`/w/[id]/cards?generate=<sourceId>`), quiz çöz (`/w/[id]/quiz?source=<sourceId>`). Bağlantılar pencereyi yalnız açar; AI çağrısı kullanıcı onaylayınca başlar.
@@ -80,6 +81,14 @@ Kaynak okuyucu ve kaynağa bağlı sohbet. Masaüstünde yan yana, mobilde Kayna
 - Araçlar (`lib/ai/tools.ts`, `tool-handlers.ts`): `add_flashcard`, `open_citation`. Ayrıca sohbeti çatallama, `GenerateBatchModal` ile toplu kart, `SaveJournalEntryModal` ile günlüğe kayıt.
 - Okur/yazar: `chunks`, `highlights`, `chatThreads`, `chatMessages`, `flashcards`, `notes`, `studyJournalEntries`.
 - AI: `chat` binding'i; RAG `lib/ai/retrieval` (`topKChunks`); isteğe bağlı web araması (`lib/ai/web-search`; anahtar yalnız web aramasını destekleyen sağlayıcıda etkindir); araştırma içe aktarma `researchProvider`.
+
+### Vurgulardan çalışma
+
+Okuyucu araç çubuğundaki **Vurgular** düğmesi (`HighlightsModal`, `components/highlights/`) kaynağın vurgularını belge sırasıyla listeler: metin, bölüm, sayfa ve varsa kullanıcının notu. Vurgular tek tek veya topluca seçilir, **Kaynakta aç** ile okuyucuda o pasaja gidilir, ikinci basışta silinir.
+
+- **Kart üret** `GenerateBatchModal` (`flashcardGen`) ve öneri onayını, **Quiz oluştur** `HighlightQuizModal` ve quiz ekranıyla ortak `useQuizGeneration` (`chat`) akışını kullanır. Tahmini maliyet görünür, AI çağrısı üretim düğmesine basınca başlar. Modele yalnız seçilen vurgular, kullanıcının notları ve vurgunun çevresindeki kısa metin gider; istem hangi kısmın vurgulandığını söyler (`lib/ai/prompts/highlights.ts`). Vurgulanan metin yetmezse istenenden az öğe üretilebilir.
+- Her vurgu numaralı gönderilir ve modelin yazdığı numara kayıttan önce vurgunun gerçek parça kimliğine çevrilir (`lib/highlights/passages.ts`). Kaynak yeniden bölündüyse vurgu metniyle aranır; metin tek bir parçada geçiyorsa oraya bağlanır, aksi halde kart ya da soru yalnız kaynağa bağlanır.
+- **Not oluştur** AI kullanmaz: seçilen vurguları alıntı olarak, notları altlarında ve `[[source:…]]` bağlantısıyla yeni bir nota yazar.
 
 ## Çalışma alanı sohbeti (`/w/[id]/chat`)
 
