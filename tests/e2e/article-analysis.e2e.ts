@@ -49,6 +49,8 @@ test("an incomplete response preserves completed sections as a draft", async ({ 
   const { workspaceId, sourceId } = await seedGuidedStudyWorkspace(page);
   await installAiMocks(page, { chat: { textChunks: [JSON.stringify(BRIEF).slice(0, -1)] } });
   await openGenerator(page, workspaceId, sourceId);
+  // The list behind the dialog also shows the title and a "draft" filter option.
+  await page.waitForURL(/\/analysis\/[^/?]+/);
   await expect(page.getByRole("heading", { name: BRIEF.sections[0]!.title, exact: true })).toBeVisible();
   await expect(page.getByText(/^(taslak|draft)$/i)).toBeVisible();
   await expect(page.getByRole("button", { name: /pdf/i })).toBeEnabled();
