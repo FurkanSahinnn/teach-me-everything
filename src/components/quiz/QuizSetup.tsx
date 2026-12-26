@@ -3,25 +3,21 @@
 import { ArrowRight, BookOpen, ClipboardCheck, History, Loader2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { defaultContentLangMode, deriveGenLocale, resolveBilingualPair, type ContentLangMode } from "@/lib/ai/content-language";
+import { defaultContentLangMode, type ContentLangMode } from "@/lib/ai/content-language";
 import { findChatOption } from "@/lib/ai/model-options";
-import { resolveChatCredentialForPreset, resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
+import { resolvePresetEndpoint } from "@/lib/ai/anthropic-credential";
 import type { QuizMode } from "@/lib/ai/prompts/quiz-gen";
-import { runQuizGen, QuizGenError } from "@/lib/ai/quiz-gen";
-import { runTranslate, type TranslateItem } from "@/lib/ai/translate";
 import { listChunksBySource } from "@/lib/db/chunks";
-import { truncatedNotice } from "@/components/quiz/truncated-notice";
-import { countUngraded, createQuizSession, listQuizSessionsByWorkspace } from "@/lib/db/quiz-sessions";
+import { countUngraded, listQuizSessionsByWorkspace } from "@/lib/db/quiz-sessions";
 import type { SourceRecord } from "@/lib/db/types";
-import type { QuizItem } from "@/lib/quiz/types";
 import { linkToChunks } from "@/lib/study/chunk-ref";
 import { formatRelativeDay } from "@/lib/utils/intl";
 import { cn } from "@/lib/utils/cn";
 import { usePrefs } from "@/stores/prefs";
-import { useToast } from "@/components/ui/Toast";
+import { useQuizGeneration } from "./use-quiz-generation";
 
 const CONTROL = "min-h-11 w-full rounded-xl border border-rule-strong bg-paper px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60";
 const MODES = ["mcq", "open", "mixed"] as const;
@@ -38,9 +34,7 @@ export function QuizSetup({
   onResume: (id: string, finished: boolean) => void;
 }) {
   const pick = useLocalePick();
-  const { toast } = useToast();
   const formId = useId();
-  const controller = useRef<AbortController | null>(null);
   const aiResponseLocale = usePrefs((state) => state.aiResponseLocale);
   const globalLocale = usePrefs((state) => state.locale);
   const readySources = useMemo(() => sources.filter((source) => source.ingestStatus === "ready"), [sources]);
@@ -49,8 +43,7 @@ export function QuizSetup({
   const [count, setCount] = useState(10);
   const [mode, setMode] = useState<QuizMode>("mcq");
   const [langMode, setLangMode] = useState<ContentLangMode>(() => defaultContentLangMode(aiResponseLocale, globalLocale));
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const { generate, cancel, busy, error: err } = useQuizGeneration({ workspaceId, onStart });
   const chatOption = findChatOption(usePrefs((state) => state.modelBindings.chat));
   const model = chatOption?.label ?? pick("seçili model", "your selected model");
   const costNote = chatOption && resolvePresetEndpoint(chatOption.presetId).keyless
@@ -63,200 +56,18 @@ export function QuizSetup({
     mixed: [pick("Karışık", "Mixed"), pick("İki soru türünü birlikte çöz.", "Practice both question types.")],
   };
 
-  useEffect(() => () => controller.current?.abort(), []);
-
-  async function handleGenerate() {
-    if (!selectedSource || controller.current) return;
-    const task = new AbortController();
-    controller.current = task;
-    setBusy(true);
-    setErr(null);
-    try {
-      const chunks = await listChunksBySource(selectedSource.id);
-      if (chunks.length === 0) {
-        setErr(
-          pick(
-            "Bu kaynak henüz hazırlanmamış. Lütfen kaynağı aç ve indekslenmesini bekle.",
-            "This source isn't indexed yet. Open the source and let it finish indexing.",
-          ),
-        );
-        return;
-      }
-      const modelId = usePrefs.getState().modelBindings.chat;
-      const option = findChatOption(modelId);
-      if (!option) {
-        setErr(
-          pick(
-            `Model bulunamadı: ${modelId}`,
-            `Model not found: ${modelId}`,
-          ),
-        );
-        return;
-      }
-      const cred = await resolveChatCredentialForPreset(option.presetId);
-      if (!cred) {
-        setErr(
-          pick(
-            "Bu sağlayıcı için API anahtarı bulunamadı.",
-            "No API key stored for this provider.",
-          ),
-        );
-        return;
-      }
-      const { apiKey, authKind } = cred;
-
-      const locale = (usePrefs.getState().locale ?? "tr") as "tr" | "en";
-      const { primary, keepEnglishTerms, translateTo } = deriveGenLocale(
-        langMode,
-        locale,
-      );
-      // One canonical generation produces the items + text in `primary`.
-      task.signal.throwIfAborted();
-      const result = await runQuizGen({
-        signal: task.signal,
-        modelId,
-        apiKey,
-        ...(authKind ? { authKind } : {}),
-        source: {
-          title: selectedSource.title,
-          ...(selectedSource.titleEn !== undefined
-            ? { titleEn: selectedSource.titleEn }
-            : {}),
-          ...(selectedSource.author !== undefined
-            ? { author: selectedSource.author }
-            : {}),
-          type: selectedSource.type,
-        },
-        chunks: chunks.map((c) => ({
-          index: c.index,
-          ...(c.section !== undefined ? { section: c.section } : {}),
-          ...(c.headings !== undefined ? { headings: c.headings } : {}),
-          text: c.text,
-          ...(c.page !== undefined ? { page: c.page } : {}),
-        })),
-        locale: primary,
-        count,
-        mode,
-        keepEnglishTerms,
-      });
-
-      // "both": translate the canonical items into the other language with a
-      // parallel batched pass. Choices are flattened to indexed keys
-      // (`choice_0`…) so the reassembly preserves index alignment with
-      // `correctIndex` (which is shared, never duplicated).
-      let items = result.items;
-      let translatePartial = false;
-      if (translateTo) {
-        const tItems: TranslateItem[] = result.items.map((it, idx) => {
-          const fields: Record<string, string> = { q: it.q };
-          if (it.kind === "mcq") {
-            if (it.explanation) fields.explanation = it.explanation;
-            it.choices.forEach((c, k) => {
-              fields[`choice_${k}`] = c;
-            });
-          } else {
-            fields.rubric = it.rubric;
-          }
-          return { id: String(idx), fields };
-        });
-        const translated = await runTranslate({
-          signal: task.signal,
-          target: translateTo,
-          items: tItems,
-          modelId,
-          apiKey,
-          ...(authKind ? { authKind } : {}),
-          domainHint: pick("bir quiz", "a quiz"),
-        });
-        translatePartial = translated.partial;
-        items = result.items.map((it, idx): QuizItem => {
-          const tr = translated.byId.get(String(idx));
-          const qPair = resolveBilingualPair(primary, translateTo, it.q, tr?.q);
-          if (it.kind === "mcq") {
-            const choicesBase: string[] = [];
-            const choicesEn: string[] = [];
-            it.choices.forEach((c, k) => {
-              const pair = resolveBilingualPair(
-                primary,
-                translateTo,
-                c,
-                tr?.[`choice_${k}`],
-              );
-              choicesBase.push(pair.base);
-              choicesEn.push(pair.en ?? pair.base);
-            });
-            const explPair = it.explanation
-              ? resolveBilingualPair(
-                  primary,
-                  translateTo,
-                  it.explanation,
-                  tr?.explanation,
-                )
-              : undefined;
-            return {
-              ...it,
-              q: qPair.base,
-              choices: choicesBase,
-              correctIndex: it.correctIndex,
-              ...(explPair ? { explanation: explPair.base } : {}),
-              ...(qPair.en !== undefined ? { qEn: qPair.en } : {}),
-              choicesEn,
-              ...(explPair?.en !== undefined
-                ? { explanationEn: explPair.en }
-                : {}),
-            };
-          }
-          const rubricPair = resolveBilingualPair(
-            primary,
-            translateTo,
-            it.rubric,
-            tr?.rubric,
-          );
-          return {
-            ...it,
-            q: qPair.base,
-            rubric: rubricPair.base,
-            ...(qPair.en !== undefined ? { qEn: qPair.en } : {}),
-            ...(rubricPair.en !== undefined
-              ? { rubricEn: rubricPair.en }
-              : {}),
-          };
-        });
-      }
-
-      task.signal.throwIfAborted();
-      const session = await createQuizSession({
-        workspaceId,
-        sourceId: selectedSource.id,
-        items: linkToChunks(items, chunks),
-        model: result.model,
-        langMode,
-      });
-      if (result.truncated) toast(truncatedNotice(pick, result.items.length, count));
-      if (translatePartial) {
-        toast({
-          variant: "info",
-          title: pick("Kısmi çeviri", "Partial translation"),
-          description: pick(
-            "Bazı sorular çevrilemedi; kaynak dilinde bırakıldı.",
-            "Some questions couldn't be translated and kept the source language.",
-          ),
-        });
-      }
-      if (!task.signal.aborted) onStart(session.id);
-    } catch (e) {
-      if (task.signal.aborted) return;
-      const msg =
-        e instanceof QuizGenError
-          ? e.message
-          : e instanceof Error
-            ? e.message
-            : String(e);
-      setErr(msg);
-    } finally {
-      controller.current = null;
-      setBusy(false);
-    }
+  function handleGenerate() {
+    if (!selectedSource) return;
+    void generate({
+      source: selectedSource,
+      count,
+      mode,
+      langMode,
+      loadMaterial: async () => {
+        const chunks = await listChunksBySource(selectedSource.id);
+        return { chunks, link: (items) => linkToChunks(items, chunks) };
+      },
+    });
   }
 
   return (
@@ -268,7 +79,7 @@ export function QuizSetup({
         <h1 className="font-serif text-[clamp(1.85rem,4vw,2.5rem)] leading-none tracking-[-0.04em] text-ink">{pick("Quiz", "Quiz")}</h1>
       </header>
       <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_minmax(15rem,19rem)]">
-        <form className="min-w-0 space-y-5 rounded-3xl border border-rule bg-paper-2 p-5 sm:p-7" onSubmit={(event) => { event.preventDefault(); void handleGenerate(); }}>
+        <form className="min-w-0 space-y-5 rounded-3xl border border-rule bg-paper-2 p-5 sm:p-7" onSubmit={(event) => { event.preventDefault(); handleGenerate(); }}>
           <div>
             <h2 className="font-serif text-3xl tracking-tight text-ink">{pick("Yeni quiz", "New quiz")}</h2>
             <p className="mt-2 text-sm leading-6 text-ink-3">{pick("Bir kaynak seç, kendini sına ve cevaplarının açıklamasını gör.", "Choose a source, test yourself, and review the feedback.")}</p>
@@ -318,7 +129,7 @@ export function QuizSetup({
               <p className="text-xs text-ink-3">{costNote}</p>
               {err ? <p role="alert" className="rounded-xl border border-err/30 bg-err/10 p-3 text-sm text-ink">{err}</p> : null}
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-4">
-                {busy ? <Button variant="ghost" size="sm" onClick={() => controller.current?.abort()}>{pick("İptal", "Cancel")}</Button> : null}
+                {busy ? <Button variant="ghost" size="sm" onClick={() => cancel()}>{pick("İptal", "Cancel")}</Button> : null}
                 <Button type="submit" variant="ghost" className="border-accent-soft bg-accent-wash text-accent-ink" disabled={busy}>
                   {busy ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
                   {busy ? pick("Sorular hazırlanıyor…", "Preparing questions…") : pick("Quiz oluştur", "Create quiz")}
