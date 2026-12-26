@@ -100,3 +100,23 @@ it("shows a cloze card's extra note under the revealed sentence only", async () 
   expect(screen.getByText("1923").tagName).toBe("STRONG");
   expect(screen.getByRole("status").textContent).toBe("Answer: Ankara");
 });
+
+it("leads from a revealed card, also a cloze card, back to the source", async () => {
+  const user = userEvent.setup();
+  await db.sources.put({ id: "s1", workspaceId: "ws", type: "pdf", title: "Optik", ingestStatus: "ready", createdAt: 1, updatedAt: 1 });
+  await db.chunks.put({ id: "ck1", sourceId: "s1", workspaceId: "ws", index: 0, text: "Işık dalga olarak yayılır.", tokenCount: 1, createdAt: 1 });
+  const plain: FlashcardRecord = { ...card, notePassages: [], sourceId: "s1", chunkId: "ck1" };
+  const cloze: FlashcardRecord = { ...plain, id: "c2", cloze: { text: "Işık bir {{c1::dalga}}", index: 1, groupId: "g" } };
+  const { rerender } = render(<FlashcardStudySession queue={["c1"]} cards={[plain]} title="Fizik" onExit={() => {}} />);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(screen.queryByRole("link", { name: "Open in source" })).not.toBeInTheDocument();
+
+  await user.keyboard(" ");
+  await user.click(await screen.findByRole("button", { name: "Show passage" }));
+  expect(screen.getByText("Işık dalga olarak yayılır.")).toBeInTheDocument();
+
+  rerender(<FlashcardStudySession queue={["c2"]} cards={[cloze]} title="Fizik" onExit={() => {}} />);
+  expect(screen.queryByText("Işık dalga olarak yayılır.")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Show answer/ }));
+  expect(await screen.findByRole("link", { name: "Open in source" })).toHaveAttribute("href", "/w/ws/read/s1?chunk=ck1");
+});

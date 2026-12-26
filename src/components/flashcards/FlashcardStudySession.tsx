@@ -3,6 +3,7 @@
 import { ArrowLeft, Check, Layers, Pencil, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PassageLink } from "@/components/obsidian/PassageLink";
+import { SourcePassage } from "@/components/sources/SourcePassage";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
@@ -12,6 +13,7 @@ import { buildClozeCards, clozeParts } from "@/lib/cloze/cloze";
 import { applyReview, revertReview, type ApplyReviewResult } from "@/lib/db/flashcards";
 import type { FlashcardRecord, Rating } from "@/lib/db/types";
 import { computeSm2, formatNextDue, isLeech } from "@/lib/srs/sm2";
+import { cardQuestion } from "@/lib/study/tutor-question";
 import { usePrefs } from "@/stores/prefs";
 import { CardText } from "./CardText";
 import { FlashcardEditModal } from "./FlashcardEditModal";
@@ -213,6 +215,17 @@ export function FlashcardStudySession({
               ) : (
                 <p className="mt-4 text-sm text-ink-3">{pick("Cevabı açmadan önce hatırlamaya çalış.", "Try to recall the answer before revealing it.")}</p>
               )}
+              {revealed ? (
+                <SourcePassage
+                  key={card.id}
+                  sourceId={card.sourceId ?? card.citations?.[0]?.sourceId}
+                  chunkRef={card.chunkId}
+                  section={card.citations?.[0]?.section}
+                  madeAt={card.createdAt}
+                  ask={{ label: pick("Öğretmene sor", "Ask the tutor"), draft: cardQuestion(card, view, pick) }}
+                  className="mt-5"
+                />
+              ) : null}
             </div>
           </div>
           {revealed ? (

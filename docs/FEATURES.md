@@ -139,7 +139,9 @@ Kod `src/lib/folder-study/` ve `src/components/folder-study/` altında. Menü `s
 
 ## Kartlar (`/w/[id]/cards`)
 
-SM-2 aralıklı tekrar (`lib/srs/sm2`). Desteler, vadesi gelenler ve deste bazlı tekrar oturumu; günlük yeni/tekrar sınırları tercihlerden gelir. Klavye: 1-4 derecelendirme, Boşluk çevir, E düzenle, Ctrl/Cmd+Z geri al. Bileşenler: `FlashcardEditModal`, `GenerateBatchModal` (`flashcardGen`), `FlashcardProposalModal`, `LeechBadge`, `IntervalHistogram` (`srs/`). Not klasöründen üretilen kartlarda cevap açılınca kaynak notun bağlantısı (`PassageLink`) görünür. Tablolar: `decks`, `flashcards`, `reviewLogs`.
+SM-2 aralıklı tekrar (`lib/srs/sm2`). Desteler, vadesi gelenler ve deste bazlı tekrar oturumu; günlük yeni/tekrar sınırları tercihlerden gelir. Klavye: 1-4 derecelendirme, Boşluk çevir, E düzenle, Ctrl/Cmd+Z geri al. Bileşenler: `FlashcardEditModal`, `GenerateBatchModal` (`flashcardGen`), `FlashcardProposalModal`, `LeechBadge`, `IntervalHistogram` (`srs/`). Not klasöründen üretilen kartlarda cevap açılınca kaynak notun bağlantısı (`PassageLink`) görünür. Tablolar: `decks`, `flashcards`, `reviewLogs`, `sources`, `chunks`.
+
+**Kaynağa dönüş** (`SourcePassage`, `lib/db/source-passage.ts`): kaynaktan üretilen kartta cevap açılınca kaynağın adı ve bölümü görünür. Pasaj oturumdan çıkmadan açılıp okunur; **Kaynakta aç** okuyucuyu o pasajda (`?chunk=`), **Öğretmene sor** kaynağın sohbetini hazır bir soruyla açar. Soru gönderilmez, yazma kutusunda bekler (`stores/tutor-question.ts`, yalnız bellekte). Modelin yazdığı `#3` gibi parça numaraları kayıttan önce gerçek parça kimliğine çevrilir (`lib/study/chunk-ref.ts`). Kaynak sonradan yeniden bölündüyse numaraya güvenilmez; bölümün başı ya da yalnız kaynak gösterilir.
 
 **Boşluk doldurma kartları** (`lib/cloze`, `ClozeEditor`, `ClozeSentence`): metin `{{c1::kelime::ipucu}}` biçiminde saklanır ve her numara ayrı bir karttır. Kartlar `flashcards.cloze` alanındaki `groupId` ile aynı cümleye bağlıdır; cümleyi düzenlemek hepsini birlikte günceller ve kalan kartların tekrar geçmişini korur. Aynı cümlenin kartları oturumda art arda gelmez (`lib/srs/siblings.ts`). AI ile üretimde soru-cevap, boşluk doldurma veya karışık seçilir.
 
@@ -149,7 +151,7 @@ SM-2 aralıklı tekrar (`lib/srs/sm2`). Desteler, vadesi gelenler ve deste bazl�
 
 ## Quiz (`/w/[id]/quiz`)
 
-Kaynaktan çoktan seçmeli (`mcq`), açık uçlu (`open`) veya karışık (`mixed`) oturum üretir; açık uçlu cevapları AI değerlendirir. `SessionReportModal` oturum raporu, `GenerateBatchModal` kart üretimi. Modüller: `quiz-gen`, `quiz-eval`, `translate`, `content-language`. Binding'ler: `chat` (üretim), `summary` (değerlendirme). Not klasöründen üretilen quiz `?session=<id>` ile doğrudan açılır, geçmişte klasör yoluyla listelenir. Yanıt kontrol edilince sorunun dayandığı notun bağlantısı görünür. Sonuç ekranında yanlış cevaplanan sorular tek tek ya da topluca karta çevrilir; AI çağrısı yapılmaz (`lib/quiz/cards.ts`, `makeQuizCards`). Tablolar: `quizSessions`, `chunks`, `sources`, `flashcards`.
+Kaynaktan çoktan seçmeli (`mcq`), açık uçlu (`open`) veya karışık (`mixed`) oturum üretir; açık uçlu cevapları AI değerlendirir. `SessionReportModal` oturum raporu, `GenerateBatchModal` kart üretimi. Modüller: `quiz-gen`, `quiz-eval`, `translate`, `content-language`. Binding'ler: `chat` (üretim), `summary` (değerlendirme). Not klasöründen üretilen quiz `?session=<id>` ile doğrudan açılır, geçmişte klasör yoluyla listelenir. Yanıt kontrol edilince ve sonuç ekranında sorunun dayandığı pasaj veya not görünür (Kartlar bölümündeki **Kaynağa dönüş**); yanlış yanıtta **Hatamı açıkla** soruyu, yanıtı ve doğru cevabı kaynağın sohbetine taslak olarak taşır. Sonuç ekranında yanlış cevaplanan sorular tek tek ya da topluca karta çevrilir; AI çağrısı yapılmaz (`lib/quiz/cards.ts`, `makeQuizCards`). Tablolar: `quizSessions`, `chunks`, `sources`, `flashcards`.
 
 ## Zihin haritası (`/w/[id]/map`)
 

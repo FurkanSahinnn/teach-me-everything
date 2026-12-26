@@ -17,6 +17,7 @@ import { truncatedNotice } from "@/components/quiz/truncated-notice";
 import { countUngraded, createQuizSession, listQuizSessionsByWorkspace } from "@/lib/db/quiz-sessions";
 import type { SourceRecord } from "@/lib/db/types";
 import type { QuizItem } from "@/lib/quiz/types";
+import { linkToChunks } from "@/lib/study/chunk-ref";
 import { formatRelativeDay } from "@/lib/utils/intl";
 import { cn } from "@/lib/utils/cn";
 import { usePrefs } from "@/stores/prefs";
@@ -227,7 +228,7 @@ export function QuizSetup({
       const session = await createQuizSession({
         workspaceId,
         sourceId: selectedSource.id,
-        items,
+        items: linkToChunks(items, chunks),
         model: result.model,
         langMode,
       });

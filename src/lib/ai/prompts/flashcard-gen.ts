@@ -51,7 +51,7 @@ export type FlashcardGenCard = {
   tags?: string[];
   /** Section heading the card cites — usually mirrors a chunk header. */
   sourceSection?: string;
-  /** Optional `#index` chunk id from the source block. */
+  /** `#index` from the source block; callers turn it into a chunk id before saving. */
   sourceChunkId?: string;
   /** Fill-in-the-blank only: the marked sentence. It may make several cards;
    *  `question` / `answer` are those of the first one. */

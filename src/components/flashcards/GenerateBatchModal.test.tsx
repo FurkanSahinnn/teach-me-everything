@@ -80,3 +80,23 @@ it("does not call an unpriced model free unless it needs no key", async () => {
   render(<GenerateBatchModal open workspaceId="ws" onClose={() => {}} />);
   expect(await screen.findByText("Estimated cost: free")).toBeInTheDocument();
 });
+
+it("saves each card with the passage it was made from", async () => {
+  generate.mockResolvedValue({
+    cards: [
+      { question: "Q1", answer: "A1", sourceChunkId: "#0" },
+      { question: "Q2", answer: "A2", sourceChunkId: "#8" },
+    ],
+    usage: {}, estimatedCostUsd: 0, model: "m",
+  });
+  const user = userEvent.setup();
+  await open();
+  await user.click(screen.getByRole("button", { name: /Generate 10 cards/ }));
+  await user.click(await screen.findByRole("button", { name: /Save 2 cards/ }));
+
+  await waitFor(async () => expect(await db.flashcards.count()).toBe(2));
+  const chunk = await db.chunks.toCollection().first();
+  const cards = await db.flashcards.toArray();
+  expect(cards.find((card) => card.question === "Q1")?.chunkId).toBe(chunk!.id);
+  expect(cards.find((card) => card.question === "Q2")?.chunkId).toBeUndefined();
+});

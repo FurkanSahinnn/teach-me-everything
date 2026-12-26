@@ -83,6 +83,17 @@ describe("runAddFlashcard", () => {
     if (r.ok) expect(r.record.chunkId).toBe("ck2");
   });
 
+  it("understands the #index the prompt shows, and falls back to the section when it is unclear", async () => {
+    const byNumber = await runAddFlashcard({ question: "Q", answer: "A", sourceChunkId: "#1" }, ctx);
+    expect(byNumber.ok && byNumber.record.chunkId).toBe("ck2");
+
+    const twoSources = { ...ctx, chunks: [...baseChunks, chunk({ id: "ck9", index: 1, sourceId: "src2", section: "Other" })] };
+    const bySection = await runAddFlashcard(
+      { question: "Q", answer: "A", sourceChunkId: "#1", sourceSection: "Other" }, twoSources,
+    );
+    expect(bySection.ok && bySection.record).toMatchObject({ chunkId: "ck9", sourceId: "src2" });
+  });
+
   it("falls back to section-based chunk lookup when only sourceSection is provided", async () => {
     const r = await runAddFlashcard(
       { question: "Q", answer: "A", sourceSection: "1.2 Methods" },

@@ -28,6 +28,7 @@ import { resolveChatCredentialForPreset } from "@/lib/ai/anthropic-credential";
 import { listChunksBySource } from "@/lib/db/chunks";
 import { useSources } from "@/lib/db/hooks";
 import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
+import { linkToChunks } from "@/lib/study/chunk-ref";
 import { truncatedNotice } from "@/components/quiz/truncated-notice";
 import { usePrefs } from "@/stores/prefs";
 
@@ -271,6 +272,7 @@ export function GenerateBatchModal({
           ),
         });
       }
+      result.cards = linkToChunks(result.cards, chunks);
       setProposal({ result, sourceId: selectedSource.id, langMode: effectiveLang });
     } catch (err) {
       if (task.signal.aborted) return;

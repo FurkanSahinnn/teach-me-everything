@@ -33,7 +33,7 @@ Workspace-scoped tables also index `workspaceId`. To change the schema, add a ne
 
 ## Repos and hooks (`src/lib/db/`)
 
-- Repos: `workspaces.ts`, `sources.ts`, `chunks.ts`, `highlights.ts`, `flashcards.ts` (decks and reviews too), `chats.ts`, `quiz-sessions.ts`, `concepts.ts` (edges too), `study.ts` (curricula, items, lesson notes, journal), `podcasts.ts` (blobs too), `notes.ts`, `note-folders.ts`, `roadmaps.ts`, `article-analyses.ts`, `cross-analyses.ts`, `source-blobs.ts`, `provider-models-repo.ts`, `api-keys-repo.ts`, `obsidian.ts`, `vault-files.ts`. `index.ts` re-exports `db` and a subset of repos.
+- Repos: `workspaces.ts`, `sources.ts`, `chunks.ts`, `highlights.ts`, `flashcards.ts` (decks and reviews too), `chats.ts`, `quiz-sessions.ts`, `source-passage.ts` (passage behind a card or question), `concepts.ts` (edges too), `study.ts` (curricula, items, lesson notes, journal), `podcasts.ts` (blobs too), `notes.ts`, `note-folders.ts`, `roadmaps.ts`, `article-analyses.ts`, `cross-analyses.ts`, `source-blobs.ts`, `provider-models-repo.ts`, `api-keys-repo.ts`, `obsidian.ts`, `vault-files.ts`. `index.ts` re-exports `db` and a subset of repos.
 - `hooks.ts`: Dexie live-query hooks (`use*` functions). `fts.ts`: `searchAll`. `seed.ts`: `seedDevData`, `isDevSeeded`, `clearAllAppData`. `recover-stale.ts`: `recoverStaleWork`.
 - Workspace deletion cascades across tables inside a transaction in `workspaces.ts`.
 

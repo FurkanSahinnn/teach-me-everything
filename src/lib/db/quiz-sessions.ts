@@ -1,6 +1,7 @@
 import { newId } from "@/lib/utils/id";
 import { saveGeneratedFlashcards, type DeckInput, type FlashcardInput } from "./flashcards";
 import { db } from "./schema";
+import { findReferencedChunk } from "./source-passage";
 import type { ContentLangMode } from "@/lib/ai/content-language";
 import type { NotesOrigin } from "@/lib/folder-study/types";
 import { cardContent, isCardForQuestion, missedIndexes } from "@/lib/quiz/cards";
@@ -83,8 +84,11 @@ export async function makeQuizCards(
       const key = JSON.stringify([content.question, content.answer]);
       if (taken.has(key)) continue;
       taken.add(key);
-      const chunkId = item.sourceChunkId;
-      const sourceId = session.sourceId ?? (chunkId ? (await db.chunks.get(chunkId))?.sourceId : undefined);
+      const chunk = await findReferencedChunk({
+        sourceId: session.sourceId, chunkRef: item.sourceChunkId, madeAt: session.startedAt,
+      });
+      const chunkId = chunk?.id;
+      const sourceId = session.sourceId ?? chunk?.sourceId;
       const citation = {
         ...(sourceId ? { sourceId } : {}),
         ...(item.sourceSection ? { section: item.sourceSection } : {}),

@@ -5,6 +5,7 @@ import {
   listDecksByWorkspace,
 } from "@/lib/db/flashcards";
 import type { ChunkRecord, FlashcardRecord } from "@/lib/db/types";
+import { resolveChunkRef } from "@/lib/study/chunk-ref";
 
 const DEFAULT_DECK_NAME_TR = "Notebook";
 const DEFAULT_DECK_NAME_EN = "Notebook";
@@ -51,11 +52,8 @@ export async function runAddFlashcard(
       ? args.sourceSection.trim()
       : undefined;
   const linkedChunk =
-    typeof args.sourceChunkId === "string"
-      ? ctx.chunks.find((c) => c.id === args.sourceChunkId)
-      : sourceSection
-        ? (findChunkForRef(sourceSection, ctx.chunks) ?? undefined)
-        : undefined;
+    (typeof args.sourceChunkId === "string" ? resolveChunkRef(args.sourceChunkId, ctx.chunks) : undefined) ??
+    (sourceSection ? findChunkForRef(sourceSection, ctx.chunks) : null);
 
   const decks = await listDecksByWorkspace(ctx.workspaceId);
   const deckName =
