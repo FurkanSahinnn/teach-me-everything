@@ -1,6 +1,6 @@
 import { newId } from "@/lib/utils/id";
 import { db } from "./schema";
-import type { HighlightRecord } from "./types";
+import type { HighlightRecord, PdfHighlightRect } from "./types";
 
 export type HighlightInput = {
   id?: string;
@@ -12,6 +12,7 @@ export type HighlightInput = {
   color: string;
   spanStart: number;
   spanEnd: number;
+  pdfRects?: PdfHighlightRect[];
 };
 
 export type HighlightPatch = Partial<
@@ -32,6 +33,7 @@ export async function createHighlight(
     color: input.color,
     spanStart: input.spanStart,
     spanEnd: input.spanEnd,
+    ...(input.pdfRects ? { pdfRects: input.pdfRects } : {}),
     createdAt: now,
     updatedAt: now,
   };
