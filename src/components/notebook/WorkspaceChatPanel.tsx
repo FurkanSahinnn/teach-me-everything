@@ -32,6 +32,7 @@ import { WebCitationPeekModal } from "@/components/notebook/WebCitationPeekModal
 import { VaultConsentBanner, VaultScopePicker } from "@/components/obsidian/VaultChatScope";
 import { useOpenPassage } from "@/components/obsidian/useOpenPassage";
 import { Button } from "@/components/ui/Button";
+import { GrowingTextarea } from "@/components/ui/GrowingTextarea";
 import { Kbd } from "@/components/ui/Kbd";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
@@ -541,7 +542,7 @@ function Composer({
         className="mx-auto max-w-[48rem]"
       >
         <div className="rounded-2xl border border-rule-strong bg-paper-2 p-2 shadow-[var(--shadow-soft)] transition-colors focus-within:border-accent">
-          <textarea
+          <GrowingTextarea
             aria-label={t("composer_label")}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -552,9 +553,8 @@ function Composer({
               }
             }}
             placeholder={t("composer_placeholder")}
-            rows={2}
             disabled={isBusy}
-            className="block min-h-[3rem] max-h-[27dvh] w-full field-sizing-content resize-none bg-transparent px-2 py-1.5 text-[16px] leading-relaxed text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed @lg:text-[15px]"
+            className="min-h-[3rem] max-h-[27dvh] bg-transparent px-2 py-1.5 text-[16px] leading-relaxed text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed @lg:text-[15px]"
           />
           <div className="flex items-center justify-between gap-2">
             <span className="hidden items-center gap-1.5 pl-2 text-xs text-ink-3 @lg:inline-flex">

@@ -13,6 +13,7 @@ import { ReaderOutline } from "@/components/notebook/ReaderOutline";
 import { ReaderSelectionToolbar } from "@/components/notebook/ReaderSelectionToolbar";
 import { applyHighlights } from "@/components/notebook/reader-highlights";
 import { usePreparedDraft } from "@/components/notebook/use-prepared-draft";
+import { useRoomForComposer } from "@/components/notebook/use-room-for-composer";
 import { useStickToBottom } from "@/components/notebook/use-stick-to-bottom";
 
 import {
@@ -42,6 +43,7 @@ import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MarkdownPreview } from "@/components/markdown/MarkdownPreview";
+import { GrowingTextarea } from "@/components/ui/GrowingTextarea";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { AppShell } from "@/components/shell/AppShell";
 import { TweaksPanel } from "@/components/shell/TweaksPanel";
@@ -1990,6 +1992,7 @@ function ChatPanel({
   }, [messages]);
 
   const { ref: listRef, onScroll, follow } = useStickToBottom(messages);
+  useRoomForComposer(listRef, composerRef);
   // Bubbles are memoized without comparing callbacks, so these must stay
   // stable and always reach the current ones.
   const jumpCitation = useStableCallback(onJumpCitation);
@@ -2176,9 +2179,10 @@ function ChatPanel({
             e.preventDefault();
             sendWithQuote();
           }}
-          className="flex items-end gap-2 rounded-lg border border-rule bg-paper p-2 transition-colors focus-within:border-ink-5"
+          // A text too long to fit beside the button takes the full width, with the button below.
+          className="flex flex-wrap items-end justify-end gap-2 rounded-lg border border-rule bg-paper p-2 transition-colors focus-within:border-ink-5 max-md:scroll-mb-28"
         >
-          <textarea
+          <GrowingTextarea
             ref={composerRef}
             aria-label={t("bir_sey_sor")}
             value={draft}
@@ -2201,10 +2205,11 @@ function ChatPanel({
                   )
                 : t("bir_sey_sor")
             }
-            // Grows with the text, so a prepared question can be read before it is sent.
-            rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
             disabled={inputDisabled && !isStreaming}
-            className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13.5px] outline-none placeholder:text-ink-4 disabled:cursor-not-allowed disabled:text-ink-4"
+            // Only a text moves the button: a long placeholder wraps beside it.
+            wrapperClassName={draft ? "grow" : "flex-1"}
+            // Lower in a low window, so that some of the chat stays in view.
+            className="min-h-[48.5px] max-h-[clamp(3.5rem,100dvh-30rem,40dvh)] bg-transparent px-2 py-1 text-[13.5px] outline-none placeholder:text-ink-4 disabled:cursor-not-allowed disabled:text-ink-4"
           />
           {isBusy ? (
             <Button

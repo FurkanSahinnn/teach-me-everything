@@ -160,7 +160,7 @@ test("a wrong answer leads back to its passage and to an unsent question for the
   const workspaceId = await seedLearningTools(page);
   await installAiMocks(page, {
     chat: { textChunks: [JSON.stringify({ items: [
-      { kind: "mcq", q: "What does the excerpt describe?", choices: ["A design", "A recipe", "A route", "A song"], correctIndex: 0, sourceChunkId: "#0" },
+      { kind: "mcq", q: "What does the excerpt describe? " + "Think of its purpose, its parts and its reader. ".repeat(3), choices: ["A design", "A recipe", "A route", "A song"], correctIndex: 0, sourceChunkId: "#0" },
     ] })] },
   });
   const start = async () => {
@@ -185,6 +185,18 @@ test("a wrong answer leads back to its passage and to an unsent question for the
   await expect(composer).toHaveValue(/What does the excerpt describe\?[\s\S]*A recipe[\s\S]*A design/);
   await expect(composer).toBeFocused();
   await expect(page.getByText("“Design excerpt from source A.”")).toBeVisible();
+
+  // The whole question can be read before it is sent, and the composer shrinks again after it.
+  const hidden = () => composer.evaluate((field) => field.scrollHeight - field.clientHeight);
+  const height = async () => (await composer.boundingBox())!.height;
+  expect(await hidden()).toBe(0);
+  const prepared = await height();
+  await composer.fill("Why this wrapped question without a single line break? ".repeat(60));
+  expect(await hidden()).toBeGreaterThan(0);
+  expect(await height()).toBeLessThanOrEqual(page.viewportSize()!.height * 0.4);
+  await expect(page.getByTestId("reader-transcript")).toBeInViewport();
+  await composer.fill("Why?");
+  expect(await height()).toBeLessThan(prepared / 2);
 });
 
 test("the daily review limit carries over to the next session", async ({ page }) => {
