@@ -4,6 +4,7 @@ import type { Table } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Vault } from "@/lib/obsidian/types";
 import type { WorkspaceRecord } from "./types";
+import { findSourcePassage, type SourcePassage, type SourcePassageQuery } from "./source-passage";
 import {
   countDueFlashcards,
   countFlashcards,
@@ -979,4 +980,12 @@ export function useCrossAnalysis(id: string | undefined) {
   );
   // useLiveQuery keeps the answer for the previous id until the new read is done.
   return result && result.id === id ? result.record : undefined;
+}
+
+/** Undefined while loading, null when the material has no source any more. */
+export function useSourcePassage({ sourceId, chunkRef, section, madeAt }: SourcePassageQuery): SourcePassage | null | undefined {
+  return useLiveQuery(
+    () => findSourcePassage({ sourceId, chunkRef, section, madeAt }),
+    [sourceId, chunkRef, section, madeAt],
+  );
 }

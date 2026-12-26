@@ -131,6 +131,7 @@ export function FlashcardProposalModal({
         const answerEn = card.answerEn?.trim();
         const shared = {
           ...(sourceId ? { sourceId } : {}),
+          ...(card.sourceChunkId ? { chunkId: card.sourceChunkId } : {}),
           ...(langMode ? { langMode } : {}),
           tags: card.tags ?? [],
           ...(card.sourceSection

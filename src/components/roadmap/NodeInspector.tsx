@@ -56,6 +56,7 @@ import {
   type RoadmapRecord,
 } from "@/lib/roadmap/types";
 import { usePrefs } from "@/stores/prefs";
+import { resolveChunkRef } from "@/lib/study/chunk-ref";
 import { cn } from "@/lib/utils/cn";
 
 const CARD_COUNT = 8;
@@ -250,7 +251,8 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
         `${node.title}. ${node.description}`,
         { k: 6 },
       );
-      const groundedChunks = related.chunks.map((r) => r.chunk);
+      // Numbered in this order, because passages of different sources share numbers.
+      const groundedChunks = related.chunks.map((r, index) => ({ ...r.chunk, index }));
       const chunks: Parameters<typeof runFlashcardGen>[0]["chunks"] =
         groundedChunks.length > 0
           ? groundedChunks
@@ -283,12 +285,20 @@ export function NodeInspector({ roadmap, node, hasChildren, pendingPrerequisites
         const existing = current.deckId ? await getDeck(current.deckId) : undefined;
         const deckInput = { workspaceId: roadmap.workspaceId, name: node.title, color: "#6E8BFF" };
         const deck = existing?.workspaceId === roadmap.workspaceId ? existing : await createDeck(deckInput);
-        await saveGeneratedFlashcards(deckInput, deck.id, result.cards.map((card) => ({
-          question: card.question,
-          answer: card.answer,
-          ...(card.tags ? { tags: card.tags } : {}),
-          generatedFrom: { kind: "batch", model: result.model, ...(chunkIds.length ? { chunkIds } : {}), generatedAt },
-        })));
+        await saveGeneratedFlashcards(deckInput, deck.id, result.cards.map((card) => {
+          const chunk = resolveChunkRef(card.sourceChunkId, groundedChunks);
+          return {
+            question: card.question,
+            answer: card.answer,
+            ...(card.tags ? { tags: card.tags } : {}),
+            // No `sourceId` on the card: that would count the step's deck as the source's deck.
+            ...(chunk ? {
+              chunkId: chunk.id,
+              citations: [{ sourceId: chunk.sourceId, ...(chunk.section ? { section: chunk.section } : {}) }],
+            } : {}),
+            generatedFrom: { kind: "batch", model: result.model, ...(chunkIds.length ? { chunkIds } : {}), generatedAt },
+          };
+        }));
         await updateRoadmapNode(node.id, { deckId: deck.id });
         return deck.id;
       });

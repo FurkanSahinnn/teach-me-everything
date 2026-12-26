@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { addChunk } from "@/lib/db/chunks";
+import { createSource } from "@/lib/db/sources";
 import { createQuizSession, getQuizSession } from "@/lib/db/quiz-sessions";
 import { usePrefs } from "@/stores/prefs";
 import { db } from "@/lib/db/schema";
@@ -178,4 +180,28 @@ it("does not write a draft back into a deleted quiz", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
 
   expect(await db.quizSessions.count()).toBe(0);
+});
+
+it("leads from a checked question back to its passage, and offers to explain only a mistake", async () => {
+  const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Optics", ingestStatus: "ready" });
+  await addChunk({ id: "ck1", sourceId: source.id, workspaceId: "ws", index: 2, text: "Light bends.", tokenCount: 1 });
+  const session = await createQuizSession({
+    workspaceId: "ws", sourceId: source.id,
+    // The second reference is what quizzes stored before passage ids were kept.
+    items: ["ck1", "#2"].map((sourceChunkId, i) => ({ kind: "mcq", q: `Q${i}`, choices: ["Yes", "No"], correctIndex: 0, sourceChunkId })),
+  });
+  const user = userEvent.setup();
+  render(<QuizSession sessionId={session.id} onClose={() => {}} onFinish={() => {}} />);
+  const href = `/w/ws/read/${source.id}?chunk=ck1`;
+
+  await user.click(await screen.findByRole("radio", { name: "Yes" }));
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  expect(await screen.findByRole("link", { name: "Open in source" })).toHaveAttribute("href", href);
+  expect(screen.queryByRole("button", { name: "Explain my mistake" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await user.click(await screen.findByRole("radio", { name: "No" }));
+  await user.click(screen.getByRole("button", { name: "Check answer" }));
+  expect(await screen.findByRole("button", { name: "Explain my mistake" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open in source" })).toHaveAttribute("href", href);
 });

@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { addChunk } from "@/lib/db/chunks";
+import { createSource } from "@/lib/db/sources";
 import { createQuizSession, finishQuizSession, getQuizSession, saveQuizAnswer } from "@/lib/db/quiz-sessions";
 import { db } from "@/lib/db/schema";
 import { usePrefs } from "@/stores/prefs";
@@ -76,4 +78,21 @@ it("turns missed questions into cards and shows that they are already there", as
   await waitFor(() => expect(screen.getAllByRole("link", { name: "In your cards" })).toHaveLength(2));
   expect(screen.queryByRole("button", { name: /make (a )?card/i })).not.toBeInTheDocument();
   expect(await db.flashcards.count()).toBe(2);
+});
+
+it("leads from an opened answer back to its passage", async () => {
+  const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Optics", ingestStatus: "ready" });
+  await addChunk({ id: "ck1", sourceId: source.id, workspaceId: "ws", index: 2, text: "Light bends.", tokenCount: 1 });
+  const session = await createQuizSession({
+    workspaceId: "ws", sourceId: source.id,
+    items: [{ kind: "mcq", q: "First", choices: ["a", "b"], correctIndex: 0, sourceChunkId: "ck1" }],
+  });
+  await saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 1 });
+  await finishQuizSession(session.id, 1);
+  const user = userEvent.setup();
+  render(<QuizSummary sessionId={session.id} onClose={() => {}} onRetry={() => {}} />);
+
+  await user.click(await screen.findByText("First"));
+  expect(await screen.findByRole("link", { name: "Open in source" })).toHaveAttribute("href", `/w/ws/read/${source.id}?chunk=ck1`);
+  expect(screen.getByRole("button", { name: "Explain my mistake" })).toBeInTheDocument();
 });

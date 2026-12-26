@@ -167,7 +167,7 @@ export function SessionReportModal({
                     key={w.chunkId}
                     className="inline-flex items-center gap-1.5 rounded-md border border-rule bg-paper-2 px-2 py-1 text-[12px] text-ink-2"
                   >
-                    {w.sectionLabel ?? w.chunkId}
+                    {w.sectionLabel ?? pick(`Soru ${w.itemIndices.map((i) => i + 1).join(", ")}`, `Question ${w.itemIndices.map((i) => i + 1).join(", ")}`)}
                     <span className="font-mono text-[10.5px] text-ink-4">
                       ×{w.count}
                     </span>

@@ -13,13 +13,14 @@ const mocks = vi.hoisted(() => ({
   cards: vi.fn(),
   toast: vi.fn(),
   push: vi.fn(),
+  related: [] as object[],
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ toast: mocks.toast }) }));
 vi.mock("@/i18n/IntlProvider", () => ({ useLocalePick: () => (_tr: string, en: string) => en }));
 vi.mock("@/lib/roadmap/related", () => ({
-  retrieveRelatedChunks: async () => ({ chunks: [] }),
+  retrieveRelatedChunks: async () => ({ chunks: mocks.related.map((chunk) => ({ chunk })) }),
   distinctSourcesFromChunks: () => [],
 }));
 vi.mock("@/lib/roadmap/lesson-gen", async (original) => ({
@@ -55,6 +56,7 @@ beforeEach(async () => {
   await db.delete();
   await db.open();
   vi.clearAllMocks();
+  mocks.related = [];
   usePrefs.setState({
     customEndpoints: [{ id: "lan", label: "LAN", baseUrl: "http://localhost:11434/v1" }] as never,
     modelBindings: { ...initialBindings, summary: "custom:lan::llama3", flashcardGen: "custom:lan::llama3" },
@@ -136,4 +138,24 @@ it("warns when the flashcard answer was cut off", async () => {
     variant: "warn",
     description: "1 of 8 requested items were produced.",
   })));
+});
+
+it("links each card to its passage even when two sources number their passages alike", async () => {
+  mocks.related = [
+    { id: "ck_a", sourceId: "s1", index: 2, text: "a", section: "Waves" },
+    { id: "ck_b", sourceId: "s2", index: 2, text: "b", section: "Light" },
+  ];
+  // Answers with the number it was shown for the passage "b".
+  mocks.cards.mockImplementation(async ({ chunks }: { chunks: { index: number; text: string }[] }) => ({
+    cards: [{ question: "Q", answer: "A", sourceChunkId: `#${chunks.find((c) => c.text === "b")!.index}` }],
+    model: "m", estimatedCostUsd: 0,
+  }));
+  const user = userEvent.setup();
+  await renderInspector(node());
+  await user.click(screen.getByRole("button", { name: "Make flashcards" }));
+
+  await waitFor(async () => expect(await db.flashcards.count()).toBe(1));
+  expect((await db.flashcards.toArray())[0]).toMatchObject({
+    chunkId: "ck_b", citations: [{ sourceId: "s2", section: "Light" }],
+  });
 });

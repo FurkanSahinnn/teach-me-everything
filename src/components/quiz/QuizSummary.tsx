@@ -5,6 +5,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GenerateBatchModal } from "@/components/flashcards/GenerateBatchModal";
+import { PassageLink } from "@/components/obsidian/PassageLink";
+import { SourcePassage } from "@/components/sources/SourcePassage";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -14,6 +16,7 @@ import { listFlashcardsByWorkspace } from "@/lib/db/flashcards";
 import { countUngraded, createQuizSession, getQuizSession, gradedScore, makeQuizCards } from "@/lib/db/quiz-sessions";
 import { isCardForQuestion, missedIndexes } from "@/lib/quiz/cards";
 import { answerForIndex } from "@/lib/quiz/session";
+import { mistakeQuestion } from "@/lib/study/tutor-question";
 import { cn } from "@/lib/utils/cn";
 import { usePrefs } from "@/stores/prefs";
 import { gradeOpenAnswer } from "./grade-open-answer";
@@ -26,6 +29,7 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
   const session = useLiveQuery(async () => (await getQuizSession(sessionId)) ?? null, [sessionId]);
   const [view, setView] = useState(locale);
   const [mistakesOnly, setMistakesOnly] = useState(false);
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
   const [reportOpen, setReportOpen] = useState(false);
   const [retried, setRetried] = useState(false);
   const [genChunks, setGenChunks] = useState<string[] | null>(null);
@@ -151,7 +155,7 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
               : answer?.kind === "open" ? answer.feedback : undefined;
             return (
               <div key={index} className="rounded-xl border border-rule bg-paper-2">
-              <details>
+              <details onToggle={(event) => { if (event.currentTarget.open) setOpened((current) => new Set(current).add(index)); }}>
                 <summary className="cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold leading-6 text-ink focus-visible:outline-2 focus-visible:outline-accent">
                   <span className="ml-2 inline-flex items-baseline gap-2">
                     <span className="text-xs text-ink-3 tabular-nums">{index + 1}.</span>
@@ -172,6 +176,17 @@ export function QuizSummary({ sessionId, onClose, onRetry }: { sessionId: string
                       {pick("Şimdi değerlendir", "Grade now")}
                     </Button>
                   ) : null}
+                  {/* Looked up only for opened answers; a quiz can have many. */}
+                  {opened.has(index) ? (
+                    <SourcePassage
+                      sourceId={session.sourceId}
+                      chunkRef={item.sourceChunkId}
+                      section={item.sourceSection}
+                      madeAt={session.startedAt}
+                      {...(answer?.correct === false ? { ask: { label: pick("Hatamı açıkla", "Explain my mistake"), draft: mistakeQuestion(item, answer, view, pick) } } : {})}
+                    />
+                  ) : null}
+                  {item.notePassage ? <PassageLink workspaceId={session.workspaceId} passage={item.notePassage} /> : null}
                 </div>
               </details>
               {answer?.correct === false && cards ? (

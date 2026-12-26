@@ -13,6 +13,7 @@ import {
 } from "./quiz-sessions";
 import { createDeck, createFlashcard, listDecksByWorkspace, listFlashcardsByWorkspace } from "./flashcards";
 import { db } from "./schema";
+import { addChunk } from "./chunks";
 import { createSource } from "./sources";
 
 function mcq(q: string): QuizItem {
@@ -171,7 +172,7 @@ describe("notes quizzes", () => {
 describe("makeQuizCards", () => {
   const fallback = { name: "Quiz kartları", nameEn: "Quiz cards" };
   afterEach(async () => {
-    await Promise.all([db.quizSessions.clear(), db.decks.clear(), db.flashcards.clear(), db.sources.clear()]);
+    await Promise.all([db.quizSessions.clear(), db.decks.clear(), db.flashcards.clear(), db.sources.clear(), db.chunks.clear()]);
   });
 
   async function missedQuiz(input: Partial<Parameters<typeof createQuizSession>[0]> = {}) {
@@ -183,6 +184,7 @@ describe("makeQuizCards", () => {
 
   it("saves a missed question with everything the quiz knows, once", async () => {
     const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Optik" });
+    await addChunk({ id: "c1", sourceId: source.id, workspaceId: "ws", index: 4, text: "x", tokenCount: 1 });
     const session = await missedQuiz({
       sourceId: source.id,
       langMode: "tr",
@@ -199,6 +201,24 @@ describe("makeQuizCards", () => {
       citations: [{ sourceId: source.id, section: "Giriş" }],
       generatedFrom: { kind: "quiz", quizSessionId: session.id, chunkIds: ["c1"] },
     });
+  });
+
+  it("links the passage behind the number an older quiz stored, and never stores the number", async () => {
+    const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Optik" });
+    await addChunk({ id: "c1", sourceId: source.id, workspaceId: "ws", index: 4, text: "x", tokenCount: 1 });
+    const session = await createQuizSession({
+      workspaceId: "ws", sourceId: source.id,
+      items: [{ ...mcq("q0"), sourceChunkId: "#4" }, { ...mcq("q1"), sourceChunkId: "#9" }],
+    });
+    await saveQuizAnswer(session.id, 0, { kind: "mcq", selectedIndex: 1 });
+    await saveQuizAnswer(session.id, 1, { kind: "mcq", selectedIndex: 1 });
+    await makeQuizCards(session.id, [0, 1], fallback);
+
+    const cards = await listFlashcardsByWorkspace("ws");
+    const byQuestion = new Map(cards.map((card) => [card.question, card]));
+    expect(byQuestion.get("q0")).toMatchObject({ chunkId: "c1", generatedFrom: { chunkIds: ["c1"] } });
+    expect(byQuestion.get("q1")?.chunkId).toBeUndefined();
+    expect(byQuestion.get("q1")?.generatedFrom?.chunkIds).toBeUndefined();
   });
 
   it("does not duplicate when clicked twice at once", async () => {

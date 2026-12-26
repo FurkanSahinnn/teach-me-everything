@@ -12,6 +12,7 @@ import { addCitationAsSource } from "@/components/notebook/citation-to-source";
 import { ReaderOutline } from "@/components/notebook/ReaderOutline";
 import { ReaderSelectionToolbar } from "@/components/notebook/ReaderSelectionToolbar";
 import { applyHighlights } from "@/components/notebook/reader-highlights";
+import { usePreparedDraft } from "@/components/notebook/use-prepared-draft";
 import { useStickToBottom } from "@/components/notebook/use-stick-to-bottom";
 
 import {
@@ -133,6 +134,7 @@ import type {
 import type { AiResponseLocale } from "@/stores/prefs";
 import { findCustomEndpoint, usePrefs, webSearchPrefsToOptions } from "@/stores/prefs";
 import { useSelection, type SelectionData } from "@/stores/selection";
+import { pendingTutorQuestion } from "@/stores/tutor-question";
 import { useVault } from "@/stores/vault";
 import { cn } from "@/lib/utils/cn";
 import type { Provider } from "@/lib/db/schema";
@@ -302,7 +304,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
   // a quote chip above the input so the user can write their own question.
   // Cleared on send (the chip's text is prepended to the final message) or
   // via the explicit X button on the chip.
-  const [quotedText, setQuotedText] = useState<string | null>(null);
+  const [quotedText, setQuotedText] = useState<string | null>(() => pendingTutorQuestion(sourceId)?.quote ?? null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (quotedText && activeTab === "chat" && !panelCollapsed) {
@@ -1371,6 +1373,7 @@ function NotebookReader({ workspaceId, sourceId }: { workspaceId: string; source
             aiResponseLocale={aiResponseLocale}
             onAiResponseLocaleChange={setAiResponseLocale}
             skippedCount={lastSkippedCount}
+            sourceId={sourceId}
             quotedText={quotedText}
             composerRef={composerRef}
             onClearQuote={() => setQuotedText(null)}
@@ -1866,6 +1869,7 @@ function ChatPanel({
   aiResponseLocale,
   onAiResponseLocaleChange,
   skippedCount,
+  sourceId,
   quotedText,
   composerRef,
   onClearQuote,
@@ -1914,6 +1918,7 @@ function ChatPanel({
   aiResponseLocale: AiResponseLocale;
   onAiResponseLocaleChange: (value: AiResponseLocale) => void;
   skippedCount: number;
+  sourceId: string;
   /** Optional quoted passage shown as a chip, appended as a distinct quotation
    *  after the user's question on send, then cleared automatically. */
   quotedText?: string | null;
@@ -1928,7 +1933,7 @@ function ChatPanel({
   // Draft is local to ChatPanel so typing doesn't re-render the rest of the
   // reader (article + chunks list + PdfViewer when mounted) on every key.
   // The parent only learns about it when the user actually sends.
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = usePreparedDraft(sourceId, composerRef, sourceReady && chunkCount > 0);
   // Header label reflects the *currently selected* chat binding so users can
   // see at a glance which provider/model this panel will route to. Bubbles
   // continue to show the per-message model (which may differ from the live
@@ -2196,7 +2201,8 @@ function ChatPanel({
                   )
                 : t("bir_sey_sor")
             }
-            rows={2}
+            // Grows with the text, so a prepared question can be read before it is sent.
+            rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
             disabled={inputDisabled && !isStreaming}
             className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13.5px] outline-none placeholder:text-ink-4 disabled:cursor-not-allowed disabled:text-ink-4"
           />

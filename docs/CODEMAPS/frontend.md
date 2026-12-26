@@ -61,7 +61,7 @@ Rules for dynamic routes: pages under `/w/[id]/...` read params with `useRoutePa
 
 ## State, hooks, i18n
 
-- `src/stores/prefs.ts`: persisted user preferences (`usePrefs`, key `tme:prefs`); see [data](data.md). `selection.ts`: ephemeral reader text selection (`useSelection`). `vault.ts`: constant "unlocked" stub kept for legacy call sites (the master-password vault is removed); not the `.md` folder vault in `lib/vault`.
+- `src/stores/prefs.ts`: persisted user preferences (`usePrefs`, key `tme:prefs`); see [data](data.md). `selection.ts`: ephemeral reader text selection (`useSelection`). `tutor-question.ts`: unsent question handed to a source's chat (in memory only). `vault.ts`: constant "unlocked" stub kept for legacy call sites (the master-password vault is removed); not the `.md` folder vault in `lib/vault`.
 - `src/lib/db/hooks.ts`: Dexie live-query hooks (`use*`), the main data access path for components.
 - `src/hooks/`: `useApiKeyManager`, `useProviderChatModels`, `useSystemCheck`, `useHydrated`, `useCurrentTime`.
 - `src/i18n/IntlProvider.tsx` (`IntlProvider`, `useLocalePick`) and `messages.ts` (`getMessages`, typed from `messages/en.json`); catalogs `messages/tr.json` and `messages/en.json`. All UI text goes through next-intl; locale comes from `usePrefs().locale`.

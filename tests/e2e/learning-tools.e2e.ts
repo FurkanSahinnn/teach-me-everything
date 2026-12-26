@@ -156,6 +156,37 @@ test("generated written quiz preserves an answer and displays its evaluation", a
   await expect(page.getByRole("heading", { name: /quiz sonucu|quiz result/i })).toBeVisible();
 });
 
+test("a wrong answer leads back to its passage and to an unsent question for the tutor", async ({ page }) => {
+  const workspaceId = await seedLearningTools(page);
+  await installAiMocks(page, {
+    chat: { textChunks: [JSON.stringify({ items: [
+      { kind: "mcq", q: "What does the excerpt describe?", choices: ["A design", "A recipe", "A route", "A song"], correctIndex: 0, sourceChunkId: "#0" },
+    ] })] },
+  });
+  const start = async () => {
+    await page.goto(`/w/${workspaceId}/quiz?source=learning-source-A`);
+    await page.getByRole("button", { name: /quiz oluştur|create quiz/i }).click();
+    await page.getByRole("radio", { name: "A recipe" }).click();
+    await page.getByRole("button", { name: /yanıtı kontrol et|check answer/i }).click();
+  };
+
+  await start();
+  await page.getByRole("button", { name: /pasajı göster|show passage/i }).click();
+  await expect(page.getByText("Design excerpt from source A.")).toBeVisible();
+  await page.getByRole("link", { name: /kaynakta aç|open in source/i }).click();
+  // The dev server compiles the reader on its first visit, which can take longer than an assertion waits.
+  await page.waitForURL(/\/read\/learning-source-A/);
+  await expect(page.locator("#chunk-learning-chunk-A")).toBeVisible();
+
+  await start();
+  await page.getByRole("button", { name: /hatamı açıkla|explain my mistake/i }).click();
+  await expect(page).toHaveURL(/\/read\/learning-source-A\?tab=chat/);
+  const composer = page.getByRole("textbox", { name: /bir şey sor|ask/i });
+  await expect(composer).toHaveValue(/What does the excerpt describe\?[\s\S]*A recipe[\s\S]*A design/);
+  await expect(composer).toBeFocused();
+  await expect(page.getByText("“Design excerpt from source A.”")).toBeVisible();
+});
+
 test("the daily review limit carries over to the next session", async ({ page }) => {
   const workspaceId = await seedLearningTools(page);
   await page.evaluate(async () => {

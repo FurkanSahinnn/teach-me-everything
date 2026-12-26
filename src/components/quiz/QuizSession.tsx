@@ -1,10 +1,10 @@
 ﻿"use client";
 
 import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
-import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef, useState } from "react";
 import { PassageLink } from "@/components/obsidian/PassageLink";
+import { SourcePassage } from "@/components/sources/SourcePassage";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -13,6 +13,7 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import { countUngraded, finishQuizSession, getQuizSession, saveQuizAnswer } from "@/lib/db/quiz-sessions";
 import { answerForIndex, nextItem } from "@/lib/quiz/session";
 import type { QuizSessionRecord } from "@/lib/quiz/types";
+import { mistakeQuestion } from "@/lib/study/tutor-question";
 import { cn } from "@/lib/utils/cn";
 import { usePrefs } from "@/stores/prefs";
 import { gradeOpenAnswer } from "./grade-open-answer";
@@ -219,11 +220,15 @@ function QuizAttempt({ session, onClose, onFinish }: { session: QuizSessionRecor
       ) : answer.kind === "open" && answer.feedback ? (
         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-ink-2">{answer.feedback}</p>
       ) : null}
-      {session.sourceId && item.sourceSection ? (
-        <Link href={`/w/${session.workspaceId}/read/${session.sourceId}`} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-accent-ink underline underline-offset-4">
-          {item.sourceSection} <ArrowRight className="size-3.5" aria-hidden />
-        </Link>
-      ) : null}
+      <SourcePassage
+        key={activeIndex}
+        sourceId={session.sourceId}
+        chunkRef={item.sourceChunkId}
+        section={item.sourceSection}
+        madeAt={session.startedAt}
+        {...(answer.correct ? {} : { ask: { label: pick("Hatamı açıkla", "Explain my mistake"), draft: mistakeQuestion(item, answer, view, pick) } })}
+        className="mt-3"
+      />
       {item.notePassage ? (
         <PassageLink workspaceId={session.workspaceId} passage={item.notePassage} className="mt-3" />
       ) : null}
