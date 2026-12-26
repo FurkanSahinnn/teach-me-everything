@@ -65,7 +65,10 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 Çalışma alanının ana sayfası: sayaçlar (kaynak, vurgu, kart), hızlı eylem kartları (okumaya başla, kart tekrarı, quiz, zihin haritası) ve kaynak tablosu.
 
 - Kaynak tablosu: sıralama (başlık, tür, güncellenme, özel sıra), sayfalama, silme, yeniden gömme (`lib/ingest/reembed`). Masaüstü tabloda sürükle-bırak ile elle sıralama (`reorderSources`, `lib/utils/reorder`; sıra `sources.sortOrder`).
-- Ekleme: `SourceUploader` (PDF, DOCX, MD, TXT; dosya sürükle-bırak dahil), `AddUrlModal` (URL, DOI, arXiv, YouTube), `SearchSourcesModal` (konu araması), `GenerateScriptModal` (podcast betiği, `podcast/`).
+- Ekleme: `SourceUploader` (PDF, DOCX, PPTX, EPUB, MD, TXT; dosya sürükle-bırak dahil), `AddUrlModal` (URL, DOI, arXiv, YouTube), `SearchSourcesModal` (konu araması), `GenerateScriptModal` (podcast betiği, `podcast/`).
+- PPTX: slaytlar gösterim sırasıyla okunur; başlık, maddeler, tablolar, SmartArt metni ve işaretlenmiş konuşmacı notları alınır. Her parça tek slayttan gelir ve `page` alanında slayt numarasını taşır ("slayt 12"). Gizli slaytlar atlanır ama numaraları korunur. Aynı başlığı taşıyan slaytların bölüm adına numara eklenir, çünkü alıntılar bölüm adıyla çözülür.
+- EPUB 2/3: bölümler okuma sırasıyla alınır; kapak, içindekiler ve `linear="no"` ekler atlanır. Kitap adı, yazar ve dil üst veriden gelir. E-kitapta sabit sayfa olmadığından sayfa numarası gösterilmez; pasajın yeri bölüm adıdır. DRM korumalı kitaplar açık bir iletiyle reddedilir.
+- PPTX ve EPUB'da görseller alınmaz; metni olmayan dosya "hazır" olmaz, hata iletisi gösterir. Sınırlar: dosya 100 MB, açılmış metin 150 MB (`DOCUMENT_LIMITS`). Eski `.ppt` için `.pptx` olarak kaydetme önerilir.
 - Kaynak eklendikten sonra `SourceNextSteps` sıradaki adımı önerir: oku, kart üret (`/w/[id]/cards?generate=<sourceId>`), quiz çöz (`/w/[id]/quiz?source=<sourceId>`). Bağlantılar pencereyi yalnız açar; AI çağrısı kullanıcı onaylayınca başlar.
 - Sınav tarihi ve gün gün plan: `ExamOverview` (`?plan=1` planı açık getirir).
 - Okur/yazar: `sources`, `chunks`, `sourceBlobs`, `highlights`, `flashcards`, `podcasts`.
@@ -191,7 +194,7 @@ Kayıtlı PDF, arXiv veya DOCX kaynağından ya da yeni PDF yükleyerek analiz b
 - **Kısayollar:** `?` yardım penceresini açar (`ShortcutsHelpModal`); Esc kapatır ve sohbeti durdurur; sohbette Ctrl/Cmd+Enter gönderir; kartlarda 1-4, Boşluk, E.
 - **Temalar:** 10 tema (white, github-light, sepia, dark, github, dracula, monokai, nord, catppuccin, tokyo-night); yoğunluk compact/normal/comfy; `ThemeToggle`, `TweaksPanel`, sistemi takip seçeneği. Ayrıntı [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 - **i18n:** TR/EN, `messages/{tr,en}.json`, `useLocalePick`; AI çıktı dili `AILocaleSection` ile ayrıca seçilir.
-- **Kaynak içe aktarma:** PDF (pdf.js worker), DOCX (mammoth), Markdown/TXT, URL, DOI, arXiv, YouTube transkripti (`lib/ingest/`, `lib/research/ingest`). Parçalama `lib/ingest/chunker.ts`, ardından gömme.
+- **Kaynak içe aktarma:** PDF (pdf.js worker), DOCX (mammoth), PPTX ve EPUB (`document-worker`), Markdown/TXT, URL, DOI, arXiv, YouTube transkripti (`lib/ingest/`, `lib/research/ingest`). Parçalama `lib/ingest/chunker.ts`, ardından gömme.
 - **Yeniden parçalama / gömme:** `RechunkSection` (`lib/ingest/rechunk`); `ReembedModal` ve kaynak başına yeniden gömme (`lib/ingest/reembed`).
 - **Klasör senkronu:** notlar ve `.md` klasörü (yukarıda, Notlar); `WorkspaceVaultMount` çalışma alanı açıkken çalıştırır.
 - **Otomatik yedek (yalnız masaüstü):** `AutoBackupMount` seçilen klasöre günlük, haftalık veya aylık yedek yazar (`lib/backup/auto-backup*.ts`). Yeni dosya geri okunup denetlenmeden eskisi silinmez; yalnız uygulamanın yazdığı `tme-auto-*.tmebak` dosyaları silinir. Yeni yedek eskilerin yarısından küçükse (veri kaybı olabilir) dolu yedeklerin en yenisi ayrıca saklanır ve ayarlarda belirtilir. İçerik elle alınan yedekle aynıdır.

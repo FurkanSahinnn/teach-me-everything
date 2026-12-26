@@ -33,7 +33,7 @@ The app has no server database. "Backend" here is (1) the `src/app/api/ai/*` rou
 ## Other `src/lib/` backends
 
 - `research/`: `ingest.ts` (`ingestResearchUrl`, `fetchResearchContent`), `url-classifier.ts` (`classifyUrl`), `arxiv-fetch.ts`, `doi-fetch.ts`, `youtube-fetch.ts`, `synthesis.ts` (`runSynthesis`), `credential.ts`; `providers/` extractors (readability, firecrawl, exa, jina-reader, tavily, diffbot, brightdata; `registry.ts`, `presets.ts`); `search/` (`searchWithFallback` in `dispatch.ts`, brave, exa, tavily, `chat-llm-search.ts`).
-- `ingest/`: `pdf.ts` + `pdf-worker.ts`, `docx.ts` + `docx-worker.ts` + `docx-html.ts`, `chunker.ts` (`chunkPages`), `embed.ts` (`embedSourceChunks`), `reembed.ts`, `rechunk.ts`, `ingest-pdf-source.ts`.
+- `ingest/`: `pdf.ts` + `pdf-worker.ts`, `docx.ts` + `docx-worker.ts` + `docx-html.ts`, `document.ts` + `document-worker.ts` (PPTX and EPUB: `pptx.ts`, `epub.ts`, `xhtml-markdown.ts`, `document-markdown.ts`, `document-archive.ts`, `xml.ts`, `document-error.ts`), `chunker.ts` (`chunkPages`), `embed.ts` (`embedSourceChunks`), `reembed.ts`, `rechunk.ts`, `ingest-pdf-source.ts`.
 - `usage/`: `aggregateUsage` (totals, provider/model shares, daily token and cost series, cost by type, unpriced models), `rangeToSinceMs`, `lookupPricing`/`costFor`; bridge `src/lib/tauri/usage.ts` (`scanUsage`).
 - `podcast/`: `adapter.ts` (`TtsAdapter`, `registerAdapter`), `adapters/{piper,web-speech,experimental-local}.ts`, `synthesize.ts` (`synthesizePodcastAudio`), `audio-assembly.ts`, `compatibility.ts`, `install.ts`, `voices.ts`.
 - `vault/`: folder sync, see [data](data.md). `obsidian/`: vault import and read-only linking.

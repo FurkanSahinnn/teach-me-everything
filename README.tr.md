@@ -10,7 +10,7 @@
 
 ---
 
-**Teach Me Everything**; kendi PDF, DOCX, akademik makale, Markdown ve notlarınızı içe aktararak çalışma alanları (workspaces), çok aşamalı makale analizleri, alıntı doğrulamalı AI okuma asistanı, SM-2 aralıklı tekrar kartları (flashcards), quiz oturumları, zihin haritaları ve rehberli çalışma akışları oluşturmanızı sağlar.
+**Teach Me Everything**; kendi PDF, DOCX, PowerPoint (PPTX), EPUB, akademik makale, Markdown ve notlarınızı içe aktararak çalışma alanları (workspaces), çok aşamalı makale analizleri, alıntı doğrulamalı AI okuma asistanı, SM-2 aralıklı tekrar kartları (flashcards), quiz oturumları, zihin haritaları ve rehberli çalışma akışları oluşturmanızı sağlar.
 
 ## ✨ Görsel Tur (Ekran Görüntüleri)
 

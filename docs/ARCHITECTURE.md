@@ -65,7 +65,7 @@ real ids onto them (dev rewrites, the Rust asset fallback, client-side param rec
   `modelBindings` to defaults.
 - **Selection** (`src/stores/selection.ts`): reader text selection in its own store so selecting text does not
   re-render the reader tree.
-- **Blobs**: original PDF/DOCX/MD/TXT files in `src/lib/db/source-blobs.ts`, used for re-chunking.
+- **Blobs**: original PDF/DOCX/PPTX/EPUB/MD/TXT files in `src/lib/db/source-blobs.ts`, used for re-chunking.
 - **Backup** (`src/lib/backup`): JSON export/import with `BACKUP_SCHEMA_VERSION`; binary blobs, the folder-sync
   links (`vaultFiles`, `vaultWorkspaces`), Obsidian bindings and the files on disk are excluded; import accepts every
   version from `OLDEST_SUPPORTED_BACKUP_VERSION` up.
@@ -179,7 +179,7 @@ hand-rolled stage pipelines (no LangGraph/LangChain: no server runtime, bundle c
 
 ## 7. Ingestion
 
-`SourceUploader` / `AddUrlModal` → parse (`src/lib/ingest/pdf-worker.ts`, `docx-worker.ts`; URL/DOI/arXiv/YouTube
+`SourceUploader` / `AddUrlModal` → parse (`src/lib/ingest/pdf-worker.ts`, `docx-worker.ts`, `document-worker.ts`; URL/DOI/arXiv/YouTube
 through `src/lib/research`) → `chunker.ts` → `chunks` table → embedding (optional, later). The chunker keeps
 blank lines and, for Markdown input, indentation and hard breaks so CommonMark structure survives; PDF/DOCX text is
 chunked as plain text. `rechunk.ts` rebuilds chunks from stored blobs, live notes or a re-fetch, and resets embeddings
