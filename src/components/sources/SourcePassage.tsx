@@ -9,6 +9,7 @@ import { useLocalePick } from "@/i18n/IntlProvider";
 import { useSourcePassage } from "@/lib/db/hooks";
 import type { SourcePassageQuery } from "@/lib/db/source-passage";
 import { updateSourceReaderView } from "@/lib/db/sources";
+import { markdownToPlainText } from "@/lib/markdown/plain-text";
 import { cn } from "@/lib/utils/cn";
 import { useTutorQuestion } from "@/stores/tutor-question";
 
@@ -18,9 +19,10 @@ const ACTION =
 const QUOTE_LIMIT = 700;
 
 function excerpt(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= QUOTE_LIMIT) return trimmed;
-  return `${trimmed.slice(0, QUOTE_LIMIT).replace(/\s+\S*$/, "")}…`;
+  // Chunks are Markdown, but the chat shows and sends a quote as it is.
+  const plain = markdownToPlainText(text);
+  if (plain.length <= QUOTE_LIMIT) return plain;
+  return `${plain.slice(0, QUOTE_LIMIT).replace(/\s+\S*$/, "")}…`;
 }
 
 type Props = SourcePassageQuery & {
@@ -52,10 +54,11 @@ export function SourcePassage({ ask, className, ...query }: Props) {
     : chunk ? `${reader}?chunk=${encodeURIComponent(chunk.id)}` : reader;
 
   async function askTutor(draft: string) {
+    const quote = chunk && exact ? excerpt(chunk.text) : "";
     useTutorQuestion.getState().setPending({
       sourceId: source.id,
       draft,
-      ...(chunk && exact ? { quote: excerpt(chunk.text) } : {}),
+      ...(quote ? { quote } : {}),
     });
     // The chat may be folded away from an earlier visit; failing to unfold it is no reason to stay here.
     await updateSourceReaderView(source.id, { panelCollapsed: false }).catch(() => {});

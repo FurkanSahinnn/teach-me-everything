@@ -57,6 +57,15 @@ it("prepares the question for the source's chat without sending it", async () =>
   expect(await db.chatMessages.count()).toBe(0);
 });
 
+it("quotes the passage as plain text, and cuts it after cleaning", async () => {
+  await db.chunks.update(chunkId, { text: `## Lenses\n\nLight **bends** by $n_1*n_2$, see [Snell](https://${"x".repeat(700)}.test).` });
+  const user = userEvent.setup();
+  render(<SourcePassage sourceId={sourceId} chunkRef={chunkId} madeAt={Date.now()} ask={ask} />);
+  await user.click(await screen.findByRole("button", { name: "Ask the tutor" }));
+  await waitFor(() => expect(push).toHaveBeenCalled());
+  expect(pendingTutorQuestion(sourceId)?.quote).toBe("Lenses\n\nLight bends by $n_1*n_2$, see Snell.");
+});
+
 it("says so when it only knows the section, and does not quote it as the passage", async () => {
   const user = userEvent.setup();
   render(<SourcePassage sourceId={sourceId} chunkRef="ck_gone" section="Lenses" madeAt={Date.now()} ask={ask} />);
