@@ -58,14 +58,14 @@ const clickExport = (): void => {
 describe("BackupSection", () => {
   it("says before export that original files and audio are not included", () => {
     render(<BackupSection />);
-    expect(screen.getByText(/does not include original PDF\/DOCX files, images and PDFs imported from Obsidian, or podcast audio/i)).toBeTruthy();
+    expect(screen.getByText(/does not include original PDF\/DOCX\/PPTX\/EPUB files, images and PDFs imported from Obsidian, or podcast audio/i)).toBeTruthy();
   });
 
   it("says after a restore what has to be added again", async () => {
     render(<BackupSection />);
     fireEvent.click(screen.getByRole("button", { name: /restore_cta/ }));
     fireEvent.click(await screen.findByRole("button", { name: /confirm_import/ }));
-    expect(await screen.findByText(/Upload the PDF\/DOCX files again/i)).toBeTruthy();
+    expect(await screen.findByText(/Upload the PDF\/DOCX\/PPTX\/EPUB files again/i)).toBeTruthy();
   });
 
   it("does not report success when the desktop save dialog is cancelled", async () => {

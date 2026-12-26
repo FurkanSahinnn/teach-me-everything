@@ -138,8 +138,8 @@ export function AutoBackupSettings() {
       >
         <p className="text-[12.5px] text-ink-2">
           {pick(
-            "Yedek, asıl PDF/DOCX dosyalarını, Obsidian’dan aktardığın görsel ve PDF eklerini ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
-            "A backup does not include original PDF/DOCX files, images and PDFs imported from Obsidian, or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
+            "Yedek, asıl PDF/DOCX/PPTX/EPUB dosyalarını, Obsidian’dan aktardığın görsel ve PDF eklerini ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
+            "A backup does not include original PDF/DOCX/PPTX/EPUB files, images and PDFs imported from Obsidian, or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
           )}{" "}
           {t("keys_excluded_desc")}
         </p>

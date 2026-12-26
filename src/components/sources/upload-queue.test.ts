@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db } from "@/lib/db/schema";
-import { dismissUpload, enqueueUploads, getUploads, retryUploads } from "./upload-queue";
+import { detectSourceType, dismissUpload, enqueueUploads, getUploads, retryUploads } from "./upload-queue";
 
-const h = vi.hoisted(() => ({ parseText: vi.fn(), embed: vi.fn() }));
+const h = vi.hoisted(() => ({ parseText: vi.fn(), parseDocument: vi.fn(), embed: vi.fn() }));
 
 vi.mock("@/lib/ingest/pdf", () => ({ parsePlainText: h.parseText, parsePdf: vi.fn() }));
 vi.mock("@/lib/ingest/docx", () => ({ parseDocx: vi.fn() }));
+vi.mock("@/lib/ingest/document", () => ({ parseDocument: h.parseDocument }));
 vi.mock("@/lib/db/source-blobs", () => ({ saveSourceBlob: async () => undefined }));
 vi.mock("@/lib/db/api-keys-repo", () => ({ getApiKey: async () => "key" }));
 vi.mock("@/lib/ingest/embed", () => ({ embedSourceChunks: h.embed }));
@@ -101,4 +102,31 @@ it("leaves a finished embedding ready when the row is dismissed while vectors ar
   await settle();
 
   expect((await db.sources.toArray())[0]).toMatchObject({ embeddingStatus: "ready" });
+});
+
+it("takes slide decks and e-books, but not old .ppt files", () => {
+  const type = (name: string, mime = "") => detectSourceType(new File(["x"], name, { type: mime }));
+  expect([type("Ders.PPTX"), type("kitap.epub"), type("kitap", "application/epub+zip"), type("eski.ppt")]).toEqual(["pptx", "epub", "epub", null]);
+});
+
+it("names a book after its metadata and leaves the page count out", async () => {
+  holdEmbedding();
+  h.parseDocument.mockReturnValue({
+    cancel: () => {},
+    promise: Promise.resolve({ meta: { byteSize: 1, contentHash: "h", title: "Işık", author: "A. Yılmaz", language: "tr" }, chunks: parsed.chunks }),
+  });
+  enqueueUploads("ws", [new File(["x"], "k-01.epub")]);
+  await vi.waitFor(() => expect(h.embed).toHaveBeenCalled());
+  dismissUpload(getUploads()[0]!.id);
+  await settle();
+  const [source] = await db.sources.toArray();
+  expect(source).toMatchObject({ type: "epub", ingestStatus: "ready", title: "Işık", author: "A. Yılmaz", meta: { language: "tr" } });
+  expect(source?.pageCount).toBeUndefined();
+});
+
+it("does not show a file without text as ready", async () => {
+  h.parseDocument.mockImplementation(() => ({ cancel: () => {}, promise: Promise.reject(new Error("document_no_text")) }));
+  enqueueUploads("ws", [new File(["x"], "resimler.pptx")]);
+  await vi.waitFor(() => expect(getUploads()[0]?.status).toBe("error"));
+  expect((await db.sources.toArray())[0]).toMatchObject({ ingestStatus: "error", errorMessage: "document_no_text" });
 });

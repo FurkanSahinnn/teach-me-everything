@@ -4,7 +4,7 @@
 // trimmed every line, so the markdown structure of every source ingested
 // before then is gone from `chunks.text` — and cannot be recovered from it.
 // The only way back is to re-derive the chunks from what the app still holds:
-// the original file blob (PDF / DOCX / MD / TXT uploads), the live note
+// the original file blob (PDF / DOCX / PPTX / EPUB / MD / TXT uploads), the live note
 // (note-sources), or the URL (research sources, re-fetched).
 //
 // Embeddings do not survive a re-chunk — the rows they hung on are replaced —
@@ -24,6 +24,7 @@ import { resolveResearchCredential } from "@/lib/research/credential";
 import { listResearchProviderIds } from "@/lib/research/providers/registry";
 import { classifyUrl } from "@/lib/research/url-classifier";
 import { chunkPages, type ChunkerOutput } from "./chunker";
+import { parseDocument } from "./document";
 import { parseDocx } from "./docx";
 import { parsePdf, parsePlainText } from "./pdf";
 
@@ -43,7 +44,7 @@ export type RechunkReport = {
   failed: Array<{ item: RechunkPlanItem; message: string }>;
 };
 
-const BLOB_TYPES = new Set<SourceRecord["type"]>(["pdf", "docx", "md", "txt"]);
+const BLOB_TYPES = new Set<SourceRecord["type"]>(["pdf", "docx", "pptx", "epub", "md", "txt"]);
 const URL_TYPES = new Set<SourceRecord["type"]>(["url", "arxiv", "doi", "youtube"]);
 
 /** Pure: which route can rebuild this source's chunks, if any. */
@@ -145,6 +146,9 @@ async function rebuildChunks(
       const file = new File([blob], name, { type: blob.type });
       if (source.type === "pdf") return (await parsePdf(file).promise).chunks;
       if (source.type === "docx") return (await parseDocx(file).promise).chunks;
+      if (source.type === "pptx" || source.type === "epub") {
+        return (await parseDocument(source.type, file).promise).chunks;
+      }
       return (await parsePlainText(file)).chunks;
     }
     case "refetch": {

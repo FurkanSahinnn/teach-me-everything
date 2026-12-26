@@ -17,6 +17,7 @@ import {
   updateSource,
 } from "@/lib/db/sources";
 import type { SourceType } from "@/lib/db/types";
+import { parseDocument } from "@/lib/ingest/document";
 import { parseDocx } from "@/lib/ingest/docx";
 import { embedSourceChunks } from "@/lib/ingest/embed";
 import { parsePdf, parsePlainText } from "@/lib/ingest/pdf";
@@ -86,6 +87,8 @@ export function detectSourceType(file: File): SourceType | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (ext === "pdf" || file.type === "application/pdf") return "pdf";
   if (ext === "docx") return "docx";
+  if (ext === "pptx" || file.type === "application/vnd.openxmlformats-officedocument.presentationml.presentation") return "pptx";
+  if (ext === "epub" || file.type === "application/epub+zip") return "epub";
   if (ext === "md" || ext === "markdown") return "md";
   if (ext === "txt" || file.type === "text/plain") return "txt";
   return null;
@@ -219,7 +222,13 @@ async function ingest(
   };
 
   let parsed;
-  if (type === "pdf" || type === "docx") {
+  let book: { title?: string; author?: string; language?: string } = {};
+  if (type === "pptx" || type === "epub") {
+    const handle = parseDocument(type, file, { onProgress });
+    job.cancel = handle.cancel;
+    parsed = await handle.promise;
+    book = parsed.meta;
+  } else if (type === "pdf" || type === "docx") {
     const handle = type === "pdf" ? parsePdf(file, { onProgress }) : parseDocx(file, { onProgress });
     job.cancel = handle.cancel;
     parsed = await handle.promise;
@@ -245,9 +254,12 @@ async function ingest(
       : [];
 
   await updateSource(sourceId, {
-    pageCount: parsed.meta.pageCount,
+    ...(parsed.meta.pageCount !== undefined ? { pageCount: parsed.meta.pageCount } : {}),
     contentHash: parsed.meta.contentHash,
     byteSize: parsed.meta.byteSize,
+    ...(book.title ? { title: book.title } : {}),
+    ...(book.author ? { author: book.author } : {}),
+    ...(book.language ? { meta: { language: book.language } } : {}),
   });
 
   // Persist the original file. For PDF/DOCX the reader renders it visually

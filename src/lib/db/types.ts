@@ -4,6 +4,7 @@ import type { WebCitation } from "@/lib/ai/web-search/types";
 export type SourceType =
   | "pdf"
   | "docx"
+  | "pptx"
   | "epub"
   | "md"
   | "txt"

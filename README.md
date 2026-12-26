@@ -10,7 +10,7 @@
 
 ---
 
-**Teach Me Everything** turns your own PDFs, DOCX files, research papers, Markdown notes, and web sources into structured workspaces, multi-stage article analyses, citation-verified AI reading assistants, SM-2 spaced-repetition flashcards, quizzes, concept mind maps, and guided study sessions.
+**Teach Me Everything** turns your own PDFs, DOCX files, PowerPoint slides (PPTX), EPUB books, research papers, Markdown notes, and web sources into structured workspaces, multi-stage article analyses, citation-verified AI reading assistants, SM-2 spaced-repetition flashcards, quizzes, concept mind maps, and guided study sessions.
 
 ## ✨ Visual Tour
 

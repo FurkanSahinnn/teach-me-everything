@@ -117,6 +117,14 @@ describe("SourceUploadProvider", () => {
     expect(screen.queryByText(/chunk|Dexie|embedding/i)).not.toBeInTheDocument();
   });
 
+  it("explains what to do with an old .ppt and with a file that cannot be read", async () => {
+    h.toast.mockClear();
+    mount([new File(["x"], "eski.ppt"), txt("korumali.txt")]);
+    h.parseText.mockRejectedValue(new Error("document_drm"));
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining("save it as .pptx") }));
+    expect(await screen.findByText(/copy protected/)).toBeInTheDocument();
+  });
+
   it("reuses the source row when a failed file is retried", async () => {
     h.parseText.mockRejectedValueOnce(new Error("boom")).mockResolvedValue(parsed);
     mount([txt("r.txt")]);

@@ -4,7 +4,7 @@
 
 ## Nedir
 
-TME, aktif öğrenmeye odaklı, yerel öncelikli bir çalışma alanı uygulamasıdır. Kullanıcı PDF, DOCX, URL, arXiv, YouTube veya not ekler; AI ile sohbet eder, flashcard (SM-2), quiz, zihin haritası, iki sunuculu podcast, rehberli müfredat, roadmap ve çok aşamalı makale analizi üretir.
+TME, aktif öğrenmeye odaklı, yerel öncelikli bir çalışma alanı uygulamasıdır. Kullanıcı PDF, DOCX, PPTX, EPUB, URL, arXiv, YouTube veya not ekler; AI ile sohbet eder, flashcard (SM-2), quiz, zihin haritası, iki sunuculu podcast, rehberli müfredat, roadmap ve çok aşamalı makale analizi üretir.
 
 İlkeler:
 
@@ -61,7 +61,7 @@ Next.js 16 (App Router) + React 19 + TypeScript strict · Tailwind v4 (10 tema, 
 ## Sözlük
 
 - **Workspace:** en üst düzey kapsayıcı (`workspaces`); kaynaklar, notlar, kartlar, roadmap'ler hepsi bir çalışma alanına aittir.
-- **Source:** eklenen belge (PDF, DOCX, URL, arXiv, YouTube, not). İkili içerik `sourceBlobs`'ta tutulur.
+- **Source:** eklenen belge (PDF, DOCX, PPTX, EPUB, URL, arXiv, YouTube, not). İkili içerik `sourceBlobs`'ta tutulur.
 - **Chunk:** kaynağın parçalanmış metni (`chunks`); gömme (embedding) ve RAG getirimi (`topKChunks`) bunun üzerinden çalışır.
 - **Highlight:** kaynak metninde kullanıcı vurgusu (`highlights`).
 - **Flashcard / SRS:** kartlar `flashcards` tablosunda, desteler `decks`'te; SM-2 aralıklı tekrar (`src/lib/srs/`), tekrarlar `reviewLogs`'ta.

@@ -109,6 +109,7 @@ import {
   SaveJournalEntryModal,
   type SaveJournalEntryDraft,
 } from "@/components/study/SaveJournalEntryModal";
+import { ingestErrorText } from "@/lib/ingest/document-error";
 import type { StudySourceRef } from "@/lib/study/types";
 import { useToast } from "@/components/ui/Toast";
 import {
@@ -168,7 +169,7 @@ const ReaderNotesPanel = dynamic(() =>
 
 const STATUS_COPY: Record<IngestStatus, { tr: string; en: string; tone: "info" | "warn" | "err" | "ok" }> = {
   pending: { tr: "Yükleme sırasında", en: "Waiting to be read", tone: "info" },
-  parsing: { tr: "PDF ayrıştırılıyor", en: "Parsing PDF", tone: "info" },
+  parsing: { tr: "Dosya okunuyor", en: "Reading the file", tone: "info" },
   chunking: { tr: "Bölümlere ayrılıyor", en: "Splitting", tone: "info" },
   ready: { tr: "Hazır", en: "Ready", tone: "ok" },
   error: { tr: "Dosya okunamadı", en: "Could not read file", tone: "err" },
@@ -1630,7 +1631,7 @@ function ReaderPanel({
                 <>
                   <span>·</span>
                   <span>
-                    {pick(`${source.pageCount} sayfa`, `${source.pageCount} pages`)}
+                    {source.pageCount} {source.type === "pptx" ? pick("slayt", "slides") : pick("sayfa", "pages")}
                   </span>
                 </>
               ) : null}
@@ -1706,7 +1707,7 @@ function ReaderPanel({
             {source.ingestStatus !== "ready" ? (
               <StatusBanner
                 status={source.ingestStatus}
-                errorMessage={source.errorMessage}
+                errorMessage={source.errorMessage && ingestErrorText(source.errorMessage, pick)}
                 pick={pick}
               />
             ) : null}

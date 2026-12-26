@@ -177,16 +177,16 @@ export function BackupSection() {
 
         <p className="mt-3 text-[12.5px] text-ink-2">
           {pick(
-            "Yedek, asıl PDF/DOCX dosyalarını, Obsidian’dan aktardığın görsel ve PDF eklerini ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
-            "A backup does not include original PDF/DOCX files, images and PDFs imported from Obsidian, or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
+            "Yedek, asıl PDF/DOCX/PPTX/EPUB dosyalarını, Obsidian’dan aktardığın görsel ve PDF eklerini ve podcast sesini içermez. Metinler, notlar, kartlar ve senaryolar yedeklenir; asıl dosyaları ayrıca sakla.",
+            "A backup does not include original PDF/DOCX/PPTX/EPUB files, images and PDFs imported from Obsidian, or podcast audio. Text, notes, cards and scripts are backed up; keep the original files separately.",
           )}
         </p>
 
         {restored ? (
           <p role="status" className="mt-3 text-[12.5px] font-medium text-warn">
             {pick(
-              "Geri yükleme bitti. Asıl belgeyi görmek için PDF/DOCX dosyalarını yeniden yükle; podcast seslerini de yeniden sentezlemen gerekiyor.",
-              "Restore finished. Upload the PDF/DOCX files again to view the originals, and synthesize podcast audio again.",
+              "Geri yükleme bitti. Asıl belgeyi görmek için PDF/DOCX/PPTX/EPUB dosyalarını yeniden yükle; podcast seslerini de yeniden sentezlemen gerekiyor.",
+              "Restore finished. Upload the PDF/DOCX/PPTX/EPUB files again to view the originals, and synthesize podcast audio again.",
             )}
           </p>
         ) : null}

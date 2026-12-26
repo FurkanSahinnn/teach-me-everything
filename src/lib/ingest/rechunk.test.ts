@@ -4,8 +4,11 @@ import { chooseRechunkStrategy, runRechunk } from "./rechunk";
 import { db } from "@/lib/db/schema";
 import { fetchResearchContent } from "@/lib/research/ingest";
 import { resolveResearchCredential } from "@/lib/research/credential";
+import { saveSourceBlob } from "@/lib/db/source-blobs";
+import { parseDocument } from "./document";
 
 vi.mock("@/lib/research/ingest", () => ({ fetchResearchContent: vi.fn() }));
+vi.mock("./document", () => ({ parseDocument: vi.fn() }));
 vi.mock("@/lib/research/credential", () => ({ resolveResearchCredential: vi.fn() }));
 
 describe("runRechunk", () => {
@@ -71,6 +74,19 @@ describe("runRechunk", () => {
     expect(await db.chunks.get("source-old")).toBeDefined();
   });
 
+  it.each(["pptx", "epub"] as const)("reads a stored %s again", async (type) => {
+    await source();
+    await db.sources.update("source", { type });
+    await saveSourceBlob("source", new Blob(["x"]));
+    vi.mocked(parseDocument).mockReturnValue({
+      promise: Promise.resolve({ meta: { byteSize: 1, contentHash: "h" }, chunks: [{ index: 0, text: "## Yeni", tokenCount: 2, page: 4 }] }),
+      cancel: () => {},
+    });
+    expect((await runRechunk("workspace")).failed).toEqual([]);
+    expect(parseDocument).toHaveBeenCalledWith(type, expect.any(File));
+    expect((await db.chunks.toArray()).map((c) => [c.text, c.page])).toEqual([["## Yeni", 4]]);
+  });
+
   it("honours cancellation after fetching, before deleting any rows", async () => {
     await source();
     const controller = new AbortController();
@@ -88,6 +104,8 @@ describe("chooseRechunkStrategy", () => {
   it("rebuilds uploads from their stored blob", () => {
     expect(chooseRechunkStrategy({ type: "pdf" }, true)).toEqual({ strategy: "blob" });
     expect(chooseRechunkStrategy({ type: "md" }, true)).toEqual({ strategy: "blob" });
+    expect(chooseRechunkStrategy({ type: "pptx" }, true)).toEqual({ strategy: "blob" });
+    expect(chooseRechunkStrategy({ type: "epub" }, true)).toEqual({ strategy: "blob" });
   });
 
   it("asks for a re-upload when the blob was never stored", () => {
@@ -115,7 +133,7 @@ describe("chooseRechunkStrategy", () => {
   });
 
   it("leaves formats it cannot re-parse alone", () => {
-    expect(chooseRechunkStrategy({ type: "epub" }, true)).toEqual({
+    expect(chooseRechunkStrategy({ type: "rtf" }, true)).toEqual({
       strategy: "unsupported",
       reason: "type",
     });

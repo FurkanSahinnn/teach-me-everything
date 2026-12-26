@@ -42,6 +42,12 @@ it("shows the passage on demand and links to its place in the source", async () 
   expect(screen.queryByRole("button", { name: "Ask the tutor" })).not.toBeInTheDocument();
 });
 
+it("counts slides, not pages, for a slide deck", async () => {
+  await db.sources.update(sourceId, { type: "pptx" });
+  render(<SourcePassage sourceId={sourceId} chunkRef={chunkId} madeAt={Date.now()} />);
+  expect(await screen.findByText("Optics · Lenses · slide 12")).toBeInTheDocument();
+});
+
 it("prepares the question for the source's chat without sending it", async () => {
   await updateSourceReaderView(sourceId, { panelCollapsed: true });
   const user = userEvent.setup();
