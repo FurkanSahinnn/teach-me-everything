@@ -1,4 +1,5 @@
 import { buildClozeCards } from "@/lib/cloze/cloze";
+import { highlightRules } from "@/lib/ai/prompts/highlights";
 import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import { KEEP_EN_TERMS_RULE_TR } from "@/lib/ai/content-language";
 import type { SystemBlock } from "@/lib/ai/providers/types";
@@ -38,6 +39,9 @@ export type FlashcardGenInput = {
   /** Every card must name the chunk it is based on (`sourceChunkId`), so the
    *  caller can link the card back to that passage. */
   requireCitations?: boolean;
+  /** The chunks are the reader's highlights, written by `highlightPassageText`:
+   *  test only what they marked. */
+  fromHighlights?: boolean;
 };
 
 export type FlashcardGenCard = {
@@ -88,6 +92,7 @@ const RULES_TR = (
   mode: FlashcardGenMode,
   keepEnglishTerms: boolean,
   requireCitations: boolean,
+  fromHighlights: boolean,
 ): string =>
   [
     "Rol: Aralıklı tekrar (SM-2) için yüksek kaliteli flashcard üreten bir öğretim asistanısın.",
@@ -101,9 +106,11 @@ const RULES_TR = (
     "- Aynı kavramı iki ayrı şekilde sorma; varyasyon ekle (tanım / örnek / karşılaştırma).",
     "- Tag listesi opsiyonel; varsa kısa sözcükler (1-2 kelime, küçük harf).",
     ...(keepEnglishTerms ? [KEEP_EN_TERMS_RULE_TR] : []),
-    mode === "single"
-      ? "- 'Sohbet bağlamı' bloğu varsa, kartları o bağlamla hizala — kullanıcının az önce sorduğu konuya odaklan."
-      : "- Tüm chunk yelpazesinden çeşitli kartlar topla — tek bir bölümden 3'ten fazla kart üretme.",
+    ...(fromHighlights
+      ? highlightRules("tr")
+      : [mode === "single"
+          ? "- 'Sohbet bağlamı' bloğu varsa, kartları o bağlamla hizala — kullanıcının az önce sorduğu konuya odaklan."
+          : "- Tüm chunk yelpazesinden çeşitli kartlar topla — tek bir bölümden 3'ten fazla kart üretme."]),
     "",
     "Çıkış formatı: SADECE aşağıdaki şemada geçerli JSON döndür. Markdown kod fence'i kullanma, ek açıklama ekleme.",
   ].join("\n");
@@ -112,6 +119,7 @@ const RULES_EN = (
   count: number,
   mode: FlashcardGenMode,
   requireCitations: boolean,
+  fromHighlights: boolean,
 ): string =>
   [
     "Role: You are a tutoring assistant that produces high-quality spaced-repetition (SM-2) flashcards.",
@@ -124,9 +132,11 @@ const RULES_EN = (
     requireCitations ? CITE_REQUIRED_EN : CITE_OPTIONAL_EN,
     "- Don't ask the same concept twice; vary forms (definition / example / contrast).",
     "- Tag list is optional; if present, short lowercase words (1-2 each).",
-    mode === "single"
-      ? "- If a 'Chat context' block is present, anchor cards to that context — focus on what the user just asked."
-      : "- Span the chunk range — never produce more than 3 cards from a single section.",
+    ...(fromHighlights
+      ? highlightRules("en")
+      : [mode === "single"
+          ? "- If a 'Chat context' block is present, anchor cards to that context — focus on what the user just asked."
+          : "- Span the chunk range — never produce more than 3 cards from a single section."]),
     "",
     "Output format: Return ONLY valid JSON in the schema below. No markdown fences, no commentary.",
   ].join("\n");
@@ -189,9 +199,11 @@ function clozeRules(
       requireCitations ? CITE_REQUIRED_TR : CITE_OPTIONAL_TR,
       "- Aynı bilgiyi iki kez sorma. Tag listesi opsiyonel; varsa kısa sözcükler (küçük harf).",
       ...(input.keepEnglishTerms ? [KEEP_EN_TERMS_RULE_TR] : []),
-      input.mode === "single"
-        ? "- 'Sohbet bağlamı' bloğu varsa, kartları o bağlamla hizala."
-        : "- Tüm chunk yelpazesinden çeşitli kartlar topla — tek bir bölümden 3'ten fazla kart üretme.",
+      ...(input.fromHighlights
+        ? highlightRules("tr")
+        : [input.mode === "single"
+            ? "- 'Sohbet bağlamı' bloğu varsa, kartları o bağlamla hizala."
+            : "- Tüm chunk yelpazesinden çeşitli kartlar topla — tek bir bölümden 3'ten fazla kart üretme."]),
       "",
       "Çıkış formatı: SADECE aşağıdaki şemada geçerli JSON döndür. Markdown kod fence'i kullanma, ek açıklama ekleme. JSON içindeki ters eğik çizgileri \\\\ olarak yaz.",
     ].join("\n");
@@ -209,9 +221,11 @@ function clozeRules(
     "- Use the <source> content only — no outside knowledge or speculation.",
     requireCitations ? CITE_REQUIRED_EN : CITE_OPTIONAL_EN,
     "- Don't test the same fact twice. Tag list is optional; if present, short lowercase words.",
-    input.mode === "single"
-      ? "- If a 'Chat context' block is present, anchor cards to that context."
-      : "- Span the chunk range — never produce more than 3 cards from a single section.",
+    ...(input.fromHighlights
+      ? highlightRules("en")
+      : [input.mode === "single"
+          ? "- If a 'Chat context' block is present, anchor cards to that context."
+          : "- Span the chunk range — never produce more than 3 cards from a single section."]),
     "",
     "Output format: Return ONLY valid JSON in the schema below. No markdown fences, no commentary. Write backslashes as \\\\ inside JSON.",
   ].join("\n");
@@ -256,13 +270,14 @@ export function buildFlashcardGenSystem(
 ): SystemBlock[] {
   const count = clampCount(input.count);
   const requireCitations = input.requireCitations ?? false;
+  const fromHighlights = input.fromHighlights ?? false;
   const cardType = input.cardType ?? "qa";
   const rules =
     cardType !== "qa"
       ? clozeRules(input, cardType, count, requireCitations)
       : input.locale === "tr"
-        ? RULES_TR(count, input.mode, input.keepEnglishTerms ?? false, requireCitations)
-        : RULES_EN(count, input.mode, requireCitations);
+        ? RULES_TR(count, input.mode, input.keepEnglishTerms ?? false, requireCitations, fromHighlights)
+        : RULES_EN(count, input.mode, requireCitations, fromHighlights);
   const schema =
     cardType !== "qa"
       ? clozeSchema(input.locale, cardType, requireCitations)

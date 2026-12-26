@@ -7,6 +7,7 @@ import {
   type QuizGenInput,
   type QuizMode,
 } from "@/lib/ai/prompts/quiz-gen";
+import { highlightRequestSuffix } from "@/lib/ai/prompts/highlights";
 import { MIN_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
@@ -101,6 +102,7 @@ export async function runQuizGen(
     ...(args.requireCitations !== undefined
       ? { requireCitations: args.requireCitations }
       : {}),
+    ...(args.fromHighlights ? { fromHighlights: true } : {}),
   });
 
   const userMsgTr =
@@ -124,7 +126,8 @@ export async function runQuizGen(
     messages: [
       {
         role: "user",
-        content: args.locale === "tr" ? userMsgTr : userMsgEn,
+        content: (args.locale === "tr" ? userMsgTr : userMsgEn)
+          + (args.fromHighlights ? highlightRequestSuffix(args.locale) : ""),
       },
     ],
     // MCQ items run ~140 output tokens each (q + 4 choices + explanation);
