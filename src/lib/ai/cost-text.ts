@@ -16,3 +16,17 @@ export function estimatedCostText(
     ? pick("ücretsiz", "free")
     : pick("fiyatı bilinmiyor", "price unknown");
 }
+
+/** Expected output of one generated card or question. */
+export const OUTPUT_TOKENS_PER_ITEM = 220;
+
+/**
+ * Rough token estimate: 1 token ≈ 4 chars for the source payload, +250 tokens
+ * for system prompt overhead. Wrong by ±30% but enough to flag a $1 generation
+ * before it runs.
+ */
+export function estimateInputTokens(chunks: readonly { text: string }[]): number {
+  let chars = 0;
+  for (const c of chunks) chars += c.text.length;
+  return Math.ceil(chars / 4) + 250;
+}

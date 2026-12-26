@@ -1,4 +1,5 @@
 import { createNote, listNotesByWorkspace, updateNote } from "@/lib/db/notes";
+import { blockquote } from "@/lib/notes/blockquote";
 
 /** Appends `quote` to the document's newest note, creating one if needed. */
 export async function addQuoteToDocumentNote(input: {
@@ -7,7 +8,7 @@ export async function addQuoteToDocumentNote(input: {
   title: string;
   quote: string;
 }): Promise<void> {
-  const block = input.quote.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
+  const block = blockquote(input.quote);
   const notes = await listNotesByWorkspace(input.workspaceId);
   // Linked vault notes are read-only; writing to one would silently do nothing.
   const note = notes.find((n) => n.readerSourceId === input.sourceId && !n.obsidian?.linked);

@@ -7,6 +7,7 @@ import {
   type FlashcardGenCard,
   type FlashcardGenInput,
 } from "@/lib/ai/prompts/flashcard-gen";
+import { highlightRequestSuffix } from "@/lib/ai/prompts/highlights";
 import { MIN_OUTPUT_TOKENS, isOutputTruncated, truncatedOutputMessage } from "@/lib/ai/output-limit";
 import { getChatProvider } from "@/lib/ai/providers/registry";
 import type { ChatRequest, Usage } from "@/lib/ai/providers/types";
@@ -116,6 +117,7 @@ export async function runFlashcardGen(
     ...(args.requireCitations !== undefined
       ? { requireCitations: args.requireCitations }
       : {}),
+    ...(args.fromHighlights ? { fromHighlights: true } : {}),
   });
 
   const request: ChatRequest = {
@@ -127,9 +129,10 @@ export async function runFlashcardGen(
       {
         role: "user",
         content:
-          args.locale === "tr"
+          (args.locale === "tr"
             ? `Lütfen yukarıdaki kaynak için tam olarak ${count} kart üret ve şemaya uy.`
-            : `Please produce exactly ${count} cards from the source above, conforming to the schema.`,
+            : `Please produce exactly ${count} cards from the source above, conforming to the schema.`)
+          + (args.fromHighlights ? highlightRequestSuffix(args.locale) : ""),
       },
     ],
     maxTokens: Math.max(MIN_OUTPUT_TOKENS, count * 220 + 2_000),

@@ -10,6 +10,7 @@ import { useStableCallback } from "@/lib/ai/runners/use-stable-callback";
 import { parseJsonToolUseFromText } from "@/lib/ai/providers/tool-translator";
 import { addCitationAsSource } from "@/components/notebook/citation-to-source";
 import { ReaderOutline } from "@/components/notebook/ReaderOutline";
+import { ReaderHighlightsButton } from "@/components/highlights/HighlightEntryPoints";
 import { ReaderSelectionToolbar } from "@/components/notebook/ReaderSelectionToolbar";
 import { applyHighlights } from "@/components/notebook/reader-highlights";
 import { usePreparedDraft } from "@/components/notebook/use-prepared-draft";
@@ -1674,6 +1675,12 @@ function ReaderPanel({
             />
           ) : null}
           <TweaksPanel readerWidth={readerWidth} onReaderWidthChange={(textWidth) => onViewChange({ textWidth })} />
+          <ReaderHighlightsButton
+            workspaceId={workspaceId}
+            sourceId={source.id}
+            count={highlights.length}
+            onJump={(chunkId) => jumpToAnchor(`chunk-${chunkId}`)}
+          />
           <ReaderOutline
             chunks={chunks}
             highlights={highlights}
