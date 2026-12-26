@@ -66,7 +66,7 @@ export function HighlightsModal({ workspaceId, sourceId, onClose, onJump }: Prop
     setSavingNote(true);
     try {
       const note = await createHighlightsNote({
-        workspaceId, sourceId: source.id, sourceTitle: titleOf(source), placed: chosen, pick,
+        workspaceId, sourceId: source.id, sourceTitle: titleOf(source), sourceType: source.type, placed: chosen, pick,
       });
       toast({
         variant: "success",
@@ -146,7 +146,7 @@ export function HighlightsModal({ workspaceId, sourceId, onClose, onJump }: Prop
                 </select>
               </div>
             ) : null}
-            {placed ? (
+            {placed && source ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                   <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-ink">
@@ -173,6 +173,7 @@ export function HighlightsModal({ workspaceId, sourceId, onClose, onJump }: Prop
                     <HighlightItem
                       key={item.highlight.id}
                       item={item}
+                      sourceType={source.type}
                       chosen={!unchosen.has(item.highlight.id)}
                       onChoose={(include) => choose([item.highlight.id], include)}
                       {...(onJump ? {

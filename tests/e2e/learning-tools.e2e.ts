@@ -199,6 +199,30 @@ test("a wrong answer leads back to its passage and to an unsent question for the
   expect(await height()).toBeLessThan(prepared / 2);
 });
 
+test("a highlight becomes a quiz question that leads back to it", async ({ page }) => {
+  const workspaceId = await seedLearningTools(page);
+  await installAiMocks(page, {
+    chat: { textChunks: [JSON.stringify({ items: [
+      { kind: "mcq", q: "What was marked?", choices: ["An excerpt", "A recipe", "A route", "A song"], correctIndex: 0, sourceChunkId: "#1" },
+    ] })] },
+  });
+  await page.goto(`/w/${workspaceId}/read/learning-source-A`);
+  const passage = page.locator("#chunk-learning-chunk-A");
+  await expect(passage).toContainText("Design excerpt");
+  await passage.getByText("Design excerpt from source A.").selectText();
+  await passage.getByText("Design excerpt from source A.").dispatchEvent("mouseup");
+  await page.getByRole("button", { name: /^(vurgula|highlight)$/i }).click();
+
+  await page.getByRole("button", { name: /^(vurgular|highlights)/i }).click();
+  await expect(page.getByRole("dialog").getByText("Design excerpt from source A.")).toBeVisible();
+  await page.getByRole("button", { name: /quiz oluştur|create quiz/i }).click();
+  await page.getByRole("button", { name: /\d+ (soru üret|questions?)|generate \d+/i }).click();
+  await page.waitForURL(/\/quiz\?session=/);
+  await page.getByRole("radio", { name: "An excerpt" }).click();
+  await page.getByRole("button", { name: /yanıtı kontrol et|check answer/i }).click();
+  await expect(page.getByRole("link", { name: /kaynakta aç|open in source/i })).toHaveAttribute("href", /chunk=learning-chunk-A$/);
+});
+
 test("the daily review limit carries over to the next session", async ({ page }) => {
   const workspaceId = await seedLearningTools(page);
   await page.evaluate(async () => {

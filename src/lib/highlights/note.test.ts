@@ -21,7 +21,7 @@ it("writes the quotes in order with their place, the reader's notes and a link t
     { highlight: highlight("Işık\nkırılır", " Sınavda çıkar "), section: "Işık", chunk: { page: 2 } as ChunkRecord },
     { highlight: highlight("Yeri bilinmeyen") },
   ];
-  const note = await createHighlightsNote({ workspaceId: "ws", sourceId: "src", sourceTitle: "Optik\nI", placed, pick: tr });
+  const note = await createHighlightsNote({ workspaceId: "ws", sourceId: "src", sourceTitle: "Optik\nI", sourceType: "pptx", placed, pick: tr });
 
   expect(await db.notes.get(note.id)).toMatchObject({
     title: "Optik I vurguları",
@@ -30,7 +30,7 @@ it("writes the quotes in order with their place, the reader's notes and a link t
     content: [
       "# Optik I vurguları",
       "> Işık\n> kırılır",
-      "— Işık · s. 2",
+      "— Işık · slayt 2",
       "Sınavda çıkar",
       "> Yeri bilinmeyen",
       "Kaynak: [[source:src]]\n",

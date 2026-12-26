@@ -1,7 +1,8 @@
 import { highlightPassageText } from "@/lib/ai/prompts/highlights";
-import type { ChunkRecord, HighlightRecord } from "@/lib/db/types";
+import type { ChunkRecord, HighlightRecord, SourceType } from "@/lib/db/types";
 import { stripMarkdownHeading } from "@/lib/reader/markdown";
 import { linkToChunks } from "@/lib/study/chunk-ref";
+import { pageLabel } from "@/lib/study/page-label";
 
 /** Characters of source text shown to the model on each side of a highlight. */
 const CONTEXT_CHARS = 500;
@@ -95,9 +96,10 @@ export function placeHighlights(
 /** Section and page of a highlight, as far as they are known. */
 export function placeLabel(
   { chunk, section }: PlacedHighlight,
+  sourceType: SourceType,
   pick: (tr: string, en: string) => string,
 ): string {
-  const page = chunk?.page === undefined ? undefined : pick(`s. ${chunk.page}`, `p. ${chunk.page}`);
+  const page = chunk?.page === undefined ? undefined : pageLabel(sourceType, chunk.page, pick);
   return [section, page].filter(Boolean).join(" · ");
 }
 

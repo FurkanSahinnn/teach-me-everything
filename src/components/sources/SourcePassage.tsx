@@ -10,6 +10,7 @@ import { useSourcePassage } from "@/lib/db/hooks";
 import type { SourcePassageQuery } from "@/lib/db/source-passage";
 import { updateSourceReaderView } from "@/lib/db/sources";
 import { markdownToPlainText } from "@/lib/markdown/plain-text";
+import { pageLabel } from "@/lib/study/page-label";
 import { cn } from "@/lib/utils/cn";
 import { useTutorQuestion } from "@/stores/tutor-question";
 
@@ -48,7 +49,7 @@ export function SourcePassage({ ask, className, ...query }: Props) {
   const section = query.section ?? chunk?.section;
   const page = chunk?.page === undefined
     ? undefined
-    : source.type === "pptx" ? pick(`slayt ${chunk.page}`, `slide ${chunk.page}`) : pick(`s. ${chunk.page}`, `p. ${chunk.page}`);
+    : pageLabel(source.type, chunk.page, pick);
   const label = [title, section, page].filter(Boolean).join(" · ");
   const reader = `/w/${source.workspaceId}/read/${source.id}`;
   const href = source.noteId

@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
 import { deleteHighlight } from "@/lib/db/highlights";
+import type { SourceType } from "@/lib/db/types";
 import { placeLabel, type PlacedHighlight } from "@/lib/highlights/passages";
 import { cn } from "@/lib/utils/cn";
 
@@ -14,18 +15,19 @@ const ACTION =
 
 type Props = {
   item: PlacedHighlight;
+  sourceType: SourceType;
   chosen: boolean;
   onChoose: (include: boolean) => void;
   onJump?: (chunkId: string) => void;
 };
 
-export function HighlightItem({ item, chosen, onChoose, onJump }: Props) {
+export function HighlightItem({ item, sourceType, chosen, onChoose, onJump }: Props) {
   const pick = useLocalePick();
   const { toast } = useToast();
   const inputId = useId();
   const [confirming, setConfirming] = useState(false);
   const { highlight, chunk } = item;
-  const place = placeLabel(item, pick);
+  const place = placeLabel(item, sourceType, pick);
   const note = highlight.userNote?.trim();
   const jumpLabel = <>{pick("Kaynakta aç", "Open in source")} <ArrowRight className="size-3.5" aria-hidden /></>;
 

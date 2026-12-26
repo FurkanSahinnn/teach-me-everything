@@ -1,5 +1,5 @@
 import { createNote } from "@/lib/db/notes";
-import type { NoteRecord } from "@/lib/db/types";
+import type { NoteRecord, SourceType } from "@/lib/db/types";
 import { blockquote } from "@/lib/notes/blockquote";
 import { placeLabel, type PlacedHighlight } from "./passages";
 
@@ -8,13 +8,14 @@ export async function createHighlightsNote(input: {
   workspaceId: string;
   sourceId: string;
   sourceTitle: string;
+  sourceType: SourceType;
   placed: readonly PlacedHighlight[];
   pick: (tr: string, en: string) => string;
 }): Promise<NoteRecord> {
   const { workspaceId, sourceId, placed, pick } = input;
   const sourceTitle = input.sourceTitle.replace(/\s+/g, " ").trim();
   const quotes = placed.flatMap((item) => {
-    const place = placeLabel(item, pick);
+    const place = placeLabel(item, input.sourceType, pick);
     const note = item.highlight.userNote?.trim();
     return [blockquote(item.highlight.text), ...(place ? [`— ${place}`] : []), ...(note ? [note] : [])];
   });
