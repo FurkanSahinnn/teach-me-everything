@@ -60,7 +60,7 @@ export function HighlightItem({ item, sourceType, chosen, onChoose, onJump }: Pr
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-3">
           {place || !chunk ? (
             <span className="min-w-0 truncate" title={place}>
-              {chunk ? place : pick("Kaynaktaki yeri bulunamadı", "Its place in the source was not found")}
+              {place || pick("Kaynaktaki yeri bulunamadı", "Its place in the source was not found")}
             </span>
           ) : null}
           {!chunk ? null : onJump ? (

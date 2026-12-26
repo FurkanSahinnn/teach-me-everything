@@ -12,6 +12,8 @@ export type PlacedHighlight = {
   highlight: HighlightRecord;
   /** Missing when the highlighted passage can no longer be located. */
   chunk?: ChunkRecord;
+  /** Where it was marked on the PDF, otherwise where its chunk starts. */
+  page?: number;
   section?: string;
   context?: string;
 };
@@ -31,8 +33,11 @@ function flatten(text: string): Flat {
   return { text: flat, origin };
 }
 
-function findSpan(flat: Flat, needle: string): Span | undefined {
-  const from = needle ? flat.text.indexOf(needle) : -1;
+/** `near` is the stored start: it tells repeated text apart. */
+function findSpan(flat: Flat, needle: string, near: number): Span | undefined {
+  if (!needle) return undefined;
+  const stored = flat.origin.findIndex((offset) => offset >= near);
+  const from = flat.text.startsWith(needle, stored) ? stored : flat.text.indexOf(needle);
   if (from < 0) return undefined;
   return { start: flat.origin[from]!, end: flat.origin[from + needle.length - 1]! + 1 };
 }
@@ -50,7 +55,7 @@ function contextAround(text: string, span: Span): string | undefined {
  * Highlights in document order. Splitting a source again replaces its chunks,
  * so a highlight may name one that is gone (or none at all). It is then placed
  * by its text, but only when exactly one chunk contains it; otherwise it stays
- * without a chunk and comes last.
+ * without a chunk, and without a page too it comes last.
  */
 export function placeHighlights(
   highlights: readonly HighlightRecord[],
@@ -71,14 +76,20 @@ export function placeHighlights(
       const matches = chunks.filter((candidate) => flatOf(candidate).text.includes(needle));
       if (matches.length === 1) chunk = matches[0];
     }
-    const span = chunk ? findSpan(flatOf(chunk), needle) : undefined;
+    const span = chunk ? findSpan(flatOf(chunk), needle, highlight.chunkId === chunk.id ? highlight.spanStart : 0) : undefined;
     const context = chunk && span ? contextAround(chunk.text, span) : undefined;
     const section = stripMarkdownHeading(chunk?.section ?? chunk?.headings?.[0] ?? "");
+    const page = highlight.pdfRects?.[0]?.page ?? chunk?.page;
+    // Without a chunk, the page still says between which chunks it belongs.
+    const index = chunk?.index ?? (page === undefined
+      ? undefined
+      : chunks.reduce((last, { index: at, page: starts }) => (starts !== undefined && starts <= page ? Math.max(last, at) : last), -1));
     return {
-      order: [chunk?.index ?? Infinity, span?.start ?? Infinity, highlight.createdAt] as const,
+      order: [index ?? Infinity, span?.start ?? Infinity, highlight.createdAt] as const,
       item: {
         highlight,
         ...(chunk ? { chunk } : {}),
+        ...(page !== undefined ? { page } : {}),
         ...(section ? { section } : {}),
         ...(context ? { context } : {}),
       } satisfies PlacedHighlight,
@@ -95,24 +106,23 @@ export function placeHighlights(
 
 /** Section and page of a highlight, as far as they are known. */
 export function placeLabel(
-  { chunk, section }: PlacedHighlight,
+  { page, section }: PlacedHighlight,
   sourceType: SourceType,
   pick: (tr: string, en: string) => string,
 ): string {
-  const page = chunk?.page === undefined ? undefined : pageLabel(sourceType, chunk.page, pick);
-  return [section, page].filter(Boolean).join(" · ");
+  return [section, page === undefined ? undefined : pageLabel(sourceType, page, pick)].filter(Boolean).join(" · ");
 }
 
 /** What a generator is sent: one numbered block per highlight, from 1. */
 export function highlightMaterial(
   placed: readonly PlacedHighlight[],
 ): { index: number; text: string; section?: string; page?: number }[] {
-  return placed.map(({ highlight, chunk, section, context }, i) => {
+  return placed.map(({ highlight, page, section, context }, i) => {
     const note = highlight.userNote?.trim();
     return {
       index: i + 1,
       ...(section ? { section } : {}),
-      ...(chunk?.page !== undefined ? { page: chunk.page } : {}),
+      ...(page !== undefined ? { page } : {}),
       text: highlightPassageText({ text: highlight.text, ...(note ? { note } : {}), ...(context ? { context } : {}) }),
     };
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChunkRecord, HighlightRecord } from "@/lib/db/types";
-import { highlightMaterial, linkToHighlights, placeHighlights } from "./passages";
+import { highlightMaterial, linkToHighlights, placeHighlights, placeLabel } from "./passages";
 
 const chunk = (id: string, index: number, text: string, extra: Partial<ChunkRecord> = {}): ChunkRecord => ({
   id, index, text, sourceId: "s", workspaceId: "w", tokenCount: 1, createdAt: 1, ...extra,
@@ -56,6 +56,34 @@ describe("placeHighlights", () => {
       ["once", "n2"], ["twice", undefined], ["never", undefined],
     ]);
   });
+});
+
+describe("highlights made on the PDF", () => {
+  const rects = (page: number) => ({ pdfRects: [{ page, x: 0, y: 0, width: 0.1, height: 0.1 }] });
+
+  it("have a page and a place in the order even without a chunk", () => {
+    const placed = placeHighlights([
+      mark("lost", "Nowhere"),
+      mark("later", "speed of light", { chunkId: "b" }),
+      mark("figure", "Fig. 1", rects(2)),
+    ], CHUNKS);
+    expect(placed.map((p) => p.highlight.id)).toEqual(["figure", "later", "lost"]);
+    expect(placed.map((p) => placeLabel(p, "pdf", (tr) => tr))).toEqual(["s. 2", "s. 3", ""]);
+  });
+
+  it("show the page they were made on, not the one their chunk starts on", () => {
+    const [placed] = placeHighlights([mark("h", "bends in glass", { chunkId: "a", ...rects(3) })], CHUNKS);
+    expect(placeLabel(placed!, "pdf", (tr) => tr)).toBe("Light · s. 3");
+  });
+});
+
+it("takes the surroundings of the occurrence that was marked", () => {
+  const text = `Light is fast. ${"word ".repeat(300)}Light is bright.`;
+  const spanStart = text.lastIndexOf("Light");
+  const [placed] = placeHighlights(
+    [mark("h", "Light", { chunkId: "a", spanStart, spanEnd: spanStart + 5 })], [chunk("a", 0, text)]);
+  expect(placed?.context).toContain("Light is bright.");
+  expect(placed?.context).not.toContain("fast");
 });
 
 describe("highlightMaterial", () => {

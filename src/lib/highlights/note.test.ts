@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { ChunkRecord, HighlightRecord } from "@/lib/db/types";
+import type { HighlightRecord } from "@/lib/db/types";
 import { db } from "@/lib/db/schema";
 import { createHighlightsNote } from "./note";
 import type { PlacedHighlight } from "./passages";
@@ -18,7 +18,7 @@ const highlight = (text: string, userNote?: string): HighlightRecord => ({
 
 it("writes the quotes in order with their place, the reader's notes and a link to the source", async () => {
   const placed: PlacedHighlight[] = [
-    { highlight: highlight("Işık\nkırılır", " Sınavda çıkar "), section: "Işık", chunk: { page: 2 } as ChunkRecord },
+    { highlight: highlight("Işık\nkırılır", " Sınavda çıkar "), section: "Işık", page: 2 },
     { highlight: highlight("Yeri bilinmeyen") },
   ];
   const note = await createHighlightsNote({ workspaceId: "ws", sourceId: "src", sourceTitle: "Optik\nI", sourceType: "pptx", placed, pick: tr });
