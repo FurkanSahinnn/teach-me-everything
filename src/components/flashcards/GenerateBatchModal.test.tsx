@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { addChunk } from "@/lib/db/chunks";
 import { db } from "@/lib/db/schema";
 import { createSource } from "@/lib/db/sources";
+import { placeHighlights } from "@/lib/highlights/passages";
 import { GenerateBatchModal } from "./GenerateBatchModal";
 
 const toast = vi.fn();
@@ -99,4 +100,40 @@ it("saves each card with the passage it was made from", async () => {
   const cards = await db.flashcards.toArray();
   expect(cards.find((card) => card.question === "Q1")?.chunkId).toBe(chunk!.id);
   expect(cards.find((card) => card.question === "Q2")?.chunkId).toBeUndefined();
+});
+
+it("makes cards from the given highlights only and links them to their chunks", async () => {
+  generate.mockResolvedValue({
+    cards: [
+      { question: "Q1", answer: "A1", sourceChunkId: "#1" },
+      { question: "Q2", answer: "A2", sourceChunkId: "#2", sourceSection: "Invented" },
+    ],
+    usage: {}, estimatedCostUsd: 0, model: "m",
+  });
+  const user = userEvent.setup();
+  const source = await createSource({ workspaceId: "ws", type: "pdf", title: "Fizik", ingestStatus: "ready" });
+  await addChunk({ sourceId: source.id, workspaceId: "ws", index: 0, text: "Unmarked text", tokenCount: 1 });
+  const chunk = await addChunk({ sourceId: source.id, workspaceId: "ws", index: 7, text: "Light bends.", tokenCount: 1, section: "Light" });
+  const mark = (id: string, text: string, chunkId?: string) => ({
+    id, text, sourceId: source.id, workspaceId: "ws", color: "c", spanStart: 0, spanEnd: 0, createdAt: 1, updatedAt: 1,
+    ...(chunkId ? { chunkId } : {}),
+  });
+  const placed = placeHighlights([mark("a", "Light bends", chunk.id), mark("b", "Lost line")], [chunk]);
+  render(<GenerateBatchModal open workspaceId="ws" initialSourceId={source.id} highlights={placed} onClose={() => {}} />);
+
+  await user.click(await screen.findByRole("button", { name: /Generate 5 cards/ }));
+  await waitFor(() => expect(generate).toHaveBeenCalled());
+  const sent = generate.mock.calls[0]![0] as { fromHighlights: boolean; requireCitations: boolean; chunks: { index: number; text: string }[] };
+  expect(sent).toMatchObject({ fromHighlights: true, requireCitations: true });
+  expect(sent.chunks.map((c) => c.index)).toEqual([1, 2]);
+  expect(JSON.stringify(sent.chunks)).not.toContain("Unmarked text");
+
+  await user.click(await screen.findByRole("button", { name: /Save 2 cards/ }));
+  await waitFor(async () => expect(await db.flashcards.count()).toBe(2));
+  const cards = await db.flashcards.toArray();
+  expect(cards.find((c) => c.question === "Q1")).toMatchObject({ sourceId: source.id, chunkId: chunk.id, citations: [{ section: "Light" }] });
+  const lost = cards.find((c) => c.question === "Q2");
+  expect(lost).toMatchObject({ sourceId: source.id });
+  expect(lost?.chunkId).toBeUndefined();
+  expect(lost?.citations ?? []).toEqual([]);
 });

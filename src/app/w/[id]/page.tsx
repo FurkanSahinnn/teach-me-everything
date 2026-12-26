@@ -7,7 +7,6 @@ import {
   FileText,
   GripVertical,
   Headphones,
-  Highlighter,
   NotebookPen,
   Plus,
   RefreshCw,
@@ -22,6 +21,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { moveToPosition } from "@/lib/utils/reorder";
+import { WorkspaceHighlightsStat } from "@/components/highlights/HighlightEntryPoints";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ConfirmDeleteModal } from "@/components/ui/ConfirmDeleteModal";
 import { Input } from "@/components/ui/Input";
@@ -47,7 +47,6 @@ import {
   useConceptCount,
   useConceptEdgeCount,
   useFlashcardCount,
-  useHighlightCount,
   useLatestQuizResult,
   useSourceCount,
   useSources,
@@ -135,6 +134,7 @@ function compareSources(a: SourceRecord, b: SourceRecord, key: SortKey): number 
 const TYPE_LABEL: Record<SourceType, { tr: string; en: string }> = {
   pdf: { tr: "PDF", en: "PDF" },
   docx: { tr: "Word", en: "Word" },
+  pptx: { tr: "PowerPoint", en: "PowerPoint" },
   epub: { tr: "EPUB", en: "EPUB" },
   md: { tr: "Markdown", en: "Markdown" },
   txt: { tr: "Metin", en: "Text" },
@@ -259,7 +259,6 @@ function WorkspaceView({ id }: { id: string }) {
   const sources = useMemo(() => loadedSources ?? [], [loadedSources]);
   const manualIds = useMemo(() => [...sources].sort(compareManualOrder).map((s) => s.id), [sources]);
   const sourceCount = useSourceCount(id) ?? 0;
-  const highlightCount = useHighlightCount(id) ?? 0;
   const flashcardCount = useFlashcardCount(id) ?? 0;
   const review = useTodayReview({ workspaceId: id });
   const dueFlashcardCount = review.status === "ready" ? review.queue.order.length : 0;
@@ -322,6 +321,7 @@ function WorkspaceView({ id }: { id: string }) {
     const order: SourceType[] = [
       "pdf",
       "docx",
+      "pptx",
       "epub",
       "md",
       "txt",
@@ -334,7 +334,7 @@ function WorkspaceView({ id }: { id: string }) {
     ];
     // Always-on chips: the four canonical source kinds users routinely
     // ingest. Even an empty workspace should hint at filterable types so
-    // it's clear what can be added later. Less common formats (docx/epub/
+    // it's clear what can be added later. Less common formats (docx/pptx/epub/
     // txt/rtf/image) stay dynamic — they'd otherwise clutter the panel.
     const ALWAYS_SHOW: ReadonlySet<SourceType> = new Set([
       "pdf",
@@ -600,11 +600,7 @@ function WorkspaceView({ id }: { id: string }) {
                 value={sourceCount}
                 label={t("kaynak")}
               />
-              <WorkspaceStat
-                icon={Highlighter}
-                value={highlightCount}
-                label={pick("alıntı", "highlights")}
-              />
+              <WorkspaceHighlightsStat workspaceId={id} />
               <WorkspaceStat
                 icon={SquareStack}
                 value={flashcardCount}
@@ -1628,7 +1624,7 @@ function SourceTitle({
 }) {
   const meta: string[] = [];
   if (source.author) meta.push(source.author);
-  if (source.pageCount) meta.push(`${source.pageCount} ${pageLabel}`);
+  if (source.pageCount) meta.push(`${source.pageCount} ${source.type === "pptx" ? pick("slayt", "slides") : pageLabel}`);
   if (source.byteSize) meta.push(formatBytes(source.byteSize, pick));
   // Phase 6.9.6 — note-sources get a NotebookPen icon prefix + "from note"
   // pill so they're spottable in a mixed-source list. The standard type

@@ -3,6 +3,7 @@
 // Pure helpers (date / template / highlight-extract) are exported so the
 // Settings preview pane can render them without touching Dexie.
 
+import { blockquote } from "./blockquote";
 import { createNote } from "@/lib/db/notes";
 import { createNoteFolder } from "@/lib/db/note-folders";
 import { db } from "@/lib/db/schema";
@@ -79,10 +80,7 @@ export function buildHighlightExtractContent(input: {
   const quoted =
     input.excerpt.trim().length === 0
       ? "> "
-      : input.excerpt
-          .split(/\r?\n/)
-          .map((line) => `> ${line}`)
-          .join("\n");
+      : blockquote(input.excerpt);
   return `# ${title}\n\n${quoted}\n\nSource: [[source:${input.sourceId}]]\n`;
 }
 

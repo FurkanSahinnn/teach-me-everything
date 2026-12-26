@@ -64,8 +64,12 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 
 Çalışma alanının ana sayfası: sayaçlar (kaynak, vurgu, kart), hızlı eylem kartları (okumaya başla, kart tekrarı, quiz, zihin haritası) ve kaynak tablosu.
 
+- Vurgu sayacına basınca çalışma alanının vurguları açılır; kaynak seçilip oradan çalışılır (Okuyucu bölümündeki **Vurgulardan çalışma**).
 - Kaynak tablosu: sıralama (başlık, tür, güncellenme, özel sıra), sayfalama, silme, yeniden gömme (`lib/ingest/reembed`). Masaüstü tabloda sürükle-bırak ile elle sıralama (`reorderSources`, `lib/utils/reorder`; sıra `sources.sortOrder`).
-- Ekleme: `SourceUploader` (PDF, DOCX, MD, TXT; dosya sürükle-bırak dahil), `AddUrlModal` (URL, DOI, arXiv, YouTube), `SearchSourcesModal` (konu araması), `GenerateScriptModal` (podcast betiği, `podcast/`).
+- Ekleme: `SourceUploader` (PDF, DOCX, PPTX, EPUB, MD, TXT; dosya sürükle-bırak dahil), `AddUrlModal` (URL, DOI, arXiv, YouTube), `SearchSourcesModal` (konu araması), `GenerateScriptModal` (podcast betiği, `podcast/`).
+- PPTX: slaytlar gösterim sırasıyla okunur; başlık, maddeler, tablolar, SmartArt metni ve işaretlenmiş konuşmacı notları alınır. Her parça tek slayttan gelir ve `page` alanında slayt numarasını taşır ("slayt 12"). Gizli slaytlar atlanır ama numaraları korunur. Aynı başlığı taşıyan slaytların bölüm adına numara eklenir, çünkü alıntılar bölüm adıyla çözülür.
+- EPUB 2/3: bölümler okuma sırasıyla alınır; kapak, içindekiler ve `linear="no"` ekler atlanır. Kitap adı, yazar ve dil üst veriden gelir. E-kitapta sabit sayfa olmadığından sayfa numarası gösterilmez; pasajın yeri bölüm adıdır. DRM korumalı kitaplar açık bir iletiyle reddedilir.
+- PPTX ve EPUB'da görseller alınmaz; metni olmayan dosya "hazır" olmaz, hata iletisi gösterir. Sınırlar: dosya 100 MB, açılmış metin 150 MB (`DOCUMENT_LIMITS`). Eski `.ppt` için `.pptx` olarak kaydetme önerilir.
 - Kaynak eklendikten sonra `SourceNextSteps` sıradaki adımı önerir: oku, kart üret (`/w/[id]/cards?generate=<sourceId>`), quiz çöz (`/w/[id]/quiz?source=<sourceId>`). Bağlantılar pencereyi yalnız açar; AI çağrısı kullanıcı onaylayınca başlar.
 - Sınav tarihi ve gün gün plan: `ExamOverview` (`?plan=1` planı açık getirir).
 - Okur/yazar: `sources`, `chunks`, `sourceBlobs`, `highlights`, `flashcards`, `podcasts`.
@@ -75,11 +79,21 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 
 Kaynak okuyucu ve kaynağa bağlı sohbet. Masaüstünde yan yana, mobilde Kaynak/Sohbet sekmesi.
 
-- Okuma: `PdfViewer` (`sources/`, PDF), `MarkdownPreview` (diğer türler; uzak resimler tıklanınca yüklenir), metin seçerek vurgu, `TweaksPanel` (görünüm).
+- Okuma: `PdfViewer` (`sources/`, PDF), `MarkdownPreview` (diğer türler; uzak resimler tıklanınca yüklenir), `TweaksPanel` (görünüm).
+- Seçim araç çubuğu (`ReaderSelectionToolbar`) okuma görünümünde ve orijinal PDF'te aynıdır: sor (Ctrl/Cmd+Shift+A), vurgula, nota ekle, karta ekle. PDF'ten vurgulanan, nota ya da karta eklenen metinde satır sonları ve satır sonunda bölünen sözcükler birleştirilir.
+- PDF vurguları: yer, sayfa numarası ve döndürülmemiş sayfanın oranları olarak `highlights.pdfRects` alanında saklanır; yakınlaştırma ve döndürme bunu değiştirmez. Vurguya tıklayınca **Vurguyu kaldır** çıkar. Vurgu, metni ve çevresi iki tarafta da aynıysa (`lib/reader/quote-match.ts`) iki görünümde birden görünür; emin olunamazsa yalnız yapıldığı görünümde kalır. Kaynak yeniden bölününce metni bulunan vurgular yeni parçalara bağlanır.
 - Sohbet: `ChatThreadSidebar`, `ChatBubble`, `CitationChip` (tıklanınca ilgili parçaya atlar, `.citation-pulse`), `WebCitationChip` (`ChatBubble` içinde) / `WebCitationPeekModal`. İstek sahibi `ChatSession` (`useChatSession`): uygulama içi gezinme akışı iptal etmez; yazımı `stream-writer` yapar.
 - Araçlar (`lib/ai/tools.ts`, `tool-handlers.ts`): `add_flashcard`, `open_citation`. Ayrıca sohbeti çatallama, `GenerateBatchModal` ile toplu kart, `SaveJournalEntryModal` ile günlüğe kayıt.
 - Okur/yazar: `chunks`, `highlights`, `chatThreads`, `chatMessages`, `flashcards`, `notes`, `studyJournalEntries`.
 - AI: `chat` binding'i; RAG `lib/ai/retrieval` (`topKChunks`); isteğe bağlı web araması (`lib/ai/web-search`; anahtar yalnız web aramasını destekleyen sağlayıcıda etkindir); araştırma içe aktarma `researchProvider`.
+
+### Vurgulardan çalışma
+
+Okuyucu araç çubuğundaki **Vurgular** düğmesi (`HighlightsModal`, `components/highlights/`) kaynağın vurgularını belge sırasıyla listeler: metin, bölüm, sayfa ve varsa kullanıcının notu. Vurgular tek tek veya topluca seçilir, **Kaynakta aç** ile okuyucuda o pasaja gidilir, ikinci basışta silinir.
+
+- **Kart üret** `GenerateBatchModal` (`flashcardGen`) ve öneri onayını, **Quiz oluştur** `HighlightQuizModal` ve quiz ekranıyla ortak `useQuizGeneration` (`chat`) akışını kullanır. Tahmini maliyet görünür, AI çağrısı üretim düğmesine basınca başlar. Modele yalnız seçilen vurgular, kullanıcının notları ve vurgunun çevresindeki kısa metin gider; istem hangi kısmın vurgulandığını söyler (`lib/ai/prompts/highlights.ts`). Vurgulanan metin yetmezse istenenden az öğe üretilebilir.
+- Her vurgu numaralı gönderilir ve modelin yazdığı numara kayıttan önce vurgunun gerçek parça kimliğine çevrilir (`lib/highlights/passages.ts`). Kaynak yeniden bölündüyse vurgu metniyle aranır; metin tek bir parçada geçiyorsa oraya bağlanır, aksi halde kart ya da soru yalnız kaynağa bağlanır.
+- **Not oluştur** AI kullanmaz: seçilen vurguları alıntı olarak, notları altlarında ve `[[source:…]]` bağlantısıyla yeni bir nota yazar.
 
 ## Çalışma alanı sohbeti (`/w/[id]/chat`)
 
@@ -191,7 +205,7 @@ Kayıtlı PDF, arXiv veya DOCX kaynağından ya da yeni PDF yükleyerek analiz b
 - **Kısayollar:** `?` yardım penceresini açar (`ShortcutsHelpModal`); Esc kapatır ve sohbeti durdurur; sohbette Ctrl/Cmd+Enter gönderir; kartlarda 1-4, Boşluk, E.
 - **Temalar:** 10 tema (white, github-light, sepia, dark, github, dracula, monokai, nord, catppuccin, tokyo-night); yoğunluk compact/normal/comfy; `ThemeToggle`, `TweaksPanel`, sistemi takip seçeneği. Ayrıntı [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
 - **i18n:** TR/EN, `messages/{tr,en}.json`, `useLocalePick`; AI çıktı dili `AILocaleSection` ile ayrıca seçilir.
-- **Kaynak içe aktarma:** PDF (pdf.js worker), DOCX (mammoth), Markdown/TXT, URL, DOI, arXiv, YouTube transkripti (`lib/ingest/`, `lib/research/ingest`). Parçalama `lib/ingest/chunker.ts`, ardından gömme.
+- **Kaynak içe aktarma:** PDF (pdf.js worker), DOCX (mammoth), PPTX ve EPUB (`document-worker`), Markdown/TXT, URL, DOI, arXiv, YouTube transkripti (`lib/ingest/`, `lib/research/ingest`). Parçalama `lib/ingest/chunker.ts`, ardından gömme.
 - **Yeniden parçalama / gömme:** `RechunkSection` (`lib/ingest/rechunk`); `ReembedModal` ve kaynak başına yeniden gömme (`lib/ingest/reembed`).
 - **Klasör senkronu:** notlar ve `.md` klasörü (yukarıda, Notlar); `WorkspaceVaultMount` çalışma alanı açıkken çalıştırır.
 - **Otomatik yedek (yalnız masaüstü):** `AutoBackupMount` seçilen klasöre günlük, haftalık veya aylık yedek yazar (`lib/backup/auto-backup*.ts`). Yeni dosya geri okunup denetlenmeden eskisi silinmez; yalnız uygulamanın yazdığı `tme-auto-*.tmebak` dosyaları silinir. Yeni yedek eskilerin yarısından küçükse (veri kaybı olabilir) dolu yedeklerin en yenisi ayrıca saklanır ve ayarlarda belirtilir. İçerik elle alınan yedekle aynıdır.

@@ -34,12 +34,13 @@ Rules for dynamic routes: pages under `/w/[id]/...` read params with `useRoutePa
 | Dir | Main components |
 |---|---|
 | `shell/` | `AppShell`, `Sidebar`, `Topbar` (hosts `CommandPalette`, `ShortcutsHelpModal`), `BottomBar`, `MobileDrawer`, `Brand`, `TweaksPanel` |
-| `ui/` | Primitives: `Button`, `Card`, `Chip`, `Input`, `Modal`, `ConfirmDeleteModal`, `ConfirmModal`, `EmptyState`, `Kbd`, `SegmentedControl`, `Skeleton`, `Switch`, `ThemeToggle`, `Toast` (`ToastProvider`) |
+| `ui/` | Primitives: `Button`, `Card`, `Chip`, `Input`, `Modal`, `ConfirmDeleteModal`, `ConfirmModal`, `EmptyState`, `GrowingTextarea`, `Kbd`, `SegmentedControl`, `Skeleton`, `Switch`, `ThemeToggle`, `Toast` (`ToastProvider`) |
 | `notebook/` | Chat UI: `WorkspaceChatPanel`, `ChatBubble`, `ChatThreadSidebar`, `ContextBar`, `SourceScopePicker`, `CitationChip`, `WebCitationChip`, `WebCitationPeekModal` |
-| `sources/` | `SourceUploader`, `AddUrlModal`, `SourceNextSteps`, `PdfViewer` |
+| `sources/` | `SourceUploader`, `AddUrlModal`, `SourceNextSteps`, `SourcePassage`, `PdfViewer` (`PdfHighlightLayer`, `PdfHighlightMenu`) |
 | `research/` | `SearchSourcesModal` |
 | `notes/` | `NoteEditor`, `NoteTree` (+ item/context menu), `EditorToolbar`, `OutlinePanel`, `BacklinksPanel`, `TagPanel`, `EmbedAsSource*`, delete modals |
 | `anki/` | `AnkiImportDialog`, `AnkiExportDialog` |
+| `highlights/` | `HighlightsModal`, `HighlightItem`, `HighlightQuizModal`, `HighlightEntryPoints` (reader button, overview counter) |
 | `flashcards/`, `srs/`, `quiz/` | `FlashcardStudySession`, `CardText`, `ClozeEditor`, `FlashcardEditModal`, `FlashcardProposalModal`, `GenerateBatchModal`, `LeechBadge`; `IntervalHistogram`; `SessionReportModal` |
 | `concepts/` | `MindMapCanvas`, `ConceptInspector` |
 | `study/` | `StudyPlanView`, `DraftReview`, `LessonList`, `LessonPlanNav`, `GenerateCurriculumModal`, `RegenerateLessonModal`, `SaveJournalEntryModal` |

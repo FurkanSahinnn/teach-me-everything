@@ -89,6 +89,7 @@ Compose pages from `SettingsPage`, `SettingsSection`, `SettingsGroup` and `Setti
 | `Card` | `variant`: `default`, `sunken`, `floating`, `ghost`, `accent`. Padding scale: `none`, `sm`, `md`, `lg`, `xl`. |
 | `Chip` | `variant`: `default`, `accent`, `muted`, `ok`, `warn`, `err`. `size`: `sm`, `md`. |
 | `Input` | `variant`: `default` or `mono`; `invalid`. |
+| `GrowingTextarea` | As tall as its text, up to its `max-height`; then it scrolls. Used by the chat composers. |
 | `Modal` | `open`, `onClose`, `title`, `description`, `footer`, `size`: `sm`, `md`, `lg`, `xl`, `full`; `closeOnBackdrop`, `closeOnEsc`, `initialFocusRef`. |
 | `ConfirmDeleteModal` | Destructive confirm built on `Modal` and `Button variant="danger"`. |
 | `ConfirmModal` | Replacement for `window.confirm` (asynchronous in the desktop shell): `open`, `onClose`, `onConfirm`, `title`, `description`, `confirmLabel`, `cancelLabel`. |

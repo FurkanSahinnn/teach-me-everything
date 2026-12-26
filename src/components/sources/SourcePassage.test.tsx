@@ -42,6 +42,12 @@ it("shows the passage on demand and links to its place in the source", async () 
   expect(screen.queryByRole("button", { name: "Ask the tutor" })).not.toBeInTheDocument();
 });
 
+it("counts slides, not pages, for a slide deck", async () => {
+  await db.sources.update(sourceId, { type: "pptx" });
+  render(<SourcePassage sourceId={sourceId} chunkRef={chunkId} madeAt={Date.now()} />);
+  expect(await screen.findByText("Optics · Lenses · slide 12")).toBeInTheDocument();
+});
+
 it("prepares the question for the source's chat without sending it", async () => {
   await updateSourceReaderView(sourceId, { panelCollapsed: true });
   const user = userEvent.setup();
@@ -55,6 +61,15 @@ it("prepares the question for the source's chat without sending it", async () =>
   expect(pending!.quote!.length).toBeLessThanOrEqual(701);
   expect((await db.sources.get(sourceId))?.readerView?.panelCollapsed).toBe(false);
   expect(await db.chatMessages.count()).toBe(0);
+});
+
+it("quotes the passage as plain text, and cuts it after cleaning", async () => {
+  await db.chunks.update(chunkId, { text: `## Lenses\n\nLight **bends** by $n_1*n_2$, see [Snell](https://${"x".repeat(700)}.test).` });
+  const user = userEvent.setup();
+  render(<SourcePassage sourceId={sourceId} chunkRef={chunkId} madeAt={Date.now()} ask={ask} />);
+  await user.click(await screen.findByRole("button", { name: "Ask the tutor" }));
+  await waitFor(() => expect(push).toHaveBeenCalled());
+  expect(pendingTutorQuestion(sourceId)?.quote).toBe("Lenses\n\nLight bends by $n_1*n_2$, see Snell.");
 });
 
 it("says so when it only knows the section, and does not quote it as the passage", async () => {

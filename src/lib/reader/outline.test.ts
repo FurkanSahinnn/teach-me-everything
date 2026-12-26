@@ -50,6 +50,17 @@ describe("buildReaderOutline", () => {
     ]);
   });
 
+  it("lists a repeated heading under the name that tells it apart, in its place", () => {
+    const outline = buildReaderOutline([
+      chunk("a", "## Özet\nMetin\n### Ayrıntı\nMetin", { section: "Özet (Işık)", headings: ["Özet"] }),
+      chunk("b", "devamı", { section: "Özet (Işık)", headings: ["Özet"] }),
+      chunk("c", "## Özet\nMetin", { section: "Özet (Ses)", headings: ["Özet"] }),
+    ]);
+    expect(outline.map(({ label, targetId }) => [label, targetId])).toEqual([
+      ["Özet (Işık)", "reader-heading-a-0"], ["Ayrıntı", "reader-heading-a-2"], ["Özet (Ses)", "reader-heading-c-0"],
+    ]);
+  });
+
   it("deduplicates section and inline headings", () => {
     const outline = buildReaderOutline([
       chunk("ck_1", "## 1.1 Intro\nText", {

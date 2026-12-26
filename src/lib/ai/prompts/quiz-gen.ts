@@ -1,3 +1,4 @@
+import { highlightRules } from "@/lib/ai/prompts/highlights";
 import { salvageArrayItems } from "@/lib/ai/prompts/salvage-json";
 import { KEEP_EN_TERMS_RULE_TR } from "@/lib/ai/content-language";
 import type { SystemBlock } from "@/lib/ai/providers/types";
@@ -24,6 +25,9 @@ export type QuizGenInput = {
   /** Every item must name the chunk it is based on (`sourceChunkId`), so the
    *  caller can link the question back to that passage. */
   requireCitations?: boolean | undefined;
+  /** The chunks are the reader's highlights, written by `highlightPassageText`:
+   *  test only what they marked. */
+  fromHighlights?: boolean | undefined;
 };
 
 export type QuizGenResult = {
@@ -66,6 +70,7 @@ const RULES_TR = (
   mode: QuizMode,
   keepEnglishTerms: boolean,
   requireCitations: boolean,
+  fromHighlights: boolean,
 ): string =>
   [
     "Rol: <source> kaynağındaki içerikten kullanıcıyı sınamak için quiz üreten bir öğretim asistanısın.",
@@ -93,11 +98,12 @@ const RULES_TR = (
         ]
       : []),
     requireCitations ? CITE_REQUIRED_TR : CITE_OPTIONAL_TR,
+    ...(fromHighlights ? highlightRules("tr") : []),
     "",
     "Çıkış formatı: SADECE aşağıdaki şemada geçerli JSON döndür. Markdown kod fence'i kullanma, ek açıklama ekleme.",
   ].join("\n");
 
-const RULES_EN = (count: number, mode: QuizMode, requireCitations: boolean): string =>
+const RULES_EN = (count: number, mode: QuizMode, requireCitations: boolean, fromHighlights: boolean): string =>
   [
     "Role: You are a tutoring assistant that produces quiz items to test the user on the <source> content.",
     modeTaskEn(count, mode),
@@ -123,6 +129,7 @@ const RULES_EN = (count: number, mode: QuizMode, requireCitations: boolean): str
         ]
       : []),
     requireCitations ? CITE_REQUIRED_EN : CITE_OPTIONAL_EN,
+    ...(fromHighlights ? highlightRules("en") : []),
     "",
     "Output format: Return ONLY valid JSON in the schema below. No markdown fences, no commentary.",
   ].join("\n");
@@ -167,10 +174,11 @@ export function buildQuizGenSystem(input: QuizGenInput): SystemBlock[] {
   const count = clampQuizCount(input.count);
   const mode: QuizMode = input.mode ?? "mcq";
   const requireCitations = input.requireCitations ?? false;
+  const fromHighlights = input.fromHighlights ?? false;
   const rules =
     input.locale === "tr"
-      ? RULES_TR(count, mode, input.keepEnglishTerms ?? false, requireCitations)
-      : RULES_EN(count, mode, requireCitations);
+      ? RULES_TR(count, mode, input.keepEnglishTerms ?? false, requireCitations, fromHighlights)
+      : RULES_EN(count, mode, requireCitations, fromHighlights);
   const schema = schemaBlock(input.locale, mode, requireCitations);
 
   const title = input.source.titleEn ?? input.source.title;

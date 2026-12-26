@@ -2,16 +2,35 @@
 
 import { Highlighter, NotebookPen, Sparkles, SquareStack } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { FlashcardEditModal } from "@/components/flashcards/FlashcardEditModal";
 import { addQuoteToDocumentNote } from "@/components/notebook/quote-to-note";
-import { selectedChunkId } from "@/components/notebook/reader-highlights";
+import { selectedChunkId, selectedChunkSpan } from "@/components/notebook/reader-highlights";
+import { ReaderFloatingToolbar, TOOLBAR_ACTION } from "@/components/notebook/ReaderFloatingToolbar";
+import { readPdfSelection } from "@/components/sources/pdf-text-layer";
 import { Kbd } from "@/components/ui/Kbd";
 import { useToast } from "@/components/ui/Toast";
 import { useLocalePick } from "@/i18n/IntlProvider";
-import { createHighlight } from "@/lib/db/highlights";
+import { createHighlight, type HighlightInput } from "@/lib/db/highlights";
 import type { ChunkRecord } from "@/lib/db/types";
+import { chunksOnPages, flowPdfText, linkToChunk } from "@/lib/reader/quote-match";
 import { useSelection, type SelectionData } from "@/stores/selection";
+
+type HighlightPlace = Pick<HighlightInput, "chunkId" | "spanStart" | "spanEnd" | "pdfRects">;
+
+/** Where the current browser selection is, in the terms a highlight stores. */
+function selectedPlace(surface: NonNullable<SelectionData>["surface"], chunks: ChunkRecord[]): HighlightPlace {
+  const selection = window.getSelection();
+  if (surface === "pdf") {
+    const pdf = readPdfSelection(selection);
+    if (!pdf) throw new Error("The selection has no text on a PDF page.");
+    const span = linkToChunk(chunksOnPages(chunks, pdf.firstPage, pdf.lastPage), pdf.quote);
+    return { spanStart: 0, spanEnd: 0, ...span, pdfRects: pdf.rects };
+  }
+  const chunkId = selectedChunkId(selection);
+  // Rendered text does not always appear in the markdown.
+  return { spanStart: 0, spanEnd: 0, ...(chunkId ? { chunkId } : {}), ...selectedChunkSpan(selection, chunks) };
+}
 
 // Renders nothing until selection state changes. Lives in its own subscriber
 // so the reader page does NOT re-render on selection — only this host (and the
@@ -35,31 +54,18 @@ export function ReaderSelectionToolbar({
   const selection = useSelection((s) => s.selection);
   const setSelection = useSelection((s) => s.setSelection);
   const [cardAnswer, setCardAnswer] = useState<string | null>(null);
-  // Read while the browser selection still exists.
-  const chunkId = useMemo(
-    () => (selection?.surface === "reading" ? selectedChunkId(window.getSelection()) : undefined),
-    [selection],
-  );
 
   function close() {
     setSelection(null);
     window.getSelection()?.removeAllRanges();
   }
 
-  async function highlight(text: string) {
-    close();
-    const start = chunks.find((c) => c.id === chunkId)?.text.indexOf(text) ?? -1;
+  async function highlight(surface: NonNullable<SelectionData>["surface"], text: string) {
     try {
-      await createHighlight({
-        workspaceId,
-        sourceId,
-        ...(chunkId ? { chunkId } : {}),
-        text,
-        color: "var(--color-accent)",
-        // Rendered text does not always appear verbatim in the markdown.
-        spanStart: Math.max(start, 0),
-        spanEnd: start < 0 ? 0 : start + text.length,
-      });
+      // Read while the browser selection still exists.
+      const place = selectedPlace(surface, chunks);
+      close();
+      await createHighlight({ workspaceId, sourceId, text, color: "var(--color-accent)", ...place });
     } catch {
       toast({ variant: "error", title: pick("Vurgu kaydedilemedi", "Could not save the highlight") });
     }
@@ -76,20 +82,22 @@ export function ReaderSelectionToolbar({
     }
   }
 
+  // A PDF breaks every line; what is stored should read as running text.
+  const text = selection?.surface === "pdf" ? flowPdfText(selection.text, chunks) : selection?.text ?? "";
+
   return (
     <>
       {selection ? (
         <SelectionPopover
           selection={selection}
           onAsk={() => {
-            const { text } = selection;
             setSelection(null);
-            onAsk(text);
+            onAsk(selection.text);
           }}
-          onHighlight={() => void highlight(selection.text)}
-          onNote={() => void note(selection.text)}
+          onHighlight={() => void highlight(selection.surface, text)}
+          onNote={() => void note(text)}
           onCard={() => {
-            setCardAnswer(selection.text);
+            setCardAnswer(text);
             close();
           }}
           onClose={() => setSelection(null)}
@@ -107,9 +115,6 @@ export function ReaderSelectionToolbar({
   );
 }
 
-const ACTION =
-  "inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[12.5px] text-ink hover:bg-paper-2";
-
 function SelectionPopover({
   selection,
   onAsk,
@@ -126,31 +131,8 @@ function SelectionPopover({
   onClose: () => void;
 }) {
   const t = useTranslations("reader");
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const reading = selection.surface === "reading";
-
-  useLayoutEffect(() => {
-    const toolbar = toolbarRef.current;
-    if (!toolbar) return;
-    const { offsetWidth: width, offsetHeight: height } = toolbar;
-    const left = Math.max(8, Math.min(selection.x - width / 2, window.innerWidth - width - 8));
-    const preferredTop = selection.y - height >= 8 ? selection.y - height : selection.y + 16;
-    const top = Math.max(8, Math.min(preferredTop, window.innerHeight - height - 8));
-    toolbar.style.left = `${left}px`;
-    toolbar.style.top = `${top}px`;
-  }, [selection]);
 
   useEffect(() => {
-    window.addEventListener("scroll", onClose, true);
-    window.addEventListener("resize", onClose);
-    return () => {
-      window.removeEventListener("scroll", onClose, true);
-      window.removeEventListener("resize", onClose);
-    };
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!reading) return;
     function onKey(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key.toLowerCase() !== "a") return;
       event.preventDefault();
@@ -158,40 +140,28 @@ function SelectionPopover({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reading, onAsk]);
+  }, [onAsk]);
 
   return (
-    <div
-      ref={toolbarRef}
-      className="fixed z-30 max-w-[calc(100vw-16px)] rounded-lg border border-rule bg-paper p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.35)]"
-      onMouseDown={(event) => event.preventDefault()}
-      role="toolbar"
-      aria-label={t("secim_aksiyonlari")}
-    >
-      <div className="flex flex-wrap items-center gap-0.5">
-        <button type="button" onClick={onAsk} className={ACTION}>
-          <Sparkles className="h-3.5 w-3.5" aria-hidden />
-          {t("bunu_sor")}
-          {reading && <Kbd className="ml-1">⌘⇧A</Kbd>}
-        </button>
-        {reading && (
-          <>
-            <span className="h-4 w-px bg-rule" />
-            <button type="button" onClick={onHighlight} className={ACTION}>
-              <Highlighter className="h-3.5 w-3.5" aria-hidden />
-              {t("highlight")}
-            </button>
-            <button type="button" onClick={onNote} className={ACTION}>
-              <NotebookPen className="h-3.5 w-3.5" aria-hidden />
-              {t("not")}
-            </button>
-            <button type="button" onClick={onCard} className={ACTION}>
-              <SquareStack className="h-3.5 w-3.5" aria-hidden />
-              {t("karta_ekle")}
-            </button>
-          </>
-        )}
-      </div>
-    </div>
+    <ReaderFloatingToolbar x={selection.x} y={selection.y} label={t("secim_aksiyonlari")} onClose={onClose}>
+      <button type="button" onClick={onAsk} className={TOOLBAR_ACTION}>
+        <Sparkles className="h-3.5 w-3.5" aria-hidden />
+        {t("bunu_sor")}
+        <Kbd className="ml-1">⌘⇧A</Kbd>
+      </button>
+      <span className="h-4 w-px bg-rule" />
+      <button type="button" onClick={onHighlight} className={TOOLBAR_ACTION}>
+        <Highlighter className="h-3.5 w-3.5" aria-hidden />
+        {t("highlight")}
+      </button>
+      <button type="button" onClick={onNote} className={TOOLBAR_ACTION}>
+        <NotebookPen className="h-3.5 w-3.5" aria-hidden />
+        {t("not")}
+      </button>
+      <button type="button" onClick={onCard} className={TOOLBAR_ACTION}>
+        <SquareStack className="h-3.5 w-3.5" aria-hidden />
+        {t("karta_ekle")}
+      </button>
+    </ReaderFloatingToolbar>
   );
 }

@@ -100,18 +100,28 @@ function buildHeadingCandidates(chunk: ChunkRecord): HeadingCandidate[] {
   const textCandidates = extractHeadingsFromText(
     balanceCodeFences(chunk.text.replace(/\r\n/g, "\n")),
   );
+  const section = chunk.section ?? "";
+  // The repeated heading appears under the name the section got, in its own place.
+  const renamed = textCandidates.find((candidate) => tellsApart(section, candidate.label));
   const textLabels = new Set(
     textCandidates.map((candidate) => normalizeOutlineLabel(cleanOutlineLabel(candidate.label))),
   );
   const metadataCandidates = [
-    ...(chunk.section ? [{ label: chunk.section, level: 1 as const }] : []),
-    ...(chunk.headings ?? []).map((heading) => ({ label: heading, level: 2 as const })),
+    ...(section && !renamed ? [{ label: section, level: 1 as const }] : []),
+    ...(chunk.headings ?? []).filter((heading) => !tellsApart(section, heading)).map((heading) => ({ label: heading, level: 2 as const })),
   ].filter((candidate) => {
     const key = normalizeOutlineLabel(cleanOutlineLabel(candidate.label));
     return key && !textLabels.has(key);
   });
 
+  if (renamed) renamed.label = section;
   return [...textCandidates, ...metadataCandidates];
+}
+
+/** Slides and e-book chapters that repeat a heading get sections named `Summary (Light)`. */
+function tellsApart(section: string, heading: string): boolean {
+  const label = normalizeOutlineLabel(cleanOutlineLabel(heading));
+  return section.endsWith(")") && label !== "" && normalizeOutlineLabel(section).startsWith(`${label} `);
 }
 
 function extractHeadingsFromText(text: string): HeadingCandidate[] {

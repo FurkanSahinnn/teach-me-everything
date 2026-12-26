@@ -39,7 +39,8 @@ test.describe("notebook happy-path — PDF upload → chat Q&A with citation", (
     await expect(
       page.getByText(/^(ready|hazır)$/i).first(),
     ).toBeVisible({ timeout: 120_000 });
-    expect(mocks.embedHits()).toBeGreaterThanOrEqual(1);
+    // A source is ready to read before its embedding starts.
+    await expect.poll(() => mocks.embedHits(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
 
     // The upload modal stays open after ingest finishes — close it so the
     // source-list link underneath is clickable.

@@ -4,6 +4,7 @@ import type { WebCitation } from "@/lib/ai/web-search/types";
 export type SourceType =
   | "pdf"
   | "docx"
+  | "pptx"
   | "epub"
   | "md"
   | "txt"
@@ -141,6 +142,15 @@ export type ChunkRecord = {
   createdAt: number;
 };
 
+/** Part of a highlight on a PDF page, as fractions of the page at rotation 0. */
+export type PdfHighlightRect = {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type HighlightRecord = {
   id: string;
   sourceId: string;
@@ -151,6 +161,12 @@ export type HighlightRecord = {
   color: string;
   spanStart: number;
   spanEnd: number;
+  /**
+   * Only on highlights made on the original PDF: where they are drawn there.
+   * Such a highlight has a `chunkId` only if its text was found in the chunk.
+   * Optional and not indexed, so no schema version bump.
+   */
+  pdfRects?: PdfHighlightRect[] | undefined;
   createdAt: number;
   updatedAt: number;
 };

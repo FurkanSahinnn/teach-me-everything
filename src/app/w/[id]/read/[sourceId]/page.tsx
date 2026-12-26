@@ -10,9 +10,11 @@ import { useStableCallback } from "@/lib/ai/runners/use-stable-callback";
 import { parseJsonToolUseFromText } from "@/lib/ai/providers/tool-translator";
 import { addCitationAsSource } from "@/components/notebook/citation-to-source";
 import { ReaderOutline } from "@/components/notebook/ReaderOutline";
+import { ReaderHighlightsButton } from "@/components/highlights/HighlightEntryPoints";
 import { ReaderSelectionToolbar } from "@/components/notebook/ReaderSelectionToolbar";
 import { applyHighlights } from "@/components/notebook/reader-highlights";
 import { usePreparedDraft } from "@/components/notebook/use-prepared-draft";
+import { useRoomForComposer } from "@/components/notebook/use-room-for-composer";
 import { useStickToBottom } from "@/components/notebook/use-stick-to-bottom";
 
 import {
@@ -42,6 +44,7 @@ import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MarkdownPreview } from "@/components/markdown/MarkdownPreview";
+import { GrowingTextarea } from "@/components/ui/GrowingTextarea";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { AppShell } from "@/components/shell/AppShell";
 import { TweaksPanel } from "@/components/shell/TweaksPanel";
@@ -107,6 +110,7 @@ import {
   SaveJournalEntryModal,
   type SaveJournalEntryDraft,
 } from "@/components/study/SaveJournalEntryModal";
+import { ingestErrorText } from "@/lib/ingest/document-error";
 import type { StudySourceRef } from "@/lib/study/types";
 import { useToast } from "@/components/ui/Toast";
 import {
@@ -166,7 +170,7 @@ const ReaderNotesPanel = dynamic(() =>
 
 const STATUS_COPY: Record<IngestStatus, { tr: string; en: string; tone: "info" | "warn" | "err" | "ok" }> = {
   pending: { tr: "Yükleme sırasında", en: "Waiting to be read", tone: "info" },
-  parsing: { tr: "PDF ayrıştırılıyor", en: "Parsing PDF", tone: "info" },
+  parsing: { tr: "Dosya okunuyor", en: "Reading the file", tone: "info" },
   chunking: { tr: "Bölümlere ayrılıyor", en: "Splitting", tone: "info" },
   ready: { tr: "Hazır", en: "Ready", tone: "ok" },
   error: { tr: "Dosya okunamadı", en: "Could not read file", tone: "err" },
@@ -1593,7 +1597,7 @@ function ReaderPanel({
   const lazyChunkLayout = chunks.length > 50;
   const articleRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (articleRef.current) applyHighlights(articleRef.current, highlights);
+    if (articleRef.current) applyHighlights(articleRef.current, highlights, chunks);
   }, [highlights, chunks]);
   const jumpToAnchor = (targetId: string) => {
     const scroll = () => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1628,7 +1632,7 @@ function ReaderPanel({
                 <>
                   <span>·</span>
                   <span>
-                    {pick(`${source.pageCount} sayfa`, `${source.pageCount} pages`)}
+                    {source.pageCount} {source.type === "pptx" ? pick("slayt", "slides") : pick("sayfa", "pages")}
                   </span>
                 </>
               ) : null}
@@ -1671,6 +1675,12 @@ function ReaderPanel({
             />
           ) : null}
           <TweaksPanel readerWidth={readerWidth} onReaderWidthChange={(textWidth) => onViewChange({ textWidth })} />
+          <ReaderHighlightsButton
+            workspaceId={workspaceId}
+            sourceId={source.id}
+            count={highlights.length}
+            onJump={(chunkId) => jumpToAnchor(`chunk-${chunkId}`)}
+          />
           <ReaderOutline
             chunks={chunks}
             highlights={highlights}
@@ -1704,7 +1714,7 @@ function ReaderPanel({
             {source.ingestStatus !== "ready" ? (
               <StatusBanner
                 status={source.ingestStatus}
-                errorMessage={source.errorMessage}
+                errorMessage={source.errorMessage && ingestErrorText(source.errorMessage, pick)}
                 pick={pick}
               />
             ) : null}
@@ -1783,6 +1793,8 @@ function ReaderPanel({
           ) : (
             <PdfViewer
               blob={blob}
+              highlights={highlights}
+              chunks={chunks}
               pick={pick}
               initialView={readerView.pdf}
               onViewChange={savePdfView}
@@ -1990,6 +2002,7 @@ function ChatPanel({
   }, [messages]);
 
   const { ref: listRef, onScroll, follow } = useStickToBottom(messages);
+  useRoomForComposer(listRef, composerRef);
   // Bubbles are memoized without comparing callbacks, so these must stay
   // stable and always reach the current ones.
   const jumpCitation = useStableCallback(onJumpCitation);
@@ -2176,9 +2189,10 @@ function ChatPanel({
             e.preventDefault();
             sendWithQuote();
           }}
-          className="flex items-end gap-2 rounded-lg border border-rule bg-paper p-2 transition-colors focus-within:border-ink-5"
+          // A text too long to fit beside the button takes the full width, with the button below.
+          className="flex flex-wrap items-end justify-end gap-2 rounded-lg border border-rule bg-paper p-2 transition-colors focus-within:border-ink-5 max-md:scroll-mb-28"
         >
-          <textarea
+          <GrowingTextarea
             ref={composerRef}
             aria-label={t("bir_sey_sor")}
             value={draft}
@@ -2201,10 +2215,11 @@ function ChatPanel({
                   )
                 : t("bir_sey_sor")
             }
-            // Grows with the text, so a prepared question can be read before it is sent.
-            rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
             disabled={inputDisabled && !isStreaming}
-            className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-[13.5px] outline-none placeholder:text-ink-4 disabled:cursor-not-allowed disabled:text-ink-4"
+            // Only a text moves the button: a long placeholder wraps beside it.
+            wrapperClassName={draft ? "grow" : "flex-1"}
+            // Lower in a low window, so that some of the chat stays in view.
+            className="min-h-[48.5px] max-h-[clamp(3.5rem,100dvh-30rem,40dvh)] bg-transparent px-2 py-1 text-[13.5px] outline-none placeholder:text-ink-4 disabled:cursor-not-allowed disabled:text-ink-4"
           />
           {isBusy ? (
             <Button
