@@ -22,7 +22,7 @@ type Relations = Map<string, { type: string; path: string }>;
 /** Repeated on every slide by the template; it is not part of the lecture. */
 const FURNITURE = new Set(["sldNum", "dt", "ftr", "hdr"]);
 const TITLES = new Set(["title", "ctrTitle"]);
-const MONOSPACE = /mono|courier|consolas|menlo|monaco|fira code|source code|inconsolata/i;
+const MONOSPACE = /mono(?!type)|courier|consolas|menlo|monaco|fira code|source code|inconsolata/i;
 
 export function readPptx(
   bytes: Uint8Array,

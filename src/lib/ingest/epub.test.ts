@@ -54,6 +54,19 @@ describe("EPUB 3", () => {
     expect(Object.keys(readEpub(epub({ ...book, metadata: "<dc:title>Unknown</dc:title><dc:creator/>" })))).toEqual(["chunks"]);
   });
 
+  it("tells repeated section names apart, because citations name the section", () => {
+    const part = (title: string) => chapter(`<h1>${title}</h1><p>${"Cümle. ".repeat(400)}</p><h2>Özet</h2><p>${"Kısa. ".repeat(3_000)}</p>`);
+    const { chunks } = readEpub(epub({
+      items: { a: ["a.xhtml"], b: ["b.xhtml"], c: ["c.xhtml"], d: ["d.xhtml"] },
+      spine: spine("a", "b", "c", "d"),
+      files: { "a.xhtml": part("Işık"), "b.xhtml": part("Ses"), "c.xhtml": part("Ses"), "d.xhtml": chapter("<h1>Sözlük</h1><p>a</p>") },
+    }));
+    const sections = [...new Set(chunks.map((c) => c.section))];
+    expect(sections).toEqual(["Işık", "Özet (Işık)", "Ses", "Özet (Ses)", "Ses (2)", "Özet (Ses) (2)", "Sözlük"]);
+    // A long section is still one section.
+    expect(chunks.filter((c) => c.section === "Özet (Işık)").length).toBeGreaterThan(1);
+  });
+
   it("continues the previous chapter in a file without a title", () => {
     const { chunks } = readEpub(epub({
       items: { a: ["a.xhtml"], b: ["b.xhtml"] },

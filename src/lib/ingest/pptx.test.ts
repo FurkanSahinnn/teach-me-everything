@@ -120,6 +120,11 @@ describe("text", () => {
     expect(only(shape("title", para("K")) + shape(null, line("def f(*a):") + line("    return a")))).toBe("## K\n\n```\ndef f(*a):\n    return a\n```");
   });
 
+  it("does not take the script font Monotype Corsiva for a monospaced one", () => {
+    const item = (text: string) => `<a:p><a:r><a:rPr><a:latin typeface="Monotype Corsiva"/></a:rPr><a:t>${text}</a:t></a:r></a:p>`;
+    expect(only(shape("title", para("K")) + shape("", item("bir") + item("iki")))).not.toContain("```");
+  });
+
   it("escapes what Markdown would swallow", () => {
     expect(only(shape("title", para("# Diyez")) + shape(null, para("**kwargs ve ![x](http://izle.test/a.png) &lt;b&gt;") + para("---"))))
       .toBe("## \\# Diyez\n\n\\*\\*kwargs ve !\\[x](http://izle.test/a.png) <b>\n\n\\---");

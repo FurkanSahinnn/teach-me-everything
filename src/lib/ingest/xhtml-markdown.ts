@@ -73,13 +73,13 @@ export function xhtmlToMarkdown(root: XmlNode): string[] {
   }
 
   function list(node: XmlNode, depth: number): string[] {
-    let number = Number.parseInt(node.attrs.start ?? "", 10) || 1;
+    let number = integer(node.attrs.start) ?? 1;
     const items: string[] = [];
     for (const item of elements(node)) {
       if (isSkipped(item)) continue;
       const parts = blocks(item, depth + 1);
       if (!parts.length) continue;
-      number = Number.parseInt(item.attrs.value ?? "", 10) || number;
+      number = integer(item.attrs.value) ?? number;
       const text = parts.reduce((all, part) => `${all}${/^(?:- |\d+\. )/.test(part) ? "\n" : "\n\n"}${part}`);
       items.push(listItem(node.name === "ol" ? `${Math.max(0, number)}.` : "-", text));
       number += 1;
@@ -174,8 +174,13 @@ export function xhtmlToMarkdown(root: XmlNode): string[] {
   return blocks(root, 0);
 }
 
+function integer(text: string | undefined): number | undefined {
+  const value = Number.parseInt(text ?? "", 10);
+  return Number.isNaN(value) ? undefined : value;
+}
+
 const isSkipped = (node: XmlNode): boolean =>
-  SKIPPED.has(node.name) || "hidden" in node.attrs || /\bpagebreak\b/.test(node.attrs["epub:type"] ?? "");
+  SKIPPED.has(node.name) || "hidden" in node.attrs || /\b(?:doc-)?pagebreak\b/.test(`${node.attrs["epub:type"] ?? ""} ${node.attrs.role ?? ""}`);
 
 const preformatted = (node: XmlNode): string =>
   node.children.map((item) => (typeof item === "string" ? item : item.name === "br" ? "\n" : isSkipped(item) ? "" : preformatted(item))).join("");

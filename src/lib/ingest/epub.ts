@@ -77,16 +77,44 @@ export function readEpub(
 
   // Chapters start a chunk of their own. A chapter number is no page number, so
   // `page` is dropped and the chapter title carried in `section` says where a passage is from.
-  const chunks = chapters
-    .flatMap((pages) => chunkPages({ pages, format: "markdown" }))
-    .map((chunk, index) => {
+  const chunks = chapters.flatMap((pages, chapter) =>
+    chunkPages({ pages, format: "markdown" }).map((chunk) => {
       const headings = chunk.headings?.map(plainHeading);
       const section = chunk.section === undefined ? headings?.[0] : plainHeading(chunk.section);
-      return { ...chunk, index, page: undefined, section, headings };
-    });
+      return { ...chunk, chapter, page: undefined, section, headings };
+    }));
   if (chunks.length === 0) throw new DocumentError("document_no_text");
 
-  return { ...metadata(child(pack, "metadata")), chunks };
+  return { ...metadata(child(pack, "metadata")), chunks: withUniqueSections(chunks) };
+}
+
+/**
+ * Citations name a section, and "Summary" in every chapter would always lead to
+ * the first one. A repeated name carries its chapter's title, or else a number.
+ */
+function withUniqueSections(chunks: (ChunkerOutput[number] & { chapter: number })[]): ChunkerOutput {
+  // A long section fills several chunks in a row and stays one section.
+  const starts = chunks.map(({ chapter, section }, i) => chunks[i - 1]?.chapter !== chapter || chunks[i - 1]?.section !== section);
+  const uses = new Map<string | undefined, number>();
+  chunks.forEach(({ section }, i) => starts[i] && uses.set(section, (uses.get(section) ?? 0) + 1));
+  const taken = new Set([...uses].filter(([, count]) => count === 1).map(([section]) => section));
+  const titles = new Map<number, string | undefined>();
+  let name: string | undefined;
+  return chunks.map(({ chapter, ...chunk }, index) => {
+    const { section } = chunk;
+    if (!titles.has(chapter)) titles.set(chapter, chunk.headings?.[0] ?? section);
+    if (starts[index]) {
+      name = section;
+      if (section && uses.get(section)! > 1) {
+        const title = titles.get(chapter);
+        const base = title && title !== section ? `${section} (${title})` : section;
+        name = base;
+        for (let n = 2; taken.has(name); n += 1) name = `${base} (${n})`;
+        taken.add(name);
+      }
+    }
+    return { ...chunk, index, section: name };
+  });
 }
 
 function readingOrder(pack: XmlNode, spine: XmlNode, manifest: Map<string, Item>, opfPath: string): string[] {

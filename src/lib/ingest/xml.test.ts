@@ -22,6 +22,20 @@ describe("parseXml", () => {
     expect(descendants(root, "script")[0]?.children).toEqual([]);
   });
 
+  it("closes paragraphs, items and cells that a book leaves open", () => {
+    const names = (source: string, inside: string) =>
+      child(parseXml(source, { html: true }), inside)!.children.map((item) => (typeof item === "string" ? item : textOf(item)));
+    expect(names(`<body>${"<p>a".repeat(1_000)}</body>`, "body")).toHaveLength(1_000);
+    expect(names("<ul><li>a<ul><li>b<li>c</ul><li>d</ul>", "ul")).toEqual(["abc", "d"]);
+    expect(names("<table><tr><td>a<td>b<tr><td>c</table>", "table")).toEqual(["ab", "c"]);
+    expect(names("<dl><dt>a<dd>b<dt>c</dl>", "dl")).toEqual(["a", "b", "c"]);
+    expect(names("<body><p>a<b>b<h2>c</h2>d</body>", "body")).toEqual(["ab", "c", "d"]);
+  });
+
+  it("keeps the text of a book nested too deeply", () => {
+    expect(textOf(parseXml(`${"<div>a".repeat(1_000)}son`, { html: true }))).toBe(`${"a".repeat(1_000)}son`);
+  });
+
   it("keeps Office elements named like void HTML elements open", () => {
     expect(textOf(child(parseXml("<br><x>a</x></br>"), "br")!)).toBe("a");
   });

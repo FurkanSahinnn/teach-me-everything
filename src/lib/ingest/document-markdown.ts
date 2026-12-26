@@ -96,13 +96,19 @@ const RAISED = "0123456789+-=()ni";
 const SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ";
 const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎";
 
+/** The text in raised or lowered characters, if they all exist. */
+function shifted(value: string, kind: "sup" | "sub"): string | undefined {
+  const target = kind === "sup" ? SUPERSCRIPT : SUBSCRIPT;
+  const mapped = [...value].map((letter) => target[RAISED.indexOf(letter)]);
+  return mapped.every((letter) => letter !== undefined) ? mapped.join("") : undefined;
+}
+
 /** `10` + `5` raised must not become `105`. */
 export function script(text: string, kind: "sup" | "sub"): string {
   const value = text.trim().replaceAll("−", "-");
   if (!value) return "";
-  const target = kind === "sup" ? SUPERSCRIPT : SUBSCRIPT;
-  const mapped = [...value].map((letter) => target[RAISED.indexOf(letter)]);
-  if (mapped.every((letter) => letter !== undefined)) return mapped.join("");
+  const mapped = shifted(value, kind);
+  if (mapped) return mapped;
   // `1st`, `Mme`, and footnote marks such as `[3]` read fine on the line.
   if (kind === "sup" && (/^\p{L}{2,}$/u.test(value) || !/^[\p{L}\p{N}+-]/u.test(value))) return text;
   return (kind === "sup" ? "^" : "_") + group(value);
@@ -110,45 +116,128 @@ export function script(text: string, kind: "sup" | "sub"): string {
 
 const group = (text: string): string => (/^[\p{L}\p{N}.]*$/u.test(text) ? text : `(${text})`);
 
+// Marks inside a formula: whether a fraction needs brackets, or an exponent a
+// space after it, depends on the neighbours it gets later.
+const FRACTION = "\uFDD9";
+const FRACTION_END = "\uFDDA";
+const SCRIPT_END = "\uFDDB";
+const FACTOR_BEFORE = /[\p{L}\p{N}\p{M})\]/\uFDDA\uFDDB]/u;
+const FACTOR_AFTER = /[\p{L}\p{N}\p{M}([√∛∜^_⁺⁻⁼⁽₊₋₌₍!/\uFDD9]/u;
+
 /** Office math and MathML written on one line: `(a+b)/2`, `√(x)`, `x²`. */
 export function formulaText(node: XmlNode): string {
+  const chars = [...writeFormula(node)];
+  const out = [...chars];
+  const open: number[] = [];
+  chars.forEach((char, at) => {
+    const next = chars[at + 1] ?? "";
+    if (char === FRACTION) open.push(at);
+    else if (char === SCRIPT_END) out[at] = /[\p{L}\p{Nd}]/u.test(next) ? " " : "";
+    else if (char === FRACTION_END) {
+      const start = open.pop()!;
+      const factor = FACTOR_BEFORE.test(chars[start - 1] ?? "") || FACTOR_AFTER.test(next);
+      out[start] = factor ? "(" : "";
+      out[at] = factor ? ")" : "";
+    }
+  });
+  return out.join("");
+}
+
+/** Bare only if nothing after it could be read as belonging to it, or the other way round. */
+const single = (text: string): string =>
+  (/^(?:[\p{Nd}.,]+|\p{L}\p{M}*|\([^()]*\))$/u.test(text) ? text : `(${text})`);
+
+function raise(text: string, kind: "sup" | "sub"): string {
+  const value = text.replaceAll("−", "-");
+  // Primes and stars are raised by themselves.
+  if (!value || (kind === "sup" && /^[′″‴'*†‡°]+$/.test(value))) return value;
+  return shifted(value, kind) ?? `${kind === "sup" ? "^" : "_"}${single(value)}${SCRIPT_END}`;
+}
+
+/** Accents as Office math (combining) and MathML (mostly spacing) write them. */
+const ACCENTS: [marks: string, combining: string, name: string][] = [
+  ["\u0305\u0304¯‾―", "\u0305", "bar"],
+  ["\u0302^ˆ", "\u0302", "hat"],
+  ["\u0303~˜", "\u0303", "tilde"],
+  ["\u20D7→⃑⇀", "\u20D7", "vec"],
+  ["\u0307˙.", "\u0307", "dot"],
+  ["\u0308¨", "\u0308", "ddot"],
+];
+
+function accented(base: string, mark: string): string | undefined {
+  const [, combining, name] = ACCENTS.find(([marks]) => mark && marks.includes(mark)) ?? [];
+  if (!combining) return /^\p{M}$/u.test(mark) ? base + mark : undefined;
+  return /^\p{L}\p{M}*$/u.test(base) ? base + combining : `${name}(${base})`;
+}
+
+function root(base: string, degree: string): string {
+  const sign = { "": "√", "2": "√", "3": "∛", "4": "∜" }[degree];
+  return sign ? `${sign}(${base})` : `(${base})^(1/${single(degree)})`;
+}
+
+function writeFormula(node: XmlNode): string {
+  const mathml = node.name.startsWith("m");
   const part = (name: string, index: number): string => {
-    const found = child(node, name) ?? (node.name.startsWith("m") ? elements(node)[index] : undefined);
-    return found ? formulaText(found).trim() : "";
+    const found = child(node, name) ?? (mathml ? elements(node)[index] : undefined);
+    return found ? writeFormula(found).trim() : "";
   };
+  const setting = (name: string): string | undefined => child(child(node, `${node.name}Pr`), name)?.attrs["m:val"];
   switch (node.name) {
     case "f":
-    case "mfrac":
-      return `${group(part("num", 0))}/${group(part("den", 1))}`;
+    case "mfrac": {
+      const [above, below] = [part("num", 0), part("den", 1)];
+      return `${FRACTION}${group(above)}/${single(below)}${FRACTION_END}`;
+    }
     case "sSup":
     case "msup":
-      return part("e", 0) + script(part("sup", 1), "sup");
+      return part("e", 0) + raise(part("sup", 1), "sup");
     case "sSub":
     case "msub":
-      return part("e", 0) + script(part("sub", 1), "sub");
+      return part("e", 0) + raise(part("sub", 1), "sub");
     case "sSubSup":
     case "msubsup":
     case "munderover":
-      return part("e", 0) + script(part("sub", 1), "sub") + script(part("sup", 2), "sup");
-    case "nary": {
-      const symbol = child(child(node, "naryPr"), "chr")?.attrs["m:val"] ?? "∫";
-      return `${symbol}${script(part("sub", 0), "sub")}${script(part("sup", 1), "sup")} ${part("e", 2)}`;
+      return part("e", 0) + raise(part("sub", 1), "sub") + raise(part("sup", 2), "sup");
+    case "limLow":
+    case "munder":
+      return part("e", 0) + raise(part("lim", 1), "sub");
+    case "limUpp":
+    case "mover": {
+      const [base, above] = [part("e", 0), part("lim", 1)];
+      return accented(base, above) ?? base + raise(above, "sup");
     }
+    case "acc":
+      return accented(part("e", 0), setting("chr") ?? "\u0302") ?? part("e", 0);
+    case "bar":
+      return setting("pos") === "top" ? accented(part("e", 0), "\u0305")! : `underline(${part("e", 0)})`;
+    case "func": {
+      const argument = part("e", 1);
+      return `${part("fName", 0)}${argument.startsWith("(") ? "" : " "}${argument}`;
+    }
+    case "nary":
+      return `${setting("chr") ?? "∫"}${raise(part("sub", 0), "sub")}${raise(part("sup", 1), "sup")} ${part("e", 2)}`;
     case "rad":
+      return root(part("e", 0), part("deg", 0));
     case "msqrt":
-      return `√(${node.name === "rad" ? part("e", 0) : elements(node).map(formulaText).join("")})`;
+      return root(elements(node).map(writeFormula).join(""), "");
+    case "mroot":
+      return root(part("e", 0), part("deg", 1));
     case "d":
-      return `(${elements(node, "e").map(formulaText).join(", ")})`;
+      return `${setting("begChr") ?? "("}${elements(node, "e").map(writeFormula).join(setting("sepChr") ?? "|")}${setting("endChr") ?? ")"}`;
+    case "mfenced":
+      return `${node.attrs.open ?? "("}${elements(node).map(writeFormula).join(node.attrs.separators ?? ",")}${node.attrs.close ?? ")"}`;
+    case "eqArr":
+      return elements(node, "e").map(writeFormula).join("; ");
     case "annotation":
     case "annotation-xml":
       return "";
     case "mr":
     case "mtr":
-      return `${elements(node).map(formulaText).filter(Boolean).join(", ")}; `;
+      return `${elements(node).map(writeFormula).filter(Boolean).join(", ")}; `;
     default:
       return node.name.endsWith("Pr")
         ? ""
-        : node.children.map((item) => (typeof item === "string" ? cleanText(item).trim() : formulaText(item))).join("");
+        : node.children.map((item) => (typeof item === "string" ? cleanText(item).trim() : writeFormula(item))).join("");
   }
 }
 

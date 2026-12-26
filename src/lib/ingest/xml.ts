@@ -21,6 +21,17 @@ const MAX_DEPTH = 200;
 
 const HTML_VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 const HTML_RAW = new Set(["script", "style"]);
+const BLOCKS = ["address", "article", "aside", "blockquote", "center", "div", "dl", "fieldset", "figure", "footer", "form",
+  "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "main", "nav", "ol", "p", "pre", "section", "table", "ul"];
+/** End tags HTML lets an author leave out: what a start tag closes, and how far out it may look for it. */
+const HTML_CLOSES = new Map<string, { open: readonly string[]; until: readonly string[] }>([
+  ...BLOCKS.map((name) => [name, { open: ["p"], until: ["table", "td", "th", "caption"] }] as const),
+  ["li", { open: ["li"], until: ["ul", "ol", "table"] }],
+  ...["dt", "dd"].map((name) => [name, { open: ["dt", "dd"], until: ["dl", "table"] }] as const),
+  ...["td", "th"].map((name) => [name, { open: ["td", "th"], until: ["tr", "table"] }] as const),
+  ["tr", { open: ["tr"], until: ["table"] }],
+  ...["thead", "tbody", "tfoot"].map((name) => [name, { open: ["thead", "tbody", "tfoot"], until: ["table"] }] as const),
+]);
 const NAME = /[^\s/>]+/y;
 const ATTRIBUTE = /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/y;
 
@@ -102,6 +113,13 @@ export function parseXml(source: string, { html = false }: { html?: boolean } = 
     }
     at += 1;
 
+    const closes = html ? HTML_CLOSES.get(name) : undefined;
+    for (let i = stack.length - 1; closes && i > 0 && !closes.until.includes(stack[i]!.name); i -= 1) {
+      if (!closes.open.includes(stack[i]!.name)) continue;
+      stack.length = i;
+      break;
+    }
+
     nodes += 1;
     if (nodes > MAX_NODES) throw new DocumentError("document_too_large");
     stack[stack.length - 1]!.children.push(node);
@@ -111,7 +129,11 @@ export function parseXml(source: string, { html = false }: { html?: boolean } = 
       at = end < 0 ? source.length : after(">", end);
       continue;
     }
-    if (stack.length >= MAX_DEPTH) throw new DocumentError("document_broken");
+    if (stack.length >= MAX_DEPTH) {
+      // A book is still readable with its innermost elements side by side.
+      if (html) continue;
+      throw new DocumentError("document_broken");
+    }
     stack.push(node);
   }
   return root;

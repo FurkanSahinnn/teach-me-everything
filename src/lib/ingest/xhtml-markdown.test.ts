@@ -39,6 +39,15 @@ describe("xhtmlToMarkdown", () => {
       .toBe("# Bölüm\n\nmetin");
   });
 
+  it("counts from zero when the book does", () => {
+    expect(convert('<ol start="0"><li>a</li><li>b</li></ol>')).toBe("0. a\n1. b");
+    expect(convert('<ol><li value="0">a</li><li>b</li></ol>')).toBe("0. a\n1. b");
+  });
+
+  it("leaves out page numbers of the printed book, however they are marked", () => {
+    expect(convert('<p>one <span role="doc-pagebreak" id="p12">12</span>two</p>')).toBe("one two");
+  });
+
   it("keeps formulas", () => {
     expect(convert('<p>E = mc<sup>2</sup>, H<sub>2</sub>O, x<sup>k+1</sup>, 1<sup>st</sup>, 1923<a epub:type="noteref">4</a></p>')).toBe("E = mc², H₂O, x^(k+1), 1st, 1923⁴");
     expect(convert('<p><math><semantics><mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">\\frac{a*b}{2}</annotation></semantics></math> ve <math><mfrac><mi>a</mi><mrow><mi>b</mi><mo>+</mo><mn>1</mn></mrow></mfrac></math></p>'))

@@ -86,6 +86,16 @@ it("takes the surroundings of the occurrence that was marked", () => {
   expect(placed?.context).not.toContain("fast");
 });
 
+it("finds PDF text whose line ends the reader joined", () => {
+  const text = "An exam-\nple of well known method, and more.";
+  const [placed] = placeHighlights([
+    mark("h", "example of well known method", { chunkId: "a", spanStart: 3, spanEnd: text.indexOf(",") }),
+  ], [chunk("a", 0, text)]);
+  expect(placed?.context).toBe(text);
+  const [searched] = placeHighlights([mark("h", "example of well known method")], [chunk("a", 0, text)]);
+  expect(searched?.context).toBe(text);
+});
+
 describe("highlightMaterial", () => {
   it("numbers the passages and marks which part is highlighted", () => {
     const placed = placeHighlights([

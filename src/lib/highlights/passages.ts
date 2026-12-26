@@ -1,6 +1,7 @@
 import { highlightPassageText } from "@/lib/ai/prompts/highlights";
 import type { ChunkRecord, HighlightRecord, SourceType } from "@/lib/db/types";
 import { stripMarkdownHeading } from "@/lib/reader/markdown";
+import { charEnd, foldText, type FoldedText } from "@/lib/reader/quote-match";
 import { linkToChunks } from "@/lib/study/chunk-ref";
 import { pageLabel } from "@/lib/study/page-label";
 
@@ -19,27 +20,18 @@ export type PlacedHighlight = {
 };
 
 type Span = { start: number; end: number };
-type Flat = { text: string; origin: number[] };
 
-/** Text without white space and inline markdown marks: a selection holds rendered text. */
-function flatten(text: string): Flat {
-  let flat = "";
-  const origin: number[] = [];
-  for (let i = 0; i < text.length; i += 1) {
-    if (/[\s*_`]/.test(text[i]!)) continue;
-    flat += text[i];
-    origin.push(i);
+/** Text to compare: a selection holds rendered text, without inline markdown marks. */
+const flatten = (text: string): FoldedText => foldText(text.replace(/[*_`]/g, " "));
+
+function findSpan(chunk: ChunkRecord, highlight: HighlightRecord, flat: FoldedText, needle: string): Span | undefined {
+  // The stored place tells repeated text apart.
+  if (chunk.id === highlight.chunkId && highlight.spanEnd > highlight.spanStart) {
+    return { start: highlight.spanStart, end: highlight.spanEnd };
   }
-  return { text: flat, origin };
-}
-
-/** `near` is the stored start: it tells repeated text apart. */
-function findSpan(flat: Flat, needle: string, near: number): Span | undefined {
-  if (!needle) return undefined;
-  const stored = flat.origin.findIndex((offset) => offset >= near);
-  const from = flat.text.startsWith(needle, stored) ? stored : flat.text.indexOf(needle);
+  const from = needle ? flat.flat.indexOf(needle) : -1;
   if (from < 0) return undefined;
-  return { start: flat.origin[from]!, end: flat.origin[from + needle.length - 1]! + 1 };
+  return { start: flat.origin[from]!, end: charEnd(chunk.text, flat.origin[from + needle.length - 1]!) };
 }
 
 function contextAround(text: string, span: Span): string | undefined {
@@ -62,21 +54,21 @@ export function placeHighlights(
   chunks: readonly ChunkRecord[],
 ): PlacedHighlight[] {
   const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
-  const flats = new Map<string, Flat>();
-  const flatOf = (chunk: ChunkRecord): Flat => {
+  const flats = new Map<string, FoldedText>();
+  const flatOf = (chunk: ChunkRecord): FoldedText => {
     const known = flats.get(chunk.id) ?? flatten(chunk.text);
     flats.set(chunk.id, known);
     return known;
   };
 
   const placed = highlights.map((highlight) => {
-    const needle = flatten(highlight.text).text;
+    const needle = flatten(highlight.text).flat;
     let chunk = highlight.chunkId ? byId.get(highlight.chunkId) : undefined;
     if (!chunk && needle) {
-      const matches = chunks.filter((candidate) => flatOf(candidate).text.includes(needle));
+      const matches = chunks.filter((candidate) => flatOf(candidate).flat.includes(needle));
       if (matches.length === 1) chunk = matches[0];
     }
-    const span = chunk ? findSpan(flatOf(chunk), needle, highlight.chunkId === chunk.id ? highlight.spanStart : 0) : undefined;
+    const span = chunk ? findSpan(chunk, highlight, flatOf(chunk), needle) : undefined;
     const context = chunk && span ? contextAround(chunk.text, span) : undefined;
     const section = stripMarkdownHeading(chunk?.section ?? chunk?.headings?.[0] ?? "");
     const page = highlight.pdfRects?.[0]?.page ?? chunk?.page;

@@ -2,6 +2,7 @@
 
 import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { ReaderFloatingToolbar, TOOLBAR_ACTION } from "@/components/notebook/ReaderFloatingToolbar";
 import { useToast } from "@/components/ui/Toast";
 import { deleteHighlight } from "@/lib/db/highlights";
@@ -61,7 +62,8 @@ export function PdfHighlightMenu({
   }, [target, close]);
 
   if (!target) return null;
-  return (
+  // Outside the reader's `@container`, which some WebViews make the containing block of `fixed`.
+  return createPortal(
     <ReaderFloatingToolbar x={target.x} y={target.y} label={pick("Vurgu işlemleri", "Highlight actions")} onClose={close}>
       <button
         type="button"
@@ -76,6 +78,7 @@ export function PdfHighlightMenu({
         <X className="h-3.5 w-3.5" aria-hidden />
         {pick("Vurguyu kaldır", "Remove highlight")}
       </button>
-    </ReaderFloatingToolbar>
+    </ReaderFloatingToolbar>,
+    document.body,
   );
 }
