@@ -42,7 +42,9 @@ async function expectDrawnOver(page: Page, place: Place) {
   const mark = page.locator(`[data-page-number="${place.page}"] [data-pdf-highlight] > div`);
   await expect(mark).toHaveCount(1);
   await expect.poll(async () => {
-    const drawn = (await mark.boundingBox())!;
+    const drawn = await mark.boundingBox();
+    // Zooming and rotating draw the page again; for a moment nothing is there.
+    if (!drawn) return Infinity;
     const text = await textBox(page, place);
     return Math.max(...(["x", "y", "width", "height"] as const).map((key) => Math.abs(drawn[key] - text[key])));
   }).toBeLessThan(2);

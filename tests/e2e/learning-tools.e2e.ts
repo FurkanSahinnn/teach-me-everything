@@ -180,7 +180,7 @@ test("a wrong answer leads back to its passage and to an unsent question for the
 
   await start();
   await page.getByRole("button", { name: /hatamı açıkla|explain my mistake/i }).click();
-  await expect(page).toHaveURL(/\/read\/learning-source-A\?tab=chat/);
+  await expect(page).toHaveURL(/\/read\/learning-source-A\/?\?tab=chat/);
   const composer = page.getByRole("textbox", { name: /bir şey sor|ask/i });
   await expect(composer).toHaveValue(/What does the excerpt describe\?[\s\S]*A recipe[\s\S]*A design/);
   await expect(composer).toBeFocused();
@@ -217,7 +217,7 @@ test("a highlight becomes a quiz question that leads back to it", async ({ page 
   await expect(page.getByRole("dialog").getByText("Design excerpt from source A.")).toBeVisible();
   await page.getByRole("button", { name: /quiz oluştur|create quiz/i }).click();
   await page.getByRole("button", { name: /\d+ (soru üret|questions?)|generate \d+/i }).click();
-  await page.waitForURL(/\/quiz\?session=/);
+  await page.waitForURL(/\/quiz\/?\?session=/);
   await page.getByRole("radio", { name: "An excerpt" }).click();
   await page.getByRole("button", { name: /yanıtı kontrol et|check answer/i }).click();
   await expect(page.getByRole("link", { name: /kaynakta aç|open in source/i })).toHaveAttribute("href", /chunk=learning-chunk-A$/);

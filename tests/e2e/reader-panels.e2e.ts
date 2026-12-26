@@ -82,7 +82,7 @@ test("document notes save from the side panel and open in workspace Notes", asyn
   await expect(editor).toContainText("A saved observation");
 
   await page.getByRole("link", { name: /notlar ekranında aç|open in notes/i }).click();
-  await expect(page).toHaveURL(/\/notes\?id=/);
+  await expect(page).toHaveURL(/\/notes\/?\?id=/);
   await expect(editor).toContainText("A saved observation");
   await page.goto(`/w/${workspaceId}/read/${sourceId}?tab=notes`);
   await expect(editor).toContainText("A saved observation");
