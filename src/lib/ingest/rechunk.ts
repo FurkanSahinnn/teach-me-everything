@@ -10,15 +10,19 @@
 // Embeddings do not survive a re-chunk — the rows they hung on are replaced —
 // so every re-chunked source is left as `embeddingStatus: "missing"` for the
 // existing Reembed flow to pick up. Replaced chunk ids invalidate saved chunk
-// links (cards, chats, lessons, analyses and highlights). The settings action
-// explains this before running; never remap by index to unrelated new text.
+// links (cards, chats, lessons and analyses). The settings action explains this
+// before running; never remap by index to unrelated new text. Highlights store
+// their text, so they are linked again when it is found in the same
+// surroundings. The rest keep the old id, which shows nothing in the reading
+// view; a highlight made on the PDF is still drawn there from its own geometry.
 
-import { bulkAddChunks, deleteChunksBySource } from "@/lib/db/chunks";
+import { bulkAddChunks, deleteChunksBySource, listChunksBySource } from "@/lib/db/chunks";
 import { getNote } from "@/lib/db/notes";
 import { db } from "@/lib/db/schema";
 import { getSourceBlob, hasSourceBlob } from "@/lib/db/source-blobs";
 import { listSources, setEmbeddingStatus } from "@/lib/db/sources";
-import type { SourceRecord } from "@/lib/db/types";
+import type { ChunkRecord, SourceRecord } from "@/lib/db/types";
+import { highlightQuote, linkToChunk } from "@/lib/reader/quote-match";
 import { fetchResearchContent } from "@/lib/research/ingest";
 import { resolveResearchCredential } from "@/lib/research/credential";
 import { listResearchProviderIds } from "@/lib/research/providers/registry";
@@ -172,15 +176,16 @@ async function rebuildChunks(
 }
 
 async function replaceChunks(source: SourceRecord, chunks: ChunkerOutput): Promise<void> {
-  await db.transaction("rw", db.chunks, db.sources, async () => {
+  await db.transaction("rw", db.chunks, db.sources, db.highlights, async () => {
     const current = await db.sources.get(source.id);
     if (!current) throw new Error("Source was deleted; rebuild cancelled.");
     if (current.embeddingStatus === "embedding") {
       throw new Error("Wait for embedding to finish before rebuilding this source.");
     }
+    const previous = await listChunksBySource(source.id);
     await deleteChunksBySource(source.id);
     if (chunks.length > 0) {
-      await bulkAddChunks(
+      const added = await bulkAddChunks(
         chunks.map((c) => ({
           sourceId: source.id,
           workspaceId: source.workspaceId,
@@ -192,6 +197,7 @@ async function replaceChunks(source: SourceRecord, chunks: ChunkerOutput): Promi
           headings: c.headings,
         })),
       );
+      await relinkHighlights(source.id, previous, added);
     }
     // Vectors went with the old rows; the Reembed flow rebuilds them. A
     // note-source also forgets its synced hash so the next sync re-embeds
@@ -204,4 +210,13 @@ async function replaceChunks(source: SourceRecord, chunks: ChunkerOutput): Promi
       });
     }
   });
+}
+
+async function relinkHighlights(sourceId: string, previous: ChunkRecord[], added: ChunkRecord[]): Promise<void> {
+  for (const highlight of await db.highlights.where("sourceId").equals(sourceId).toArray()) {
+    const found = highlightQuote(previous, highlight);
+    const link = found && linkToChunk(added, found.quote);
+    // Not an edit by the user, so `updatedAt` stays.
+    if (link) await db.highlights.update(highlight.id, link);
+  }
 }
