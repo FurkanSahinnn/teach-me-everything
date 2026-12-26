@@ -116,13 +116,14 @@ export function script(text: string, kind: "sup" | "sub"): string {
 
 const group = (text: string): string => (/^[\p{L}\p{N}.]*$/u.test(text) ? text : `(${text})`);
 
-// Marks inside a formula: whether a fraction needs brackets, or an exponent a
-// space after it, depends on the neighbours it gets later.
+// Marks inside a formula: whether a fraction needs brackets, or an exponent, a
+// function name or its argument needs a space after it, depends on the
+// neighbours it gets later.
 const FRACTION = "\uFDD9";
 const FRACTION_END = "\uFDDA";
 const SCRIPT_END = "\uFDDB";
-const FACTOR_BEFORE = /[\p{L}\p{N}\p{M})\]/\uFDDA\uFDDB]/u;
-const FACTOR_AFTER = /[\p{L}\p{N}\p{M}([√∛∜^_⁺⁻⁼⁽₊₋₌₍!/\uFDD9]/u;
+/** Next to these, and at the edges, a fraction reads right without brackets. */
+const APART = /^[\s+\-−±∓=<>≤≥≠≈≡∼≅∝→⇒⇔↔∈,;:]?$/;
 
 /** Office math and MathML written on one line: `(a+b)/2`, `√(x)`, `x²`. */
 export function formulaText(node: XmlNode): string {
@@ -132,12 +133,13 @@ export function formulaText(node: XmlNode): string {
   chars.forEach((char, at) => {
     const next = chars[at + 1] ?? "";
     if (char === FRACTION) open.push(at);
-    else if (char === SCRIPT_END) out[at] = /[\p{L}\p{Nd}]/u.test(next) ? " " : "";
+    else if (char === SCRIPT_END) out[at] = /[\p{L}\p{Nd}]/u.test(next) && !SUPERSCRIPT.includes(next) ? " " : "";
     else if (char === FRACTION_END) {
       const start = open.pop()!;
-      const factor = FACTOR_BEFORE.test(chars[start - 1] ?? "") || FACTOR_AFTER.test(next);
-      out[start] = factor ? "(" : "";
-      out[at] = factor ? ")" : "";
+      const before = chars[start - 1] ?? "";
+      const alone = (APART.test(before) || /[([{]/.test(before)) && (APART.test(next) || /[)\]}]/.test(next));
+      out[start] = alone ? "" : "(";
+      out[at] = alone ? "" : ")";
     }
   });
   return out.join("");
@@ -153,6 +155,10 @@ function raise(text: string, kind: "sup" | "sub"): string {
   if (!value || (kind === "sup" && /^[′″‴'*†‡°]+$/.test(value))) return value;
   return shifted(value, kind) ?? `${kind === "sup" ? "^" : "_"}${single(value)}${SCRIPT_END}`;
 }
+
+/** What gets an exponent: `x^k` or `(x)^(1/n)` would otherwise pass it on to their own. */
+const power = (base: string): string =>
+  (base.includes("^") || SUPERSCRIPT.includes(base.at(-1) || " ") ? `(${base})` : base);
 
 /** Accents as Office math (combining) and MathML (mostly spacing) write them. */
 const ACCENTS: [marks: string, combining: string, name: string][] = [
@@ -170,10 +176,29 @@ function accented(base: string, mark: string): string | undefined {
   return /^\p{L}\p{M}*$/u.test(base) ? base + combining : `${name}(${base})`;
 }
 
+const BRACES = /^[⏜⏝⏞⏟⎴⎵︷︸]$/;
+const UNDERLINES = /^[_\u0332\u0305¯‾―]$/;
+
+/** Something with a brace over or under it; a script on that is a label, not an exponent. */
+function hasBrace(node: XmlNode | undefined): boolean {
+  if (!node) return false;
+  const [base, mark] = elements(node);
+  if (node.name === "groupChr") return true;
+  if (node.name === "mover" || node.name === "munder") return !!mark && BRACES.test(writeFormula(mark).trim());
+  return !!base && !mark && hasBrace(base);
+}
+
 function root(base: string, degree: string): string {
   const sign = { "": "√", "2": "√", "3": "∛", "4": "∜" }[degree];
   return sign ? `${sign}(${base})` : `(${base})^(1/${single(degree)})`;
 }
+
+/** Text of a formula. MathML writes some operators as invisible characters. */
+const symbols = (text: string): string => cleanText(text).trim()
+  .replaceAll("\u2061", SCRIPT_END)
+  .replaceAll("\u2062", "")
+  .replaceAll("\u2063", ",")
+  .replaceAll("\u2064", "+");
 
 function writeFormula(node: XmlNode): string {
   const mathml = node.name.startsWith("m");
@@ -190,7 +215,7 @@ function writeFormula(node: XmlNode): string {
     }
     case "sSup":
     case "msup":
-      return part("e", 0) + raise(part("sup", 1), "sup");
+      return power(part("e", 0)) + raise(part("sup", 1), "sup");
     case "sSub":
     case "msub":
       return part("e", 0) + raise(part("sub", 1), "sub");
@@ -200,11 +225,14 @@ function writeFormula(node: XmlNode): string {
       return part("e", 0) + raise(part("sub", 1), "sub") + raise(part("sup", 2), "sup");
     case "limLow":
     case "munder":
-      return part("e", 0) + raise(part("lim", 1), "sub");
     case "limUpp":
     case "mover": {
-      const [base, above] = [part("e", 0), part("lim", 1)];
-      return accented(base, above) ?? base + raise(above, "sup");
+      const [base, mark] = [part("e", 0), part("lim", 1)];
+      const below = node.name === "limLow" || node.name === "munder";
+      if (BRACES.test(mark)) return base;
+      if (hasBrace(child(node, "e") ?? elements(node)[0])) return `${base} (${mark})`;
+      if (below) return UNDERLINES.test(mark) ? `underline(${base})` : base + raise(mark, "sub");
+      return accented(base, mark) ?? base + raise(mark, "sup");
     }
     case "acc":
       return accented(part("e", 0), setting("chr") ?? "\u0302") ?? part("e", 0);
@@ -212,7 +240,8 @@ function writeFormula(node: XmlNode): string {
       return setting("pos") === "top" ? accented(part("e", 0), "\u0305")! : `underline(${part("e", 0)})`;
     case "func": {
       const argument = part("e", 1);
-      return `${part("fName", 0)}${argument.startsWith("(") ? "" : " "}${argument}`;
+      const plain = /^\([^()]*\)$/.test(argument) || /^[\p{L}\p{N}\p{M}.^_\uFDDB]*$/u.test(argument);
+      return `${part("fName", 0)}${SCRIPT_END}${plain ? argument : `(${argument})`}${plain && !argument.endsWith(")") ? SCRIPT_END : ""}`;
     }
     case "nary":
       return `${setting("chr") ?? "∫"}${raise(part("sub", 0), "sub")}${raise(part("sup", 1), "sup")} ${part("e", 2)}`;
@@ -224,8 +253,13 @@ function writeFormula(node: XmlNode): string {
       return root(part("e", 0), part("deg", 1));
     case "d":
       return `${setting("begChr") ?? "("}${elements(node, "e").map(writeFormula).join(setting("sepChr") ?? "|")}${setting("endChr") ?? ")"}`;
-    case "mfenced":
-      return `${node.attrs.open ?? "("}${elements(node).map(writeFormula).join(node.attrs.separators ?? ",")}${node.attrs.close ?? ")"}`;
+    case "mfenced": {
+      // One separator for each gap; the last one repeats.
+      const separators = [...(node.attrs.separators ?? ",").replace(/\s/g, "")];
+      const inner = elements(node).map((item, i) =>
+        (i ? separators[i - 1] ?? separators.at(-1) ?? "" : "") + writeFormula(item));
+      return `${node.attrs.open ?? "("}${inner.join("")}${node.attrs.close ?? ")"}`;
+    }
     case "eqArr":
       return elements(node, "e").map(writeFormula).join("; ");
     case "annotation":
@@ -237,7 +271,7 @@ function writeFormula(node: XmlNode): string {
     default:
       return node.name.endsWith("Pr")
         ? ""
-        : node.children.map((item) => (typeof item === "string" ? cleanText(item).trim() : writeFormula(item))).join("");
+        : node.children.map((item) => (typeof item === "string" ? symbols(item) : writeFormula(item))).join("");
   }
 }
 

@@ -30,10 +30,13 @@ describe("parseXml", () => {
     expect(names("<table><tr><td>a<td>b<tr><td>c</table>", "table")).toEqual(["ab", "c"]);
     expect(names("<dl><dt>a<dd>b<dt>c</dl>", "dl")).toEqual(["a", "b", "c"]);
     expect(names("<body><p>a<b>b<h2>c</h2>d</body>", "body")).toEqual(["ab", "c", "d"]);
+    expect(names("<body><p>a<video><p>x</p></video>b</p></body>", "body")).toEqual(["axb"]);
   });
 
   it("keeps the text of a book nested too deeply", () => {
     expect(textOf(parseXml(`${"<div>a".repeat(1_000)}son`, { html: true }))).toBe(`${"a".repeat(1_000)}son`);
+    const body = child(parseXml(`<body>${'<a name="x">'.repeat(500)}<p>bir</p><p>iki</p></body>`, { html: true }), "body")!;
+    expect(descendants(body, "p").map(textOf)).toEqual(["bir", "iki"]);
   });
 
   it("keeps Office elements named like void HTML elements open", () => {

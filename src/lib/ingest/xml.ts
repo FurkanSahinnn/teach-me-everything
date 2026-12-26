@@ -25,7 +25,7 @@ const BLOCKS = ["address", "article", "aside", "blockquote", "center", "div", "d
   "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "main", "nav", "ol", "p", "pre", "section", "table", "ul"];
 /** End tags HTML lets an author leave out: what a start tag closes, and how far out it may look for it. */
 const HTML_CLOSES = new Map<string, { open: readonly string[]; until: readonly string[] }>([
-  ...BLOCKS.map((name) => [name, { open: ["p"], until: ["table", "td", "th", "caption"] }] as const),
+  ...BLOCKS.map((name) => [name, { open: ["p"], until: ["table", "td", "th", "caption", "object", "video", "audio", "svg", "math", "iframe", "canvas", "template"] }] as const),
   ["li", { open: ["li"], until: ["ul", "ol", "table"] }],
   ...["dt", "dd"].map((name) => [name, { open: ["dt", "dd"], until: ["dl", "table"] }] as const),
   ...["td", "th"].map((name) => [name, { open: ["td", "th"], until: ["tr", "table"] }] as const),
@@ -122,19 +122,22 @@ export function parseXml(source: string, { html = false }: { html?: boolean } = 
 
     nodes += 1;
     if (nodes > MAX_NODES) throw new DocumentError("document_too_large");
+    const leaf = selfClosed || (html && (HTML_VOID.has(name) || HTML_RAW.has(name)));
+    if (!leaf && stack.length >= MAX_DEPTH) {
+      if (!html) throw new DocumentError("document_broken");
+      // Usually `<a>` or `<font>` left open again and again: those are given up,
+      // and what is nested deeper still goes side by side.
+      let block = stack.length - 1;
+      while (block > 1 && !BLOCKS.includes(stack[block]!.name)) block -= 1;
+      stack.length = Math.min(block + 1, MAX_DEPTH - 1);
+    }
     stack[stack.length - 1]!.children.push(node);
-    if (selfClosed || (html && HTML_VOID.has(name))) continue;
     if (html && HTML_RAW.has(name)) {
       const end = source.indexOf(`</${raw}`, at);
       at = end < 0 ? source.length : after(">", end);
       continue;
     }
-    if (stack.length >= MAX_DEPTH) {
-      // A book is still readable with its innermost elements side by side.
-      if (html) continue;
-      throw new DocumentError("document_broken");
-    }
-    stack.push(node);
+    if (!leaf) stack.push(node);
   }
   return root;
 }
