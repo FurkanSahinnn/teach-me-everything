@@ -87,6 +87,36 @@ describe("runRechunk", () => {
     expect((await db.chunks.toArray()).map((c) => [c.text, c.page])).toEqual([["## Yeni", 4]]);
   });
 
+  it("links highlights to the new chunks by their text and keeps the rest", async () => {
+    await source();
+    const text = "Every rule limits something. The second rule limits entropy in closed systems. Figure one.";
+    await db.chunks.update("source-old", { text });
+    const highlight = (id: string, quote: string, spanStart: number) => ({
+      id, sourceId: "source", workspaceId: "workspace", chunkId: "source-old", text: quote, color: "red",
+      spanStart, spanEnd: spanStart + quote.length, createdAt: 1, updatedAt: 1,
+    });
+    const pdfRects = [{ page: 1, x: 0.1, y: 0.1, width: 0.2, height: 0.02 }];
+    await db.highlights.bulkPut([
+      highlight("second", "limits", text.lastIndexOf("limits")),
+      { ...highlight("pdf", "The second rule", text.indexOf("The second")), pdfRects },
+      { ...highlight("lost", "Figure one", text.indexOf("Figure one")), pdfRects },
+    ]);
+    const markdown = "# Rules\n\nEvery rule limits something.\n\nThe second rule\nlimits entropy in closed systems.";
+    vi.mocked(fetchResearchContent).mockResolvedValue({ sourceType: "url", displayUrl: "https://example.com",
+      result: { url: "https://example.com", title: "Updated", markdown, providerId: "firecrawl", byteSize: 1 } });
+    expect((await runRechunk("workspace")).failed).toEqual([]);
+
+    const [chunk] = await db.chunks.toArray();
+    const stored = async (id: string) => (await db.highlights.get(id))!;
+    expect(await stored("lost")).toMatchObject({ chunkId: "source-old", pdfRects });
+    for (const id of ["second", "pdf"]) {
+      const { chunkId, spanStart, spanEnd, text: quote } = await stored(id);
+      expect(chunkId).toBe(chunk!.id);
+      expect(chunk!.text.slice(spanStart, spanEnd)).toBe(quote);
+    }
+    expect((await stored("pdf")).pdfRects).toEqual(pdfRects);
+  });
+
   it("honours cancellation after fetching, before deleting any rows", async () => {
     await source();
     const controller = new AbortController();

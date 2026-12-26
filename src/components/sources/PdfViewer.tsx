@@ -27,7 +27,10 @@ import type {
   RenderTask,
 } from "pdfjs-dist";
 import type { TextLayerBuilder } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
-import type { PdfReaderView } from "@/lib/db/types";
+import { PdfHighlightLayer } from "@/components/sources/PdfHighlightLayer";
+import { PdfHighlightMenu } from "@/components/sources/PdfHighlightMenu";
+import type { ChunkRecord, HighlightRecord, PdfReaderView } from "@/lib/db/types";
+import { planPdfHighlights, type PdfHighlightItem } from "@/lib/reader/pdf-highlights";
 import { cn } from "@/lib/utils/cn";
 
 // pdfjs-dist v5 dropped the empty-workerSrc fake-worker fallback. Importing
@@ -73,6 +76,8 @@ type FitMode = PdfReaderView["fitMode"];
 
 type Props = {
   blob: Blob;
+  highlights: readonly HighlightRecord[];
+  chunks: readonly ChunkRecord[];
   pick: (tr: string, en: string) => string;
   className?: string;
   onMouseUp?: MouseEventHandler<HTMLDivElement>;
@@ -80,7 +85,17 @@ type Props = {
   onViewChange: (view: PdfReaderView) => void;
 };
 
-export function PdfViewer({ blob, pick, className, onMouseUp, initialView, onViewChange }: Props) {
+export function PdfViewer({
+  blob,
+  highlights,
+  chunks,
+  pick,
+  className,
+  onMouseUp,
+  initialView,
+  onViewChange,
+}: Props) {
+  const highlightItems = useMemo(() => planPdfHighlights(highlights, chunks), [highlights, chunks]);
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const bindScrollRoot = useCallback((node: HTMLDivElement | null) => {
@@ -419,6 +434,7 @@ export function PdfViewer({ blob, pick, className, onMouseUp, initialView, onVie
                 pageNumber={i + 1}
                 scale={scale}
                 rotation={rotation}
+                highlights={highlightItems}
                 scrollRoot={scrollRoot}
                 pick={pick}
               />
@@ -426,6 +442,7 @@ export function PdfViewer({ blob, pick, className, onMouseUp, initialView, onVie
           </div>
         ) : null}
       </div>
+      <PdfHighlightMenu scrollRoot={scrollRoot} pick={pick} />
     </div>
   );
 }
@@ -618,18 +635,20 @@ type PdfPageProps = {
   pageNumber: number;
   scale: number;
   rotation: number;
+  highlights: readonly PdfHighlightItem[];
   scrollRoot: HTMLElement | null;
   pick: (tr: string, en: string) => string;
 };
 
 const PdfPageView = forwardRef<HTMLDivElement, PdfPageProps>(function PdfPageView(
-  { pdf, pageNumber, scale, rotation, scrollRoot, pick },
+  { pdf, pageNumber, scale, rotation, highlights, scrollRoot, pick },
   forwardedRef,
 ) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => wrapperRef.current as HTMLDivElement);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerHostRef = useRef<HTMLDivElement>(null);
+  const [textLayer, setTextLayer] = useState<HTMLElement | null>(null);
 
   // Cache the natural (scale=1) viewport so the placeholder reserves the
   // correct space before the page is actually rendered. Without this the
@@ -750,7 +769,9 @@ const PdfPageView = forwardRef<HTMLDivElement, PdfPageProps>(function PdfPageVie
           // Images are optional at runtime. This layer only needs text.
           images: undefined!,
         });
-        if (!cancelled) host.append(layer.div);
+        if (cancelled) return;
+        host.append(layer.div);
+        setTextLayer(layer.div);
       } catch {
         // The canvas can still display pages whose text layer fails.
       }
@@ -769,7 +790,7 @@ const PdfPageView = forwardRef<HTMLDivElement, PdfPageProps>(function PdfPageVie
       data-page-number={pageNumber}
       data-page-measured={natural !== undefined ? "" : undefined}
       data-rotation={rotation}
-      className="tme-pdf-page relative shrink-0 overflow-hidden rounded-md bg-white"
+      className="tme-pdf-page relative isolate shrink-0 overflow-hidden rounded-md bg-white"
       style={{
         "--scale-factor": scale,
         width: viewport ? `${Math.floor(viewport.width)}px` : "min(640px, 100%)",
@@ -796,6 +817,15 @@ const PdfPageView = forwardRef<HTMLDivElement, PdfPageProps>(function PdfPageVie
           height: viewport ? `${Math.floor(viewport.height)}px` : "100%",
         }}
       />
+      {rendered ? (
+        <PdfHighlightLayer
+          pageNumber={pageNumber}
+          rotation={rotation}
+          items={highlights}
+          pageRef={wrapperRef}
+          textLayer={textLayer}
+        />
+      ) : null}
       <div ref={textLayerHostRef} />
     </div>
   );

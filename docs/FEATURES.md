@@ -79,7 +79,9 @@ Dört adım: Hoş geldiniz, API anahtarları, Örnekler, Hazırsın. `WelcomeSte
 
 Kaynak okuyucu ve kaynağa bağlı sohbet. Masaüstünde yan yana, mobilde Kaynak/Sohbet sekmesi.
 
-- Okuma: `PdfViewer` (`sources/`, PDF), `MarkdownPreview` (diğer türler; uzak resimler tıklanınca yüklenir), metin seçerek vurgu, `TweaksPanel` (görünüm).
+- Okuma: `PdfViewer` (`sources/`, PDF), `MarkdownPreview` (diğer türler; uzak resimler tıklanınca yüklenir), `TweaksPanel` (görünüm).
+- Seçim araç çubuğu (`ReaderSelectionToolbar`) okuma görünümünde ve orijinal PDF'te aynıdır: sor (Ctrl/Cmd+Shift+A), vurgula, nota ekle, karta ekle. PDF'ten vurgulanan, nota ya da karta eklenen metinde satır sonları ve satır sonunda bölünen sözcükler birleştirilir.
+- PDF vurguları: yer, sayfa numarası ve döndürülmemiş sayfanın oranları olarak `highlights.pdfRects` alanında saklanır; yakınlaştırma ve döndürme bunu değiştirmez. Vurguya tıklayınca **Vurguyu kaldır** çıkar. Vurgu, metni ve çevresi iki tarafta da aynıysa (`lib/reader/quote-match.ts`) iki görünümde birden görünür; emin olunamazsa yalnız yapıldığı görünümde kalır. Kaynak yeniden bölününce metni bulunan vurgular yeni parçalara bağlanır.
 - Sohbet: `ChatThreadSidebar`, `ChatBubble`, `CitationChip` (tıklanınca ilgili parçaya atlar, `.citation-pulse`), `WebCitationChip` (`ChatBubble` içinde) / `WebCitationPeekModal`. İstek sahibi `ChatSession` (`useChatSession`): uygulama içi gezinme akışı iptal etmez; yazımı `stream-writer` yapar.
 - Araçlar (`lib/ai/tools.ts`, `tool-handlers.ts`): `add_flashcard`, `open_citation`. Ayrıca sohbeti çatallama, `GenerateBatchModal` ile toplu kart, `SaveJournalEntryModal` ile günlüğe kayıt.
 - Okur/yazar: `chunks`, `highlights`, `chatThreads`, `chatMessages`, `flashcards`, `notes`, `studyJournalEntries`.

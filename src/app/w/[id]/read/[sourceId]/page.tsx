@@ -1597,7 +1597,7 @@ function ReaderPanel({
   const lazyChunkLayout = chunks.length > 50;
   const articleRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (articleRef.current) applyHighlights(articleRef.current, highlights);
+    if (articleRef.current) applyHighlights(articleRef.current, highlights, chunks);
   }, [highlights, chunks]);
   const jumpToAnchor = (targetId: string) => {
     const scroll = () => document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1793,6 +1793,8 @@ function ReaderPanel({
           ) : (
             <PdfViewer
               blob={blob}
+              highlights={highlights}
+              chunks={chunks}
               pick={pick}
               initialView={readerView.pdf}
               onViewChange={savePdfView}

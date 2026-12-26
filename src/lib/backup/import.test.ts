@@ -6,6 +6,7 @@ import { createSource } from "@/lib/db/sources";
 import { createNote } from "@/lib/db/notes";
 import { createNoteFolder } from "@/lib/db/note-folders";
 import { bulkAddChunks } from "@/lib/db/chunks";
+import { createHighlight } from "@/lib/db/highlights";
 import { createDeck, createFlashcard } from "@/lib/db/flashcards";
 import { createConcept, createEdge } from "@/lib/db/concepts";
 import { createQuizSession } from "@/lib/db/quiz-sessions";
@@ -387,6 +388,32 @@ async function exportSnapshotAndWipe(): Promise<File> {
 }
 
 describe("backup/import round-trip", () => {
+  it("keeps the place of a PDF highlight, on restore and on a copied workspace", async () => {
+    const ws = await createWorkspace({ name: "Ws", color: "#000", initials: "W" });
+    const source = await createSource({ workspaceId: ws.id, type: "pdf", title: "Optics" });
+    const [chunk] = await bulkAddChunks([
+      { sourceId: source.id, workspaceId: ws.id, index: 0, text: "Light bends.", tokenCount: 3, page: 2 },
+    ]);
+    const pdfRects = [{ page: 2, x: 0.1, y: 0.25, width: 0.4, height: 0.02 }];
+    const place = { sourceId: source.id, workspaceId: ws.id, color: "red", spanStart: 0, spanEnd: 5, pdfRects };
+    await createHighlight({ ...place, text: "Light", chunkId: chunk!.id });
+    await createHighlight({ ...place, text: "Figure 1" });
+    const blob = await exportBackup();
+
+    // Over existing data: a copy with new ids, linked to the copied chunk.
+    await importBackup(blobToFile(blob));
+    const copies = (await db.highlights.toArray()).filter((h) => h.sourceId !== source.id);
+    const copiedChunk = (await db.chunks.toArray()).find((c) => c.id !== chunk!.id);
+    expect(copies.map((h) => h.pdfRects)).toEqual([pdfRects, pdfRects]);
+    expect(copies.find((h) => h.text === "Light")?.chunkId).toBe(copiedChunk?.id);
+    expect(copies.find((h) => h.text === "Figure 1")?.chunkId).toBeUndefined();
+
+    await db.delete();
+    await db.open();
+    await importBackup(blobToFile(blob));
+    expect((await db.highlights.toArray()).map((h) => h.pdfRects)).toEqual([pdfRects, pdfRects]);
+  });
+
   it("keeps reader notes attached to the copied document when IDs conflict", async () => {
     const workspace = await createWorkspace({ name: "Reader", color: "terracotta", initials: "R" });
     const source = await createSource({ workspaceId: workspace.id, title: "Source", type: "pdf" });
