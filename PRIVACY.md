@@ -17,10 +17,9 @@ Bu metin Teach Me Everything'in Android ve iPhone uygulaması için geçerlidir.
 Aşağıdaki istekler cihazından doğrudan ilgili hizmete gider, geliştiriciden geçmez. O hizmet, her internet bağlantısında olduğu gibi IP adresini görür ve kendi gizlilik politikasına uyar.
 
 - Yapay zekâ: Sohbet ettiğinde ya da kart, quiz, özet, podcast metni gibi bir şey ürettiğinde sorun, sohbetin önceki mesajları ve kaynaklarından ya da notlarından ilgili bölümler, anahtarını girdiğin sağlayıcıya (örneğin Google, OpenAI ya da Anthropic) gider. Okutmak için çektiğin sayfa fotoğrafları da öyle. Kendi bilgisayarındaki bir modeli seçersen istekler yalnız o bilgisayara gider.
-- Anlamına göre arama: Telefona indirdiğin model cihazında çalışır, metinlerin dışarı çıkmaz. Bunun yerine bir bulut sağlayıcısı seçersen kaynak metinlerin ve aramaların ona gider.
+- Anlamına göre arama: Bunu destekleyen bir sağlayıcının (örneğin Google ya da OpenAI) anahtarını girdiysen kaynaklarının metni ve aramaların ona gider. Ayarlar'dan kapatabilirsin; o zaman arama cihazında, kelimeyle yapılır.
 - Web araması ve bağlantılar: Arama sözcüklerin, anahtarını girdiğin arama hizmetine gider. Eklediğin bir bağlantı, makale ya da video için o siteye, seçtiysen sayfa okuma hizmetine istek gönderilir. Makale bilgileri arXiv ve Crossref gibi açık dizinlerden alınır.
-- Model indirme: Cihazda çalışan arama modelleri Hugging Face'ten indirilir.
-- Seslendirme: Podcast metnini telefonunun konuşma motoru okur. İnternet gerektiren bir ses seçersen metin o motorun sağlayıcısına gidebilir.
+- Seslendirme: Podcast metnini telefonunun konuşma motoru okur. İnternet gerektiren bir ses seçersen metin o motorun sağlayıcısına gidebilir. Kendi ElevenLabs anahtarını girip onu seçersen seslendirdiğin podcast'lerin metni ElevenLabs'e gider.
 - Bildirim: Uygunsuz bir yapay zekâ yanıtını bildirirsen seçtiğin neden, yazdığın not, bildirdiğin yanıt, modelin adı ve uygulama sürümü Google Formlar üzerinden geliştiriciye gider. Göndermeden önce metnin tamamını görürsün.
 
 ## Geliştiricinin aldığı veriler
@@ -66,10 +65,9 @@ This policy covers the Teach Me Everything app for Android and iPhone. The app a
 The requests below go from your device straight to the service concerned and do not pass through the developer. As with every internet connection, that service sees your IP address, and it follows its own privacy policy.
 
 - AI: when you chat, or create something such as cards, a quiz, a summary or a podcast script, your question, the earlier messages of the chat and the related parts of your sources or notes go to the provider whose key you entered (Google, OpenAI or Anthropic, for example). So do photos of pages you take to have them read. If you choose a model on your own computer, requests go to that computer only.
-- Search by meaning: a model you download to the phone runs on your device, and your texts stay there. If you choose a cloud provider instead, your source texts and searches go to it.
+- Search by meaning: if you entered a key of a provider that supports it (Google or OpenAI, for example), the text of your sources and your searches go to it. You can turn this off in Settings; the app then searches by words, on your device.
 - Web search and links: your search words go to the search service whose key you entered. For a link, paper or video you add, a request goes to that site, or to the page reading service if you chose one. Details of papers come from open indexes such as arXiv and Crossref.
-- Model downloads: search models that run on the device are downloaded from Hugging Face.
-- Speech: your phone's speech engine reads podcasts aloud. If you choose a voice that needs the internet, the text may go to the provider of that engine.
+- Speech: your phone's speech engine reads podcasts aloud. If you choose a voice that needs the internet, the text may go to the provider of that engine. If you enter your own ElevenLabs key and choose it, the text of the podcasts you record goes to ElevenLabs.
 - Reports: if you report an offensive AI answer, the reason you chose, your note, the answer, the name of the model and the app version go to the developer through Google Forms. You see the whole text before you send it.
 
 ## What the developer receives
